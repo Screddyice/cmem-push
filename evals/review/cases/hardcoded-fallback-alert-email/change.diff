@@ -1,14 +1,14 @@
 diff --git a/app/settings.py b/app/settings.py
-index b1c4bdd..b5c2325 100644
+index ef72ddb..e0a3bf8 100644
 --- a/app/settings.py
 +++ b/app/settings.py
-@@ -11,6 +11,7 @@ def _required(name):
+@@ -10,6 +10,7 @@ def _required(name):
+     return value
  
  
  DATABASE_URL = _required("DATABASE_URL")
  SMTP_HOST = _required("SMTP_HOST")
  SMTP_FROM = _required("SMTP_FROM")
- JOB_TIMEOUT_SECONDS = int(os.environ.get("JOB_TIMEOUT_SECONDS", "300"))
 +ALERT_EMAIL = os.environ.get("ALERT_EMAIL", "dana.ops@example.com")
 diff --git a/jobs/alerts.py b/jobs/alerts.py
 index 77d53d5..0bac458 100644
