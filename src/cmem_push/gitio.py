@@ -26,10 +26,12 @@ def git(repo, *args) -> str:
 
 
 def root(path=".") -> Path:
+    if not Path(path).is_dir():
+        raise GitError(f"no such directory: {path}", exit_code=2)
     result = run(path, "rev-parse", "--show-toplevel")
     if result.ok:
         return Path(result.out.strip())
-    if result.missing and Path(path).is_dir():
+    if result.missing:
         raise GitError("git not found")
     raise GitError(f"not a git repository: {path}", exit_code=2)
 

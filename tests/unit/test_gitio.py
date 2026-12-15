@@ -15,6 +15,12 @@ def test_root_outside_a_repo_is_a_usage_error(tmp_path):
     assert caught.value.exit_code == 2 and "not a git repository" in str(caught.value)
 
 
+def test_root_of_a_path_that_does_not_exist_says_so(tmp_path):
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.root(tmp_path / "typo")
+    assert caught.value.exit_code == 2 and "no such directory" in str(caught.value)
+
+
 @pytest.mark.parametrize("url, slug", [
     ("https://github.com/acme/widget.git", "acme/widget"),
     ("https://github.com/acme/widget", "acme/widget"),

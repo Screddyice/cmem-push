@@ -78,8 +78,9 @@ def load(repo) -> Config:
         if cfg[key].startswith("-") or re.search(r"\s", cfg[key]) or not (cfg[key] or key == "base"):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
     cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
-    for name, command in _detect_commands(root).items():
-        if name not in data.get("commands", {}):
+    unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
+    for name, command in (_detect_commands(root) if unset else {}).items():
+        if name in unset:
             cfg["commands"][name] = command
     return cfg
 

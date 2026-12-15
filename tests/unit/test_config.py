@@ -78,6 +78,17 @@ def test_package_json_scripts_that_are_not_an_object_are_a_config_error(git_repo
     assert caught.value.exit_code == 2 and "package.json" in str(caught.value)
 
 
+def test_a_broken_package_json_is_not_read_when_every_command_is_set(git_repo):
+    (git_repo.path / "package.json").write_text("{broken")
+    commands = {"lint": "", "test": "tox", "e2e": ""}
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
+    assert config.load(git_repo.path).commands == commands
+    del commands["e2e"]
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
+    with pytest.raises(config.ConfigError):
+        config.load(git_repo.path)
+
+
 def test_base_is_the_default_branch_without_origin_staging(git_repo):
     git_repo.git("push", "-q", "origin", "--delete", "staging")
     git_repo.git("checkout", "-q", "-b", "trunk")
