@@ -13,6 +13,7 @@ def test_defaults_for_every_key(git_repo):
     assert (cfg.limits.diff_bytes, cfg.limits.files) == (35000, 50)
     assert (cfg.review.threshold, cfg.review.max_rounds) == (0.8, 3)
     assert (cfg.review.author, cfg.review.hosted, cfg.review.trusted_reviewers) == ("claude", True, [])
+    assert cfg.review.reviewers == {}
     assert (cfg.database.engine, cfg.database.migrations) == ("sqlite", "migrations")
     assert (cfg.database.seed, cfg.database.data_checks) == ("", [])
     assert cfg.database.staging_url_env == "STAGING_DATABASE_URL"
@@ -44,6 +45,7 @@ def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
     ({"review": {"threshold": True}}, '"review.threshold" must be a number'),
     ({"review": {"hosted": "false"}}, '"review.hosted" must be true or false'),
     ({"review": {"trusted_reviewers": "octo"}}, '"review.trusted_reviewers" must be a list'),
+    ({"review": {"reviewers": ["devin"]}}, '"review.reviewers" must be an object'),
     ({"limits": {"files": None}}, '"limits.files" must be a whole number'),
     ({"limits": {"files": 2.5}}, '"limits.files" must be a whole number'),
     ({"limits": {"files": True}}, '"limits.files" must be a whole number'),
@@ -63,9 +65,10 @@ def test_a_value_of_the_wrong_type_is_a_config_error_naming_the_key(git_repo, da
 
 def test_a_whole_number_threshold_and_keys_from_later_parts_are_accepted(git_repo):
     (git_repo.path / ".cmem-push.json").write_text(json.dumps(
-        {"review": {"threshold": 1, "extra": "kept"}, "later": {"a": [1]}}))
+        {"review": {"threshold": 1, "extra": "kept", "reviewers": {"devin": "finds races"}}, "later": {"a": [1]}}))
     cfg = config.load(git_repo.path)
     assert cfg.review.threshold == 1 and cfg.review.extra == "kept" and cfg.later.a == [1]
+    assert cfg.review.reviewers == {"devin": "finds races"}
 
 
 def test_package_json_scripts_that_are_not_an_object_are_a_config_error(git_repo):

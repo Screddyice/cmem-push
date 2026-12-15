@@ -54,7 +54,8 @@ there, and every key is optional:
   "production": "main",
   "commands": {"lint": "", "test": "", "e2e": ""},
   "limits": {"diff_bytes": 35000, "files": 50},
-  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true, "trusted_reviewers": []},
+  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true,
+             "trusted_reviewers": [], "reviewers": {}},
   "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
   "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}

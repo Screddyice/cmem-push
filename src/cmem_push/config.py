@@ -16,7 +16,8 @@ DEFAULTS = {
     "production": "main",
     "commands": {"lint": "", "test": "", "e2e": ""},
     "limits": {"diff_bytes": 35000, "files": 50},
-    "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": []},
+    "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
+               "reviewers": {}},  # reviewer name -> what it is good at; empty keeps the review command's own
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                  "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
     "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}},
