@@ -1,5 +1,6 @@
 """Run a subprocess and always get a Result back."""
 import os
+import signal
 import subprocess
 from dataclasses import dataclass
 
@@ -17,18 +18,36 @@ class Result:
         return self.code == 0
 
 
+def _stop(child) -> None:
+    """Kill the child and everything it started. They share a process group that only they are in."""
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except OSError:
+        child.kill()
+
+
 def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
     """Run cmd: a list of arguments, or a string for the shell. env is merged over the environment.
 
-    A non-zero exit never raises. Without input the child reads an empty stdin.
+    A non-zero exit never raises. Without input the child reads an empty stdin. Output that is not
+    UTF-8 is kept, with the bad bytes replaced. The child runs in its own session, so a timeout or
+    Ctrl-C stops every process it started, and it cannot stop to ask a question on the terminal.
     """
     shell = isinstance(cmd, str)
-    stdin = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(cmd, cwd=cwd, shell=shell, timeout=timeout, capture_output=True, text=True,
-                              env={**os.environ, **env} if env else None, **stdin)
+        child = subprocess.Popen(cmd, cwd=cwd, shell=shell, text=True, errors="replace",
+                                 stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                 env={**os.environ, **env} if env else None)
     except OSError as exc:
         return Result(127, "", str(exc), missing=True)
-    except subprocess.TimeoutExpired:
-        return Result(124, "", f"timed out after {timeout}s", timed_out=True)
-    return Result(done.returncode, done.stdout, done.stderr, missing=shell and done.returncode == 127)
+    with child:
+        try:
+            out, err = child.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop(child)
+            return Result(124, "", f"timed out after {timeout}s", timed_out=True)
+        except BaseException:  # Ctrl-C reaches only this process, so pass it on by hand
+            _stop(child)
+            raise
+    return Result(child.returncode, out, err, missing=shell and child.returncode == 127)

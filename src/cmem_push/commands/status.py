@@ -1,4 +1,4 @@
-"""status: recent runs in this repo, how long pr runs took, and the last stage and promote."""
+"""status: recent runs in this repo, how long PRs took to open, and the last stage and promote."""
 from statistics import median
 
 from .. import cli, config, ledger
@@ -21,13 +21,14 @@ def _line(run: dict) -> str:
 def run(args) -> int:
     repo = args.slug or str(args.repo)
     runs = ledger.recent_runs(10, repo=repo)
-    times = [r["duration_ms"] for r in ledger.recent_runs(1000, command="pr", repo=repo)]
+    # Only a pr run that ended ok opened a PR; a run that failed a gate early would make opening look fast.
+    times = [r["duration_ms"] for r in ledger.recent_runs(1000, command="pr", repo=repo, outcome="ok")]
     data = {"repo": repo, "channel": config.channel(), "runs": runs,
             "pr": {"count": len(times), "last_ms": times[0] if times else None,
                    "median_ms": int(median(times)) if times else None},
             "last_stage": ledger.last("stage", repo=repo), "last_promote": ledger.last("promote", repo=repo)}
     lines = [f"{repo} ({data['channel']} channel)", *(_line(r) for r in runs)]
-    lines.append(f"pr runs: {len(times)}" + (
+    lines.append(f"PRs opened: {len(times)}" + (
         f", last {_seconds(times[0])}, median {_seconds(median(times))}" if times else ""))
     for name in ("stage", "promote"):
         last = data[f"last_{name}"]

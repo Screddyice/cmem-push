@@ -18,7 +18,7 @@ class GhError(CmemError):
 
     def __init__(self, message: str, missing: bool = False, code: int = 0, stderr: str = ""):
         super().__init__(message, exit_code=3)
-        self.missing, self.blocked, self.code, self.stderr = missing, missing, code, stderr
+        self.missing, self.code, self.stderr = missing, code, stderr
 
 
 def binary() -> str:
@@ -92,11 +92,13 @@ def pr_edit(slug, number, title=None, body=None) -> None:
     run(args + (["--body-file", "-"] if body is not None else []), input=body)
 
 
-def pr_merge(slug, number, method="squash", sha=None) -> None:
-    """Merge a PR. sha makes gh refuse if the PR head moved."""
+def pr_merge(slug, number, sha, method="squash") -> None:
+    """Merge a PR only while its head is still sha, so a commit pushed after the checks is never merged."""
     if method not in MERGE_METHODS:
         raise ValueError(f"merge method must be one of {MERGE_METHODS}")
-    run(["pr", "merge", number, "--repo", slug, f"--{method}"] + (["--match-head-commit", sha] if sha else []))
+    if not sha:
+        raise ValueError("pr_merge needs the head sha that was checked")
+    run(["pr", "merge", number, "--repo", slug, f"--{method}", "--match-head-commit", sha])
 
 
 def pr_comment(slug, number, body) -> None:
@@ -119,7 +121,9 @@ def pr_mergeable(slug, number) -> str:
 
 
 def check_runs(slug, sha) -> list[dict]:
-    runs = api(f"repos/{slug}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+    """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
+    pages = api(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", paginate=True)
+    runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
     return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
 
 
@@ -127,7 +131,7 @@ def statuses(slug, sha) -> list[dict]:
     """Commit statuses for sha, newest first, each with the login that created it."""
     return [{"context": s["context"], "state": s["state"], "description": s.get("description") or "",
              "creator": (s.get("creator") or {}).get("login", ""), "created_at": s.get("created_at", "")}
-            for s in api(f"repos/{slug}/commits/{sha}/statuses?per_page=100")]
+            for s in api(f"repos/{slug}/commits/{sha}/statuses?per_page=100", paginate=True)]
 
 
 def set_status(slug, sha, context, state, description="") -> None:

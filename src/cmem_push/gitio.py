@@ -71,16 +71,22 @@ def is_ancestor(repo, a, b) -> bool:
     return result.ok
 
 
+def _diff(repo, *args) -> str:
+    """git diff the same for everyone: no colour and no external diff tool from the person's config."""
+    return git(repo, "diff", "--no-color", "--no-ext-diff", *args)
+
+
 def diff_text(repo, a, b) -> str:
-    return git(repo, "diff", a, b)
+    return _diff(repo, a, b)
 
 
 def diff_stat(repo, a, b) -> str:
-    return git(repo, "diff", "--stat", a, b)
+    return _diff(repo, "--stat", a, b)
 
 
 def diff_names(repo, a, b) -> list[str]:
-    return git(repo, "diff", "--name-only", a, b).splitlines()
+    """Changed paths as they are on disk. -z stops git quoting names that are not plain ASCII."""
+    return [name for name in _diff(repo, "--name-only", "-z", a, b).split("\0") if name]
 
 
 def is_dirty(repo) -> bool:

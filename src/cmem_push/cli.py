@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(args, target: Path) -> int:
+    config.channel()  # a channel that does not exist would leave this run out of every ledger
     try:
         args.repo = gitio.root(target)
     except gitio.GitError:

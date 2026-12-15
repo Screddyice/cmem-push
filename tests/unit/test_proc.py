@@ -1,4 +1,5 @@
 import sys
+import time
 
 from cmem_push import proc
 
@@ -41,3 +42,17 @@ def test_without_input_stdin_is_empty_so_nothing_hangs():
 
 def test_a_string_command_runs_through_the_shell():
     assert proc.run("echo one && echo two").out == "one\ntwo\n"
+
+
+def test_output_that_is_not_utf8_is_kept_not_raised():
+    result = proc.run(py("import sys; sys.stdout.buffer.write(b'caf\\xe9 ok'); sys.stderr.buffer.write(b'\\xff')"))
+    assert result.ok and result.out.startswith("caf") and result.out.endswith(" ok")
+    assert result.err
+
+
+def test_a_timeout_also_stops_what_the_command_started(tmp_path):
+    late = tmp_path / "late"
+    result = proc.run(f"(sleep 1; touch '{late}') & wait", timeout=0.2)
+    assert result.timed_out and result.code == 124
+    time.sleep(1.5)
+    assert not late.exists(), "a process the command started outlived the timeout"

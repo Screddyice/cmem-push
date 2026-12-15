@@ -125,5 +125,14 @@ def test_a_command_can_opt_out_of_needing_a_repo(hello, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"repo": "None", "slug": None, "branch": None, "base": None}
 
 
+def test_an_unknown_channel_stops_the_command_before_it_runs(hello, git_repo, capsys, monkeypatch):
+    hello()
+    monkeypatch.setenv("CMEM_PUSH_CHANNEL", "prod")
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert json.loads(out)["ok"] is False and "unknown channel" in json.loads(out)["error"]
+    assert "hello there" not in err
+
+
 def test_cmem_error_defaults_to_blocked():
     assert CmemError("x").exit_code == 3 and CmemError("x", exit_code=2).exit_code == 2

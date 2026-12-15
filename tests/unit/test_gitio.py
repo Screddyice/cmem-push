@@ -101,3 +101,27 @@ def test_a_failing_git_command_raises_with_its_error(git_repo):
     with pytest.raises(gitio.GitError) as caught:
         gitio.head_sha(git_repo.path, "no-such-ref")
     assert caught.value.exit_code == 3
+
+
+def test_diff_names_are_the_real_names_even_when_git_would_quote_them(git_repo):
+    base = gitio.head_sha(git_repo.path)
+    git_repo.commit("café notes.txt", "x\n")
+    assert gitio.diff_names(git_repo.path, base, "HEAD") == ["café notes.txt"]
+
+
+def test_diffs_ignore_the_persons_colour_and_external_diff_settings(git_repo, sandbox):
+    base = gitio.head_sha(git_repo.path)
+    sha = git_repo.commit("new.txt", "hello\n")
+    with open(sandbox / ".gitconfig", "a") as fh:
+        fh.write("[color]\n\tui = always\n[diff]\n\texternal = echo\n")
+    text, stat = gitio.diff_text(git_repo.path, base, sha), gitio.diff_stat(git_repo.path, base, sha)
+    assert "+hello" in text and "\x1b" not in text
+    assert "1 file changed" in stat and "\x1b" not in stat
+
+
+def test_a_diff_with_bytes_that_are_not_utf8_is_still_returned(git_repo):
+    base = gitio.head_sha(git_repo.path)
+    (git_repo.path / "latin.txt").write_bytes(b"caf\xe9\n")
+    git_repo.git("add", "latin.txt")
+    git_repo.git("commit", "-m", "latin-1 file")
+    assert "+caf" in gitio.diff_text(git_repo.path, base, "HEAD")

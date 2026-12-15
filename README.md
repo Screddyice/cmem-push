@@ -63,11 +63,14 @@ there, and every key is optional:
 
 What is left out is detected:
 
-- `base` is `staging` when `origin/staging` exists, otherwise the repo's default branch.
+- `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
+  (the repo's default branch), otherwise `production`.
 - `commands` come from the `Makefile` (`lint`, `test` and `e2e` targets), then the `package.json`
   scripts, then `pyproject.toml` (pytest and ruff). Set a command to `""` to switch it off.
 
-A config file that is not valid JSON stops the command with exit code 2 and names the file.
+A config file that is not valid JSON, or that gives a key the wrong type (`"threshold": "high"`,
+`"hosted": "false"`), stops the command with exit code 2 and names the file and the key. `base` and
+`production` must be branch names. Keys `cmem-push` does not know are kept as they are.
 
 These environment variables change where things live:
 
@@ -85,8 +88,14 @@ These environment variables change where things live:
 Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
 config error) or 3 (blocked: a tool or check could not run). Each run adds a row to the ledger at
 `$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it back: recent runs in this repo,
-how long `pr` runs took, and the last `stage` and `promote`. `cmem-push doctor` lists the tools it
-found and exits 3 when `git` or `gh` is missing or `gh` is not signed in.
+how long PRs took to open (only `pr` runs that ended ok count), and the last `stage` and `promote`.
+`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is not
+signed in.
+
+The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
+without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
+SSH agent or a credential helper). When one runs out of time, it and everything it started is
+stopped.
 
 ## Development
 
@@ -114,7 +123,7 @@ The CLI finds it, gives it `--repo` and `--json`, and records its run in the led
 schema changes only through a new numbered file in `src/cmem_push/migrations/`; a migration that
 already ran is never edited.
 
-CI (`.github/workflows/ci.yml`) runs the tests on every pull request and on pushes to `staging`
-and `main`.
+CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
+pushes to `staging` and `main`.
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).

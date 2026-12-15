@@ -38,14 +38,24 @@ class Config(dict):
             raise AttributeError(name) from None
 
 
-def _merge(base: dict, over: dict, where: str) -> Config:
+_KINDS = ((bool, "true or false"), (int, "a whole number"), (float, "a number"), (str, "a string"),
+          (list, "a list"), (dict, "an object"))
+
+
+def _kind(value) -> str:
+    return next((name for kind, name in _KINDS if isinstance(value, kind)), "null")
+
+
+def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
+    """over on top of base. A key the defaults know must keep its type; any other key passes through."""
     out = Config()
     for key in [*base, *(k for k in over if k not in base)]:
-        value = over.get(key, base.get(key))
-        if isinstance(base.get(key), dict) and not isinstance(value, dict):
-            raise ConfigError(f'{where}: "{key}" must be an object')
+        default, value = base.get(key), over.get(key, base.get(key))
+        wanted, got = _kind(default), _kind(value)
+        if key in base and got != wanted and not (isinstance(default, float) and got == "a whole number"):
+            raise ConfigError(f'{where}: "{prefix}{key}" must be {wanted}')
         if isinstance(value, dict):
-            value = _merge(base.get(key, {}), over.get(key, {}), where)
+            value = _merge(default if key in base else {}, over.get(key, {}), where, f"{prefix}{key}.")
         out[key] = value
     return out
 
@@ -63,6 +73,9 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: must be a JSON object")
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
     cfg.repo = root
+    for key in ("base", "production"):  # these become git arguments, so they must not read as options
+        if cfg[key].startswith("-") or re.search(r"\s", cfg[key]) or not (cfg[key] or key == "base"):
+            raise ConfigError(f'{path}: "{key}" must be a branch name')
     cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
     for name, command in _detect_commands(root).items():
         if name not in data.get("commands", {}):
@@ -87,6 +100,8 @@ def _detect_commands(root: Path) -> dict[str, str]:
     try:
         scripts = json.loads(_read(root / "package.json") or "{}").get("scripts", {})
         tool = tomllib.loads(_read(root / "pyproject.toml")).get("tool", {})
+        if not isinstance(scripts, dict) or not isinstance(tool, dict):
+            raise ValueError('"scripts" in package.json or "tool" in pyproject.toml is not a table')
     except (ValueError, AttributeError) as exc:
         raise ConfigError(f"{root}: cannot read package.json or pyproject.toml ({exc})") from None
     python = {"lint": "ruff check ." if "ruff" in tool else "",

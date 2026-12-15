@@ -69,14 +69,19 @@ def test_pr_create_edit_comment_send_the_body_on_stdin(fake_gh):
     assert commented["stdin"] == "looks good"
 
 
-def test_pr_merge_uses_the_method_and_pins_the_sha(fake_gh):
+def test_pr_merge_always_pins_the_head_sha(fake_gh):
     fake_gh.rule(r"^pr merge ")
-    gh.pr_merge(SLUG, 9, "rebase", sha="abc")
-    gh.pr_merge(SLUG, 9)
+    gh.pr_merge(SLUG, 9, "abc", "rebase")
+    gh.pr_merge(SLUG, 9, "abc")
     assert [call["argv"][2:] for call in fake_gh.calls()] == [
-        ["9", "--repo", SLUG, "--rebase", "--match-head-commit", "abc"], ["9", "--repo", SLUG, "--squash"]]
+        ["9", "--repo", SLUG, "--rebase", "--match-head-commit", "abc"],
+        ["9", "--repo", SLUG, "--squash", "--match-head-commit", "abc"]]
     with pytest.raises(ValueError):
-        gh.pr_merge(SLUG, 9, "fast")
+        gh.pr_merge(SLUG, 9, "abc", "fast")
+    for unpinned in ((SLUG, 9), (SLUG, 9, ""), (SLUG, 9, None)):
+        with pytest.raises((TypeError, ValueError)):
+            gh.pr_merge(*unpinned)
+    assert len(fake_gh.calls()) == 2
 
 
 def test_pr_comments_joins_pages(fake_gh):
@@ -88,9 +93,9 @@ def test_pr_comments_joins_pages(fake_gh):
 
 
 def test_check_runs_and_statuses_for_a_sha(fake_gh):
-    fake_gh.rule(r"^api repos/acme/widget/commits/abc/check-runs\?per_page=100$", {"check_runs": [
+    fake_gh.rule(r"^api repos/acme/widget/commits/abc/check-runs\?per_page=100 --paginate$", {"check_runs": [
         {"name": "test", "status": "completed", "conclusion": "success", "id": 1}]})
-    fake_gh.rule(r"^api repos/acme/widget/commits/abc/statuses\?per_page=100$", [
+    fake_gh.rule(r"^api repos/acme/widget/commits/abc/statuses\?per_page=100 --paginate$", [
         {"context": "cmem-push/review", "state": "success", "description": "score 0.91",
          "creator": {"login": "octo"}, "created_at": "t2", "id": 5},
         {"context": "cmem-push/review", "state": "pending", "description": None, "creator": None,
@@ -101,6 +106,16 @@ def test_check_runs_and_statuses_for_a_sha(fake_gh):
          "created_at": "t2"},
         {"context": "cmem-push/review", "state": "pending", "description": "", "creator": "",
          "created_at": "t1"}]
+
+
+def test_check_runs_and_statuses_past_the_first_page_are_not_dropped(fake_gh):
+    run = '{"total_count": 2, "check_runs": [{"name": "%s", "status": "completed", "conclusion": "%s"}]}'
+    status = '[{"context": "%s", "state": "success", "creator": {"login": "octo"}, "created_at": "t"}]'
+    fake_gh.rule(r"/commits/abc/check-runs", run % ("test", "success") + run % ("e2e", "failure"))
+    fake_gh.rule(r"/commits/abc/statuses", status % "one" + status % "two")
+    assert [(r["name"], r["conclusion"]) for r in gh.check_runs(SLUG, "abc")] == [
+        ("test", "success"), ("e2e", "failure")]
+    assert [s["context"] for s in gh.statuses(SLUG, "abc")] == ["one", "two"]
 
 
 def test_set_status_posts_the_fields(fake_gh):

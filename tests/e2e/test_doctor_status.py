@@ -106,10 +106,11 @@ def test_status_reports_runs_pr_timings_and_last_stage_and_promote(run_cli, git_
     data = json.loads(out)
     assert code == 0 and data["repo"] == "acme/widget" and data["channel"] == "dev"
     assert [run["sha"] for run in data["runs"]] == ["p1", "s1", "a3", "a2", "a1"]
-    assert data["pr"] == {"count": 3, "last_ms": 8000, "median_ms": 3000}
+    # a2 failed, so it opened no PR and does not count towards how long opening one takes
+    assert data["pr"] == {"count": 2, "last_ms": 8000, "median_ms": 4500}
     assert data["last_stage"]["sha"] == "s1" and data["last_promote"]["outcome"] == "blocked"
     code, text, _ = run_cli("status", cwd=git_repo.path)
-    assert code == 0 and "pr runs: 3" in text and "8.0s" in text and "promote" in text
+    assert code == 0 and "PRs opened: 2, last 8.0s, median 4.5s" in text and "promote" in text
     assert "status" in text
 
 

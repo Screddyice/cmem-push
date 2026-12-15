@@ -38,6 +38,43 @@ def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
     assert caught.value.exit_code == 2 and ".cmem-push.json" in str(caught.value)
 
 
+@pytest.mark.parametrize("data, named", [
+    ({"production": {"x": 1}}, '"production" must be a string'),
+    ({"review": {"threshold": "high"}}, '"review.threshold" must be a number'),
+    ({"review": {"threshold": True}}, '"review.threshold" must be a number'),
+    ({"review": {"hosted": "false"}}, '"review.hosted" must be true or false'),
+    ({"review": {"trusted_reviewers": "octo"}}, '"review.trusted_reviewers" must be a list'),
+    ({"limits": {"files": None}}, '"limits.files" must be a whole number'),
+    ({"limits": {"files": 2.5}}, '"limits.files" must be a whole number'),
+    ({"limits": {"files": True}}, '"limits.files" must be a whole number'),
+    ({"commands": {"test": 5}}, '"commands.test" must be a string'),
+    ({"deploy": {"smoke": {"staging": []}}}, '"deploy.smoke.staging" must be a string'),
+    ({"base": "--output=/tmp/x"}, '"base" must be a branch name'),
+    ({"base": "two words"}, '"base" must be a branch name'),
+    ({"production": ""}, '"production" must be a branch name'),
+])
+def test_a_value_of_the_wrong_type_is_a_config_error_naming_the_key(git_repo, data, named):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(data))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2
+    assert ".cmem-push.json" in str(caught.value) and named in str(caught.value)
+
+
+def test_a_whole_number_threshold_and_keys_from_later_parts_are_accepted(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(
+        {"review": {"threshold": 1, "extra": "kept"}, "later": {"a": [1]}}))
+    cfg = config.load(git_repo.path)
+    assert cfg.review.threshold == 1 and cfg.review.extra == "kept" and cfg.later.a == [1]
+
+
+def test_package_json_scripts_that_are_not_an_object_are_a_config_error(git_repo):
+    (git_repo.path / "package.json").write_text('{"scripts": null}')
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2 and "package.json" in str(caught.value)
+
+
 def test_base_is_the_default_branch_without_origin_staging(git_repo):
     git_repo.git("push", "-q", "origin", "--delete", "staging")
     git_repo.git("checkout", "-q", "-b", "trunk")
