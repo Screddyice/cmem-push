@@ -47,7 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cmem-push", description=sys.modules[__package__].__doc__)
     subparsers = _Subparsers(parser.add_subparsers(dest="command", metavar="command", required=True))
     for info in sorted(pkgutil.iter_modules(commands.__path__), key=lambda found: found.name):
-        module = importlib.import_module(f"{commands.__name__}.{info.name}")
+        try:
+            module = importlib.import_module(f"{commands.__name__}.{info.name}")
+        except Exception as exc:  # one command file that cannot load must not pass for a missing command
+            raise CmemError(f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}") from exc
         if hasattr(module, "register"):
             module.register(subparsers)
     return parser
@@ -72,12 +75,16 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     try:
         args = build_parser().parse_args(argv)
-    except SystemExit as stop:
-        code = stop.code if isinstance(stop.code, int) else 2
+    except (SystemExit, CmemError) as stop:  # a usage error, or a command file that cannot be loaded
+        usage = isinstance(stop, SystemExit)
+        code = (stop.code if isinstance(stop.code, int) else 2) if usage else stop.exit_code
+        error = "usage error" if usage else str(stop)
+        if not usage:
+            print(f"cmem-push: {error}", file=sys.stderr)
         if code and "--json" in argv:
-            print(json.dumps({"command": None, "ok": False, "exit_code": code, "error": "usage error"}))
+            print(json.dumps({"command": None, "ok": False, "exit_code": code, "error": error}))
         return code
-    target = Path(args.repo).resolve()
+    target = Path(args.repo).expanduser().resolve()
     args.repo = args.slug = args.branch = args.sha = args.config = None
     args.detail, args.emitted, error = {}, False, ""
     started, clock = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.monotonic()
@@ -93,7 +100,7 @@ def main(argv=None) -> int:
         print(f"cmem-push {args.command}: {error}", file=sys.stderr)
         if args.json and not args.emitted:
             print(json.dumps({"command": args.command, "ok": False, "exit_code": code, "error": error}))
-    try:
+    try:  # the contract has three outcomes: a usage or config error (2) is recorded as failed, like 1
         ledger.record_run(args.command, args.slug or str(args.repo or target), args.branch or "",
                           args.sha or "", started, int((time.monotonic() - clock) * 1000),
                           {0: "ok", 3: "blocked"}.get(code, "failed"), args.detail)

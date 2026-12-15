@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -124,6 +125,25 @@ def test_commands_detected_from_pyproject(git_repo):
     assert cfg.commands.e2e == "python3 -m pytest -q tests/e2e"
 
 
+def test_a_later_source_is_read_only_when_an_earlier_one_left_a_command_unfound(git_repo):
+    (git_repo.path / "Makefile").write_text("lint:\n\truff check .\ntest:\n\tpytest\ne2e:\n\tpytest e2e\n")
+    (git_repo.path / "package.json").write_text("{broken")
+    (git_repo.path / "pyproject.toml").write_text("not = [toml")
+    cfg = config.load(git_repo.path)
+    assert (cfg.commands.lint, cfg.commands.test, cfg.commands.e2e) == ("make lint", "make test", "make e2e")
+    (git_repo.path / "Makefile").write_text("lint:\n\truff check .\n")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "package.json" in str(caught.value)
+    (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest", "e2e": "pw"}}))
+    cfg = config.load(git_repo.path)
+    assert (cfg.commands.lint, cfg.commands.test, cfg.commands.e2e) == ("make lint", "npm run test", "npm run e2e")
+    (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest"}}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "pyproject.toml" in str(caught.value)
+
+
 def test_configured_commands_win_over_detection(git_repo):
     (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": "tox"}}))
@@ -140,6 +160,26 @@ def test_home_and_channel_follow_the_environment(sandbox, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_CHANNEL", "prod")
     with pytest.raises(config.ConfigError):
         config.channel()
+
+
+def test_home_expands_a_tilde_that_no_shell_expanded(sandbox, monkeypatch):
+    monkeypatch.setenv("CMEM_PUSH_HOME", "~/state")
+    assert config.home() == sandbox / "state"
+
+
+def test_devin_override_may_be_a_name_on_the_path_or_a_file(sandbox, monkeypatch):
+    bin_dir = sandbox / "bin"
+    bin_dir.mkdir()
+    tool = bin_dir / "my-devin"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CMEM_PUSH_DEVIN", "my-devin")
+    assert config.devin_bin() == str(tool)
+    monkeypatch.setenv("CMEM_PUSH_DEVIN", str(tool))
+    assert config.devin_bin() == str(tool)
+    monkeypatch.setenv("CMEM_PUSH_DEVIN", str(sandbox / "gone"))
+    assert config.devin_bin() == str(sandbox / "gone")  # kept, so doctor can name what is missing
 
 
 def test_actor_prefers_the_override_then_ci_then_gh(fake_gh, monkeypatch):

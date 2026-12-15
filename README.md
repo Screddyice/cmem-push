@@ -67,7 +67,8 @@ What is left out is detected:
 - `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
   (the repo's default branch), otherwise `production`.
 - `commands` come from the `Makefile` (`lint`, `test` and `e2e` targets), then the `package.json`
-  scripts, then `pyproject.toml` (pytest and ruff). Set a command to `""` to switch it off.
+  scripts, then `pyproject.toml` (pytest and ruff). A later file is read only when a command is
+  still not found. Set a command to `""` to switch it off.
 
 A config file that is not valid JSON, or that gives a key the wrong type (`"threshold": "high"`,
 `"hosted": "false"`), stops the command with exit code 2 and names the file and the key. `base` and
@@ -80,14 +81,15 @@ These environment variables change where things live:
 | `CMEM_PUSH_HOME` | `~/.cmem-push` | Ledgers and channel checkouts |
 | `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
 | `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
-| `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary |
+| `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary: a path, or a name on the `PATH` |
 | `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV launcher |
 | `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module |
 | `CMEM_PUSH_JURY_PYTHON` | the `python` beside the jury's own `llmjury` | Interpreter for the jury module |
 | `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else your `gh` login | Who is running the command |
 
 Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
-config error) or 3 (blocked: a tool or check could not run). Each run adds a row to the ledger at
+config error) or 3 (blocked: a tool or check could not run). Each run of a command adds a row (a
+usage error stops before any command starts, so it adds none) to the ledger at
 `$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it back: recent runs in this repo,
 how long PRs took to open (only `pr` runs that ended ok count), and the last `stage` and `promote`.
 `cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is not

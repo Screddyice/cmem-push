@@ -9,6 +9,7 @@ from . import CmemError, proc
 
 PR_FIELDS = ("number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,"
              "mergeable,labels")
+PR_LIMIT = 1000  # pr_list asks for this many and fails when it gets them, so a cut-off list is never used
 MERGE_METHODS = ("merge", "squash", "rebase")
 STATUS_STATES = ("error", "failure", "pending", "success")
 
@@ -58,6 +59,8 @@ def api(path, method="GET", fields=None, paginate=False):
     if method != "GET" or fields:
         args += ["--method", method]
     for key, value in (fields or {}).items():
+        if isinstance(value, (list, dict)):
+            raise ValueError(f"gh api field {key!r}: only strings, numbers, true, false and null can be sent")
         args += ["-f", f"{key}={value}"] if isinstance(value, str) else ["-F", f"{key}={json.dumps(value)}"]
     return _json(run(args + (["--paginate"] if paginate else [])))
 
@@ -78,7 +81,10 @@ def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
 def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
     args = ["pr", "list", "--repo", slug, "--state", state]
     args += (["--base", base] if base else []) + (["--head", head] if head else [])
-    return _json(run(args + ["--json", fields, "--limit", "200"]))
+    found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
+    if len(found) >= PR_LIMIT:
+        raise GhError(f"gh pr list returned {PR_LIMIT} PRs, its limit, so some may be missing")
+    return found
 
 
 def pr_create(slug, base, head, title, body, draft=False) -> str:

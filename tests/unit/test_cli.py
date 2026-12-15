@@ -134,5 +134,24 @@ def test_an_unknown_channel_stops_the_command_before_it_runs(hello, git_repo, ca
     assert "hello there" not in err
 
 
+def test_a_command_file_that_cannot_be_imported_is_blocked_not_a_crash(tmp_path, monkeypatch, capsys):
+    extra = tmp_path / "broken_commands"
+    extra.mkdir()
+    (extra / "broken.py").write_text("import a_module_that_is_not_installed\n")
+    monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
+    monkeypatch.delitem(sys.modules, "cmem_push.commands.broken", raising=False)
+    assert cli.main(["doctor", "--json"]) == 3
+    out, err = capsys.readouterr()
+    assert json.loads(out)["exit_code"] == 3 and "a_module_that_is_not_installed" in json.loads(out)["error"]
+    assert "broken" in err
+
+
+def test_repo_expands_a_tilde_that_no_shell_expanded(hello, git_repo, sandbox, capsys):
+    hello()
+    (sandbox / "link").symlink_to(git_repo.path)
+    assert cli.main(["hello", "--repo=~/link", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["repo"] == str(git_repo.path)
+
+
 def test_cmem_error_defaults_to_blocked():
     assert CmemError("x").exit_code == 3 and CmemError("x", exit_code=2).exit_code == 2

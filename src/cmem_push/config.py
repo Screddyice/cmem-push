@@ -73,15 +73,13 @@ def load(repo) -> Config:
         if not isinstance(data, dict):
             raise ConfigError(f"{path}: must be a JSON object")
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
-    cfg.repo = root
+    cfg.repo = root  # an attribute, not a key: the settings stay JSON and a key in the file cannot replace it
     for key in ("base", "production"):  # these become git arguments, so they must not read as options
         if cfg[key].startswith("-") or re.search(r"\s", cfg[key]) or not (cfg[key] or key == "base"):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
     cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
     unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
-    for name, command in (_detect_commands(root) if unset else {}).items():
-        if name in unset:
-            cfg["commands"][name] = command
+    cfg["commands"].update(_detect_commands(root, unset))
     return cfg
 
 
@@ -96,31 +94,41 @@ def _read(path: Path) -> str:
     return path.read_text(errors="replace") if path.is_file() else ""
 
 
-def _detect_commands(root: Path) -> dict[str, str]:
-    """lint, test and e2e from the Makefile, then package.json, then pyproject.toml."""
-    found, makefile = {}, _read(root / "Makefile")
-    try:
-        scripts = json.loads(_read(root / "package.json") or "{}").get("scripts", {})
-        tool = tomllib.loads(_read(root / "pyproject.toml")).get("tool", {})
-        if not isinstance(scripts, dict) or not isinstance(tool, dict):
-            raise ValueError('"scripts" in package.json or "tool" in pyproject.toml is not a table')
-    except (ValueError, AttributeError) as exc:
-        raise ConfigError(f"{root}: cannot read package.json or pyproject.toml ({exc})") from None
-    python = {"lint": "ruff check ." if "ruff" in tool else "",
-              "test": "python3 -m pytest -q" if "pytest" in tool else "",
-              "e2e": "python3 -m pytest -q tests/e2e" if "pytest" in tool and (root / "tests/e2e").is_dir() else ""}
-    for name in ("lint", "test", "e2e"):
-        if re.search(rf"^{name}\s*:(?!=)", makefile, re.M):
-            found[name] = f"make {name}"
-        elif name in scripts:
-            found[name] = f"npm run {name}"
-        elif python[name]:
-            found[name] = python[name]
+def _npm(root: Path) -> dict[str, str]:
+    scripts = json.loads(_read(root / "package.json") or "{}").get("scripts", {})
+    if not isinstance(scripts, dict):
+        raise ValueError('"scripts" is not an object')
+    return {name: f"npm run {name}" for name in scripts}
+
+
+def _python(root: Path) -> dict[str, str]:
+    tool = tomllib.loads(_read(root / "pyproject.toml")).get("tool", {})
+    if not isinstance(tool, dict):
+        raise ValueError('"tool" is not a table')
+    pytest, e2e = "pytest" in tool, (root / "tests/e2e").is_dir()
+    return {"lint": "ruff check ." if "ruff" in tool else "", "test": "python3 -m pytest -q" if pytest else "",
+            "e2e": "python3 -m pytest -q tests/e2e" if pytest and e2e else ""}
+
+
+def _detect_commands(root: Path, names: list[str]) -> dict[str, str]:
+    """names found in the Makefile, then package.json, then pyproject.toml.
+
+    A later file is read only when a name is still unfound, so a broken one that is not needed is no error.
+    """
+    makefile = _read(root / "Makefile")
+    found = {name: f"make {name}" for name in names if re.search(rf"^{name}\s*:(?!=)", makefile, re.M)}
+    for file, read in (("package.json", _npm), ("pyproject.toml", _python)):
+        left = [name for name in names if name not in found]
+        try:
+            commands = read(root) if left else {}
+        except (ValueError, AttributeError) as exc:
+            raise ConfigError(f"{root / file}: cannot read it ({exc})") from None
+        found.update({name: commands[name] for name in left if commands.get(name)})
     return found
 
 
 def home() -> Path:
-    return Path(os.environ.get("CMEM_PUSH_HOME") or Path.home() / ".cmem-push")
+    return _path("CMEM_PUSH_HOME", "~/.cmem-push")
 
 
 def channel() -> str:
@@ -144,7 +152,9 @@ def _path(variable: str, default: str) -> Path:
 
 
 def devin_bin() -> str | None:
-    return os.environ.get("CMEM_PUSH_DEVIN") or shutil.which("devin")
+    """CMEM_PUSH_DEVIN (a path, or a name on the PATH), else devin on the PATH. None when there is none."""
+    name = os.environ.get("CMEM_PUSH_DEVIN")
+    return shutil.which(name or "devin") or name or None
 
 
 def jev_launcher() -> Path:

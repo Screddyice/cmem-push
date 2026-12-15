@@ -110,5 +110,8 @@ def fetch(repo, remote="origin", *refs) -> None:
 
 
 def push(repo, refspec, remote="origin", lease=None) -> None:
-    """Push refspec. lease="branch:sha" pushes only if the remote branch is still at sha."""
+    """Push refspec. lease="branch:sha" pushes only if the remote branch is still at sha.
+
+    With a lease git also allows an update that is not a fast-forward, so check ancestry first.
+    """
     git(repo, "push", "-q", *([f"--force-with-lease={lease}"] if lease else []), remote, refspec)

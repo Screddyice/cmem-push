@@ -52,6 +52,14 @@ def test_pr_view_list_and_labels(fake_gh):
     assert gh.pr_list(SLUG, head="feat") == []
 
 
+def test_a_pr_list_that_hit_the_limit_is_an_error_not_a_short_list(fake_gh, monkeypatch):
+    monkeypatch.setattr(gh, "PR_LIMIT", 2)
+    fake_gh.rule(r"^pr list .*--limit 2$", [{"number": 1}, {"number": 2}])
+    with pytest.raises(gh.GhError) as caught:
+        gh.pr_list(SLUG, base="staging")
+    assert "2" in str(caught.value) and caught.value.exit_code == 3
+
+
 def test_pr_create_edit_comment_send_the_body_on_stdin(fake_gh):
     fake_gh.rule(r"^pr create ", "https://github.com/acme/widget/pull/9\n")
     fake_gh.rule(r"^pr (edit|comment) 9 ")
@@ -137,6 +145,13 @@ def test_generic_api_sends_typed_fields(fake_gh):
     assert gh.api("repos/acme/widget/labels", "POST", {"name": "hold", "n": 3, "on": True}) == {"name": "hold"}
     assert fake_gh.calls()[0]["argv"] == ["api", "repos/acme/widget/labels", "--method", "POST",
                                           "-f", "name=hold", "-F", "n=3", "-F", "on=true"]
+
+
+def test_generic_api_refuses_a_list_or_object_field(fake_gh):
+    fake_gh.rule(r"^api ", {})
+    with pytest.raises(ValueError):
+        gh.api("repos/acme/widget/labels", "POST", {"names": ["a", "b"]})
+    assert fake_gh.calls() == []
 
 
 def test_an_unmatched_call_fails_loudly(fake_gh):
