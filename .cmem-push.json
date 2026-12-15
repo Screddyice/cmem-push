@@ -1,0 +1,6 @@
+{
+  "base": "staging",
+  "production": "main",
+  "commands": {"lint": "", "test": "python3 -m pytest -q", "e2e": "python3 -m pytest -q tests/e2e"},
+  "database": {"engine": "sqlite", "migrations": "src/cmem_push/migrations"}
+}

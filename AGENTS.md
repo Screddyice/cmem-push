@@ -43,7 +43,8 @@ stdout, human text on stderr).
 | `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
 | `CMEM_PUSH_DEVIN` | newest Devin CLI found | Devin CLI binary |
 | `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV stdio MCP launcher |
-| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (`ask_peer`, `PEER_STRENGTHS`, `chain`) |
+| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (`ask_peer`, `PEER_STRENGTHS`, `chain`, `model_for`) |
+| `CMEM_PUSH_JURY_PYTHON` | the `python` beside the `llmjury` path in `~/.config/llmjury/local-council.json` | Interpreter that can import the jury module |
 | `CMEM_PUSH_ACTOR` | `gh api user` login, or `GITHUB_ACTOR` in CI | Who is running the command |
 
 ## Layout
@@ -58,7 +59,9 @@ src/cmem_push/
   ledger.py         sqlite run ledger with numbered migrations
   report.py         Report dataclass shared by gates
   jev.py            JEV stdio client: decide(text, questions, context=None) -> answers | None
-  jury.py           reviewers through the LLM Jury module, with a built-in Devin fallback
+  jury.py           reviewers through the LLM Jury module, with a built-in Devin fallback. The jury
+                    needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
+                    over stdin and stdout; it never imports the jury in-process
   migrations/       NNNN_name.sql for the ledger
   commands/         one module per subcommand
 skills/<name>/SKILL.md   one skill per command, plus the umbrella /cmem-push
@@ -83,6 +86,12 @@ Commit statuses (context names are fixed):
 | `cmem-push/preflight` | `preflight`, `promote` | `staging` head SHA | Staging can go to production |
 
 The label `hold` on a PR keeps `stage` from merging it.
+
+`stage` trusts a `cmem-push/review` status only when the account that created it has admin
+permission on the repo or is listed in `review.trusted_reviewers`. Anyone with write access can
+post a status, so the creator is checked, not just the context name. Known limit: on a free
+private repo there is no branch protection, so a collaborator can still push straight to a
+branch. The gates here govern what the pipeline merges, not what people push by hand.
 
 Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
 `outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
@@ -120,6 +129,14 @@ Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outc
    and findings, and, when `review.hosted` is true, a `/devin review` comment for Devin's hosted
    review.
 
+The score is computed once per round, on that round's new evidence. It is never rerun on unchanged
+evidence to fish for a pass. A blocking finding is fixed with a new commit, and a new commit needs
+a new review because the status is tied to the head SHA.
+
+JEV question shapes: `{"type": "choice", "criteria": {label: description}, "instructions": ...}`
+answers `{choice, confidence, probabilities}`; `{"type": "noul", "criteria": {"true": ..., "false": ...},
+"instructions": ...}` answers `{noul: <probability of true>}`. Text is capped at 29,000 characters.
+
 JEV or every reviewer unavailable exits 3 and sets no success status. A diff that matches a secret
 pattern is never sent to JEV or a reviewer. `--all` reviews every open PR into the base branch.
 
@@ -138,8 +155,9 @@ could fail.
 
 - Migration set: every migration on the production ref is still present and unchanged on staging;
   new ones sort after the old ones.
-- Rehearsal: build a database from the production ref's migrations (or copy the real production
-  database when one is configured), add seed data, apply the pending migrations, and compare the
+- Rehearsal: build a database from the production ref's migrations (or take a consistent snapshot
+  of the real production database with the sqlite backup API when one is configured, never a raw
+  file copy), add seed data, turn foreign keys on, apply the pending migrations, and compare the
   result with a database built fresh from staging's migrations. Check row counts, integrity and
   foreign keys.
 - Live drift, when database URLs are set: staging's live schema against the expected schema, and
@@ -150,9 +168,12 @@ Engines: `sqlite` in full; `postgres` through `psql` for the migration set and l
 
 ### `promote`: staging to production
 
-Requires `cmem-push/staging` success on the staging head and a passing preflight. Fast-forwards
-the production branch to staging, tags `prod-<UTC timestamp>`, runs `deploy.production` and its
-smoke command, and records the promotion. Nothing to promote is exit 0. A scheduled run goes
+Requires `cmem-push/staging` success on the staging head and a passing preflight. It pins the
+staging SHA that preflight checked, confirms production is an ancestor of it, and pushes that
+exact SHA only if production is still where preflight saw it; if either branch moved, it stops.
+It then tags `prod-<UTC timestamp>`, runs `deploy.production` and its
+smoke command in the same run (a push made with the workflow token starts no other workflow),
+backs up a configured sqlite production database before migrating it, and records the promotion. Nothing to promote is exit 0. A scheduled run goes
 every 24 hours. A manual run (`--manual`) is allowed only when the actor has admin permission on
 the repo. `--dry-run` reports without changing anything.
 
