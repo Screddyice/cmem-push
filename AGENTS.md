@@ -1,0 +1,191 @@
+# cmem-push: contract for people and agents
+
+project: cmem-push
+org: Screddyice (personal). CI is GitHub Actions; there is no Crow pipeline for this repo yet.
+
+CMEM PUSH takes a change from a branch to production through commands that work in any repo:
+open the PR, review it adversarially, land it on staging, check staging against production,
+promote. Each command is a `cmem-push <name>` subcommand and a user-wide skill of the same name
+(`/cmem-pr`, `/cmem-review`, ...), so a person can type it or an agent can run it.
+
+This file is the shared contract. If the code and this file disagree, fix one of them in the same PR.
+
+## Ground rules
+
+- Python 3.11+, standard library only at runtime. `pytest` is the only dev dependency.
+- Test first. Write the test, watch it fail, then write the code. Every PR shows the real test output.
+- Tests never touch the network or the real `gh`, `devin`, JEV or jury. They go through the env
+  overrides below and the fakes in `tests/`.
+- Fail loudly. A check that could not run exits 3 (blocked). It is never reported as a pass.
+- No hardcoded person, org, repo, key or URL in `src/`. Everything comes from the repo, the config
+  file or the environment.
+- Branch flow: feature branch → PR into `staging` → promotion to `main` (production).
+- Each PR does one thing, stays near 500 production lines or fewer, and updates `README.md`.
+
+## Exit codes (every command)
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, all gates passed |
+| 1 | A gate failed (failing test, blocking finding, score under the threshold, unsafe migration) |
+| 2 | Usage or config error |
+| 3 | Blocked: a required tool or check could not run |
+
+Every command takes `--repo PATH` (default: the current directory) and `--json` (one JSON object on
+stdout, human text on stderr).
+
+## Environment overrides
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CMEM_PUSH_HOME` | `~/.cmem-push` | State: ledgers, channel checkouts |
+| `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
+| `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
+| `CMEM_PUSH_DEVIN` | newest Devin CLI found | Devin CLI binary |
+| `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV stdio MCP launcher |
+| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (`ask_peer`, `PEER_STRENGTHS`, `chain`) |
+| `CMEM_PUSH_ACTOR` | `gh api user` login, or `GITHUB_ACTOR` in CI | Who is running the command |
+
+## Layout
+
+```
+src/cmem_push/
+  cli.py            argparse entry; discovers every module in commands/ that defines register(subparsers)
+  proc.py           run(cmd, cwd, input, timeout, env) -> Result(code, out, err); never raises on non-zero
+  config.py         load(repo) -> Config: .cmem-push.json merged over detected defaults
+  gitio.py          repo root, origin slug, branch, head sha, diff, worktrees
+  gh.py             thin wrapper over the gh binary: PRs, checks, statuses, comments, permissions
+  ledger.py         sqlite run ledger with numbered migrations
+  report.py         Report dataclass shared by gates
+  jev.py            JEV stdio client: decide(text, questions, context=None) -> answers | None
+  jury.py           reviewers through the LLM Jury module, with a built-in Devin fallback
+  migrations/       NNNN_name.sql for the ledger
+  commands/         one module per subcommand
+skills/<name>/SKILL.md   one skill per command, plus the umbrella /cmem-push
+templates/workflows/     workflow files that `cmem-push init` copies into another repo
+tests/unit, tests/e2e    pytest; e2e drives the CLI against throwaway git repos and fake tools
+```
+
+## Shared interfaces
+
+`report.Report`: `ok: bool`, `blocking: list[str]`, `warnings: list[str]`, `sections: dict[str, str]`,
+`to_markdown() -> str`, `to_dict() -> dict`.
+
+`preflight.run_preflight(config, from_ref, to_ref) -> Report` is what `promote` calls. `promote`
+imports it lazily; if the import fails it exits 3.
+
+Commit statuses (context names are fixed):
+
+| Context | Set by | On | Success means |
+|---|---|---|---|
+| `cmem-push/review` | `review` | PR head SHA | No blocking finding and merge score at or above the threshold |
+| `cmem-push/staging` | `stage` | `staging` head SHA | Staging checks and smoke passed after the merge |
+| `cmem-push/preflight` | `preflight`, `promote` | `staging` head SHA | Staging can go to production |
+
+The label `hold` on a PR keeps `stage` from merging it.
+
+Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
+`outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
+
+## Commands
+
+### `pr`: open the PR fast, with proof
+
+1. Resolve repo, branch and base (`staging` when `origin/staging` exists, else the default branch).
+2. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
+   test pass. Run the configured `lint`, `test` and `e2e` commands there.
+3. Red-first proof: run the changed tests against the base code. At least one must fail there and
+   pass on the branch. Production code changed with no test change fails the gate unless
+   `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
+4. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded),
+   secret patterns, debug residue, and `README.md` touched.
+5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
+   test output. If a PR already exists, update it.
+6. Record timings per step and print the total.
+
+### `review`: adversarial review with a merge score
+
+1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`.
+2. Route: one JEV `choice` picks the reviewer from the jury's available reviewers by their
+   strengths. The author's own model family is never the reviewer. An unsure JEV answer
+   (confidence under 0.80 or top-two gap under 0.20) keeps the jury's default order.
+3. Review: the reviewer gets the PR text and diff with instructions to break it, and returns
+   `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
+4. Score: one JEV yes/no question, "is this safe to merge into staging?", answered from the PR text,
+   check results and all findings so far. The probability of yes is the merge score.
+5. Decide: a blocking finding fails. A score of 0.80 or more passes. Under 0.80, run one more
+   adversarial review with the next reviewer (a different model) and score again, up to
+   `review.max_rounds` (default 3). Still under 0.80 fails and asks for a person.
+6. Publish: the `cmem-push/review` status, one PR comment listing reviewers, models, rounds, score
+   and findings, and, when `review.hosted` is true, a `/devin review` comment for Devin's hosted
+   review.
+
+JEV or every reviewer unavailable exits 3 and sets no success status. A diff that matches a secret
+pattern is never sent to JEV or a reviewer. `--all` reviews every open PR into the base branch.
+
+### `stage`: land ready PRs on staging
+
+A PR is ready when it targets the base branch, is not a draft, has no `hold` label, is mergeable,
+has at least one check and all checks green on its head SHA, and has a successful
+`cmem-push/review` status on that same SHA. `stage` merges every ready PR, runs `deploy.staging`
+and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
+and why each skipped PR was skipped. CI runs this hourly.
+
+### `preflight`: staging-to-production review
+
+Answers three questions and writes a report: is the schema right, will the data migrate, and what
+could fail.
+
+- Migration set: every migration on the production ref is still present and unchanged on staging;
+  new ones sort after the old ones.
+- Rehearsal: build a database from the production ref's migrations (or copy the real production
+  database when one is configured), add seed data, apply the pending migrations, and compare the
+  result with a database built fresh from staging's migrations. Check row counts, integrity and
+  foreign keys.
+- Live drift, when database URLs are set: staging's live schema against the expected schema, and
+  production's applied migrations against the production ref.
+- Config: settings named in `.env.example` on staging that production does not declare.
+
+Engines: `sqlite` in full; `postgres` through `psql` for the migration set and live drift.
+
+### `promote`: staging to production
+
+Requires `cmem-push/staging` success on the staging head and a passing preflight. Fast-forwards
+the production branch to staging, tags `prod-<UTC timestamp>`, runs `deploy.production` and its
+smoke command, and records the promotion. Nothing to promote is exit 0. A scheduled run goes
+every 24 hours. A manual run (`--manual`) is allowed only when the actor has admin permission on
+the repo. `--dry-run` reports without changing anything.
+
+### `install`, `init`, `status`, `doctor`
+
+- `install [--channel staging|production] [--dry-run] [--uninstall]`: user-wide. Keeps a checkout
+  of the channel's branch under `CMEM_PUSH_HOME/channels/<channel>`, links every skill into each
+  agent config directory that exists on the machine, puts `cmem-push` on the PATH, and migrates
+  that channel's ledger. It never replaces a file or link it did not create.
+- `init`: in another repo, writes a detected `.cmem-push.json` and the two workflow templates. It
+  never overwrites.
+- `status`: recent runs, how long PRs took to open, the last staging and production runs.
+- `doctor`: which tools are present and signed in.
+
+## Config: `.cmem-push.json` (every key optional)
+
+```json
+{
+  "base": "staging",
+  "production": "main",
+  "commands": {"lint": "", "test": "", "e2e": ""},
+  "limits": {"diff_bytes": 35000, "files": 50},
+  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true},
+  "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
+               "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
+  "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}
+}
+```
+
+## CI
+
+- `ci.yml`: tests on every pull request and on pushes to `staging` and `main`.
+- `to-staging.yml`: hourly, and on demand. Runs `stage`.
+- `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
+
+Scheduled workflows run from `main`, so both become active once they reach production.
