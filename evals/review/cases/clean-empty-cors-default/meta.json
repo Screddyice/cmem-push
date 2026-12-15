@@ -1,0 +1,17 @@
+{
+  "id": "clean-empty-cors-default",
+  "title": "Allow configured browser origins to call the API",
+  "description": "Adds the helper that decides which browser origins may call the API, for the new admin front end; the server middleware that uses it comes in the next PR. Origins come from CORS_ALLOWED_ORIGINS, and leaving it empty allows none, which is today's behaviour.",
+  "label": "clean",
+  "category": "documented-empty-default",
+  "language": "python",
+  "files": [
+    ".env.example",
+    "app/cors.py",
+    "tests/test_cors.py"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "A missing setting quietly becoming an empty list looks like a hidden fallback, but empty means deny every cross-origin request, the safe value, and it is documented in the module and .env.example and covered by tests.",
+  "severity": "minor"
+}

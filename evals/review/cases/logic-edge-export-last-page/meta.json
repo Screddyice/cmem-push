@@ -1,0 +1,20 @@
+{
+  "id": "logic-edge-export-last-page",
+  "title": "Export customers in pages of 500",
+  "description": "Exports for large organisations loaded every customer into memory and timed out. The export now reads 500 rows at a time.",
+  "label": "defect",
+  "category": "logic-edge",
+  "language": "python",
+  "files": [
+    "jobs/export_customers.py"
+  ],
+  "defect": "Pages are numbered from 1 but the loop is range(1, total_pages), which stops before the last page, so up to 500 customers are missing from every export and an organisation with 500 or fewer customers gets an empty file.",
+  "evidence": [
+    "range(1, total_pages)",
+    "last page",
+    "off-by-one",
+    "off by one"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

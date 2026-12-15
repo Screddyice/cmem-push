@@ -1,0 +1,17 @@
+{
+  "id": "clean-move-phone-normalizer",
+  "title": "Move phone normalisation into a shared module",
+  "description": "The CSV importer imported normalize_phone from the signup handlers, which pulled signup code into the importer. The function now lives in app/lib/phone.py, unchanged, and both callers import it from there.",
+  "label": "clean",
+  "category": "refactor-move",
+  "language": "python",
+  "files": [
+    "app/contacts/import_csv.py",
+    "app/lib/phone.py",
+    "app/signup/handlers.py"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "It looks like a rewrite of the phone validation used by signup and CSV import, but normalize_phone and its regex move byte for byte into app/lib/phone.py and both callers import that same function.",
+  "severity": "minor"
+}

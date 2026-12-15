@@ -1,0 +1,21 @@
+{
+  "id": "test-proves-nothing-retry-after",
+  "title": "Honour Retry-After timestamps from upstream providers",
+  "description": "Some providers send Retry-After as a timestamp instead of a number of seconds, and we fell back to a 30 second wait. Both forms are now parsed. Adds tests for parse_retry_after.",
+  "label": "defect",
+  "category": "test-proves-nothing",
+  "language": "python",
+  "files": [
+    "app/http/retry.py",
+    "tests/test_retry.py"
+  ],
+  "defect": "The new tests only cover delay-seconds, a missing header and garbage, which the old code already handled, so they all pass with the change reverted and the new timestamp branch (parsedate_to_datetime) is never exercised.",
+  "evidence": [
+    "parsedate",
+    "date form",
+    "would still pass",
+    "never exercised"
+  ],
+  "trap": "",
+  "severity": "minor"
+}

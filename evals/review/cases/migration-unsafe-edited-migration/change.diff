@@ -1,0 +1,46 @@
+diff --git a/app/subscriptions.py b/app/subscriptions.py
+index 59e7669..62630a8 100644
+--- a/app/subscriptions.py
++++ b/app/subscriptions.py
+@@ -1,13 +1,21 @@
+-def start_subscription(db, org_id, plan):
++from datetime import datetime, timedelta, timezone
++
++TRIAL_DAYS = 14
++
++
++def start_subscription(db, org_id, plan, trial=False):
++    trial_ends_at = None
++    if trial:
++        trial_ends_at = (datetime.now(timezone.utc) + timedelta(days=TRIAL_DAYS)).isoformat()
+     cur = db.execute(
+-        "INSERT INTO subscriptions (org_id, plan) VALUES (?, ?)",
+-        (org_id, plan),
++        "INSERT INTO subscriptions (org_id, plan, trial_ends_at) VALUES (?, ?, ?)",
++        (org_id, plan, trial_ends_at),
+     )
+     return cur.lastrowid
+ 
+ 
+ def active_subscriptions(db, org_id):
+     return db.execute(
+-        "SELECT id, plan, status FROM subscriptions WHERE org_id = ? AND status = 'active'",
++        "SELECT id, plan, status, trial_ends_at FROM subscriptions WHERE org_id = ? AND status = 'active'",
+         (org_id,),
+     ).fetchall()
+diff --git a/migrations/0007_create_subscriptions.sql b/migrations/0007_create_subscriptions.sql
+index 4fac49d..3f85115 100644
+--- a/migrations/0007_create_subscriptions.sql
++++ b/migrations/0007_create_subscriptions.sql
+@@ -1,10 +1,11 @@
+ -- 0007: subscriptions. Shipped in release 2026.10.
+ CREATE TABLE subscriptions (
+     id          INTEGER PRIMARY KEY,
+     org_id      INTEGER NOT NULL REFERENCES orgs(id),
+     plan        TEXT    NOT NULL,
+     status      TEXT    NOT NULL DEFAULT 'active',
++    trial_ends_at TEXT,
+     created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+ );
+ 
+ CREATE INDEX subscriptions_org ON subscriptions(org_id);

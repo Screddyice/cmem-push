@@ -52,3 +52,11 @@ _Not built yet._
 _Not built yet._
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).
+
+## Evals and benchmarks
+
+`evals/review/cases` holds small pull requests with known answers: some have a real defect, and the
+rest are correct changes that only look risky. They will measure how often each reviewer catches a
+defect, how often it raises a false alarm, and whether the merge score keeps safe and unsafe changes
+apart. `tests/unit/test_eval_corpus.py` keeps every case valid, and `evals/review/README.md` explains
+the format and how to add a case.
