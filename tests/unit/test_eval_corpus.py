@@ -29,6 +29,11 @@ CLEAN_CATEGORIES = [
     "refactor-move", "reraise-except", "helper-tenant-filter", "documented-empty-default",
     "additive-migration", "fake-external-api", "dead-code-removal", "bounded-retry",
 ]
+# The size of the set. Raise these when cases are added.
+DEFECTS_PER_CATEGORY = 2
+CLEAN_CATEGORIES_PRESENT = CLEAN_CATEGORIES
+EXPECTED_DEFECTS = DEFECTS_PER_CATEGORY * len(DEFECT_CATEGORIES)
+EXPECTED_CASES = EXPECTED_DEFECTS + len(CLEAN_CATEGORIES_PRESENT)
 LANGUAGES = {"python", "typescript", "sql", "shell", "yaml"}
 SEVERITIES = {"blocking", "minor"}
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -64,14 +69,14 @@ def diff_paths(diff_text):
 
 def test_corpus_has_expected_shape():
     cases = case_dirs()
-    assert len(cases) == 24, f"expected 24 cases, found {len(cases)}"
+    assert len(cases) == EXPECTED_CASES, f"expected {EXPECTED_CASES} cases, found {len(cases)}"
     metas = [load_meta(c) for c in cases]
     labels = Counter(m["label"] for m in metas)
-    assert labels == {"defect": 16, "clean": 8}, labels
+    assert labels == {"defect": EXPECTED_DEFECTS, "clean": len(CLEAN_CATEGORIES_PRESENT)}, labels
     defect_cats = Counter(m["category"] for m in metas if m["label"] == "defect")
-    assert defect_cats == {c: 2 for c in DEFECT_CATEGORIES}, defect_cats
+    assert defect_cats == {c: DEFECTS_PER_CATEGORY for c in DEFECT_CATEGORIES}, defect_cats
     clean_cats = Counter(m["category"] for m in metas if m["label"] == "clean")
-    assert clean_cats == {c: 1 for c in CLEAN_CATEGORIES}, clean_cats
+    assert clean_cats == {c: 1 for c in CLEAN_CATEGORIES_PRESENT}, clean_cats
     ids = [m["id"] for m in metas]
     assert len(ids) == len(set(ids)), "case ids must be unique"
 
