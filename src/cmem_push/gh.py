@@ -1,0 +1,142 @@
+"""A thin wrapper over the gh binary (CMEM_PUSH_GH). Every call returns parsed data or raises GhError.
+
+Repos are named by slug ("owner/name"), so no call depends on the current directory.
+"""
+import json
+import os
+
+from . import CmemError, proc
+
+PR_FIELDS = ("number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,"
+             "mergeable,labels")
+MERGE_METHODS = ("merge", "squash", "rebase")
+STATUS_STATES = ("error", "failure", "pending", "success")
+
+
+class GhError(CmemError):
+    """gh could not answer. missing is True when the binary is absent, False when the call failed."""
+
+    def __init__(self, message: str, missing: bool = False, code: int = 0, stderr: str = ""):
+        super().__init__(message, exit_code=3)
+        self.missing, self.blocked, self.code, self.stderr = missing, missing, code, stderr
+
+
+def binary() -> str:
+    return os.environ.get("CMEM_PUSH_GH") or "gh"
+
+
+def run(args, input=None) -> str:
+    """Run gh with args and return its stdout."""
+    result = proc.run([binary(), *map(str, args)], input=input, timeout=120)
+    if result.missing:
+        raise GhError(f"gh not found: {binary()}", missing=True)
+    if not result.ok:
+        shown = " ".join(map(str, args[:2]))
+        raise GhError(f"gh {shown} failed ({result.code}): {result.err.strip()}", code=result.code,
+                      stderr=result.err)
+    return result.out
+
+
+def _json(text: str):
+    """Parse gh output. --paginate prints one JSON document per page; lists are joined."""
+    decoder, docs, pos, text = json.JSONDecoder(), [], 0, text.strip()
+    try:
+        while pos < len(text):
+            doc, pos = decoder.raw_decode(text, pos)
+            docs.append(doc)
+            pos += len(text[pos:]) - len(text[pos:].lstrip())
+    except ValueError as exc:
+        raise GhError(f"gh printed something that is not JSON: {exc}") from None
+    if len(docs) == 1:
+        return docs[0]
+    return [item for doc in docs for item in (doc if isinstance(doc, list) else [doc])]
+
+
+def api(path, method="GET", fields=None, paginate=False):
+    """gh api path. String fields go as -f, other values as typed -F."""
+    args = ["api", path]
+    if method != "GET" or fields:
+        args += ["--method", method]
+    for key, value in (fields or {}).items():
+        args += ["-f", f"{key}={value}"] if isinstance(value, str) else ["-F", f"{key}={json.dumps(value)}"]
+    return _json(run(args + (["--paginate"] if paginate else [])))
+
+
+def current_user() -> str:
+    return api("user")["login"]
+
+
+def default_branch(slug) -> str:
+    return api(f"repos/{slug}")["default_branch"]
+
+
+def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
+    """One PR by number, branch or URL."""
+    return _json(run(["pr", "view", ref, "--repo", slug, "--json", fields]))
+
+
+def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
+    args = ["pr", "list", "--repo", slug, "--state", state]
+    args += (["--base", base] if base else []) + (["--head", head] if head else [])
+    return _json(run(args + ["--json", fields, "--limit", "200"]))
+
+
+def pr_create(slug, base, head, title, body, draft=False) -> str:
+    """Open a PR and return its URL."""
+    args = ["pr", "create", "--repo", slug, "--base", base, "--head", head, "--title", title, "--body-file", "-"]
+    return run(args + (["--draft"] if draft else []), input=body).strip()
+
+
+def pr_edit(slug, number, title=None, body=None) -> None:
+    args = ["pr", "edit", number, "--repo", slug] + (["--title", title] if title is not None else [])
+    run(args + (["--body-file", "-"] if body is not None else []), input=body)
+
+
+def pr_merge(slug, number, method="squash", sha=None) -> None:
+    """Merge a PR. sha makes gh refuse if the PR head moved."""
+    if method not in MERGE_METHODS:
+        raise ValueError(f"merge method must be one of {MERGE_METHODS}")
+    run(["pr", "merge", number, "--repo", slug, f"--{method}"] + (["--match-head-commit", sha] if sha else []))
+
+
+def pr_comment(slug, number, body) -> None:
+    run(["pr", "comment", number, "--repo", slug, "--body-file", "-"], input=body)
+
+
+def pr_comments(slug, number) -> list[dict]:
+    comments = api(f"repos/{slug}/issues/{number}/comments", paginate=True) or []
+    return [{"id": c["id"], "author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
+             "created_at": c.get("created_at", "")} for c in comments]
+
+
+def pr_labels(slug, number) -> list[str]:
+    return [label["name"] for label in pr_view(slug, number, "labels")["labels"]]
+
+
+def pr_mergeable(slug, number) -> str:
+    """MERGEABLE, CONFLICTING or UNKNOWN."""
+    return pr_view(slug, number, "mergeable")["mergeable"]
+
+
+def check_runs(slug, sha) -> list[dict]:
+    runs = api(f"repos/{slug}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+    return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
+
+
+def statuses(slug, sha) -> list[dict]:
+    """Commit statuses for sha, newest first, each with the login that created it."""
+    return [{"context": s["context"], "state": s["state"], "description": s.get("description") or "",
+             "creator": (s.get("creator") or {}).get("login", ""), "created_at": s.get("created_at", "")}
+            for s in api(f"repos/{slug}/commits/{sha}/statuses?per_page=100")]
+
+
+def set_status(slug, sha, context, state, description="") -> None:
+    if state not in STATUS_STATES:
+        raise ValueError(f"status state must be one of {STATUS_STATES}")
+    api(f"repos/{slug}/statuses/{sha}", "POST",
+        {"state": state, "context": context, "description": description[:140]})
+
+
+def permission(slug, login) -> str:
+    """admin, write, read or none."""
+    return api(f"repos/{slug}/collaborators/{login}/permission")["permission"]

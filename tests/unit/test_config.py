@@ -1,0 +1,100 @@
+import json
+
+import pytest
+
+from cmem_push import config
+
+
+def test_defaults_for_every_key(git_repo):
+    cfg = config.load(git_repo.path)
+    assert cfg.repo == git_repo.path
+    assert (cfg.base, cfg.production) == ("staging", "main")
+    assert (cfg.commands.lint, cfg.commands.test, cfg.commands.e2e) == ("", "", "")
+    assert (cfg.limits.diff_bytes, cfg.limits.files) == (35000, 50)
+    assert (cfg.review.threshold, cfg.review.max_rounds) == (0.8, 3)
+    assert (cfg.review.author, cfg.review.hosted, cfg.review.trusted_reviewers) == ("claude", True, [])
+    assert (cfg.database.engine, cfg.database.migrations) == ("sqlite", "migrations")
+    assert (cfg.database.seed, cfg.database.data_checks) == ("", [])
+    assert cfg.database.staging_url_env == "STAGING_DATABASE_URL"
+    assert cfg.database.production_url_env == "PRODUCTION_DATABASE_URL"
+    assert (cfg.deploy.staging, cfg.deploy.production) == ("", "")
+    assert (cfg.deploy.smoke.staging, cfg.deploy.smoke.production) == ("", "")
+    assert cfg["review"]["threshold"] == 0.8 and json.dumps(cfg)
+
+
+def test_file_values_merge_over_the_defaults(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(
+        {"base": "develop", "review": {"threshold": 0.9}, "commands": {"test": "make t"}}))
+    cfg = config.load(git_repo.path)
+    assert cfg.base == "develop" and cfg.commands.test == "make t"
+    assert (cfg.review.threshold, cfg.review.max_rounds) == (0.9, 3)
+
+
+@pytest.mark.parametrize("text", ["{nope", "[1, 2]", '{"review": 5}'])
+def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
+    (git_repo.path / ".cmem-push.json").write_text(text)
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2 and ".cmem-push.json" in str(caught.value)
+
+
+def test_base_is_the_default_branch_without_origin_staging(git_repo):
+    git_repo.git("push", "-q", "origin", "--delete", "staging")
+    git_repo.git("checkout", "-q", "-b", "trunk")
+    git_repo.git("push", "-q", "origin", "trunk")
+    git_repo.git("remote", "set-head", "origin", "trunk")
+    assert config.load(git_repo.path).base == "trunk"
+
+
+def test_base_without_origin_head_falls_back_to_production(git_repo):
+    git_repo.git("push", "-q", "origin", "--delete", "staging")
+    git_repo.git("remote", "set-head", "origin", "--delete")
+    assert config.load(git_repo.path).base == "main"
+
+
+def test_commands_detected_from_a_makefile(git_repo):
+    (git_repo.path / "Makefile").write_text("lint:\n\truff check .\ntest: lint\n\tpytest\n")
+    cfg = config.load(git_repo.path)
+    assert (cfg.commands.lint, cfg.commands.test, cfg.commands.e2e) == ("make lint", "make test", "")
+
+
+def test_commands_detected_from_package_json(git_repo):
+    (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest", "e2e": "pw"}}))
+    cfg = config.load(git_repo.path)
+    assert (cfg.commands.lint, cfg.commands.test, cfg.commands.e2e) == ("", "npm run test", "npm run e2e")
+
+
+def test_commands_detected_from_pyproject(git_repo):
+    (git_repo.path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n[tool.ruff]\n")
+    (git_repo.path / "tests" / "e2e").mkdir(parents=True)
+    cfg = config.load(git_repo.path)
+    assert cfg.commands.lint == "ruff check ."
+    assert cfg.commands.test == "python3 -m pytest -q"
+    assert cfg.commands.e2e == "python3 -m pytest -q tests/e2e"
+
+
+def test_configured_commands_win_over_detection(git_repo):
+    (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": "tox"}}))
+    assert config.load(git_repo.path).commands.test == "tox"
+
+
+def test_home_and_channel_follow_the_environment(sandbox, monkeypatch):
+    assert config.home() == sandbox / ".cmem-push"
+    assert config.channel() == "dev"
+    monkeypatch.setenv("CMEM_PUSH_CHANNEL", "staging")
+    assert config.channel() == "staging"
+    monkeypatch.delenv("CMEM_PUSH_HOME")
+    assert config.home() == sandbox / ".cmem-push"
+    monkeypatch.setenv("CMEM_PUSH_CHANNEL", "prod")
+    with pytest.raises(config.ConfigError):
+        config.channel()
+
+
+def test_actor_prefers_the_override_then_ci_then_gh(fake_gh, monkeypatch):
+    fake_gh.rule(r"^api user$", {"login": "octo"})
+    assert config.actor() == "octo"
+    monkeypatch.setenv("GITHUB_ACTOR", "ci-bot")
+    assert config.actor() == "ci-bot"
+    monkeypatch.setenv("CMEM_PUSH_ACTOR", "someone")
+    assert config.actor() == "someone"

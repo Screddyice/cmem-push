@@ -1,0 +1,38 @@
+"""doctor: which tools are present and signed in. git and gh are required; the rest are reported."""
+import os
+from pathlib import Path
+
+from .. import cli, config, gh, proc
+
+NEEDS_REPO = False
+
+
+def register(subparsers):
+    parser = subparsers.add_parser("doctor", help="check that the tools are present and signed in")
+    parser.set_defaults(func=run)
+
+
+def _command(name: str, cmd: list[str]) -> dict:
+    result = proc.run(cmd, timeout=30)
+    said = (result.out or result.err).strip().splitlines()
+    return {"name": name, "required": True, "ok": result.ok, "detail": said[0] if said else ""}
+
+
+def _file(name: str, path, executable: bool = True) -> dict:
+    ok = bool(path) and Path(path).is_file() and (not executable or os.access(path, os.X_OK))
+    return {"name": name, "required": False, "ok": ok, "detail": str(path or "not found")}
+
+
+def run(args) -> int:
+    checks = [_command("git", ["git", "--version"]),
+              _command("gh", [gh.binary(), "--version"]),
+              _command("gh auth", [gh.binary(), "auth", "status"]),
+              _file("devin", config.devin_bin()),
+              _file("jev", config.jev_launcher()),
+              _file("jury module", config.jury_module(), executable=False),
+              _file("jury python", config.jury_python())]
+    ok = all(check["ok"] for check in checks if check["required"])
+    lines = [f"{'ok' if c['ok'] else 'MISSING' if c['required'] else 'missing':<9}{c['name']:<13}{c['detail']}"
+             for c in checks]
+    cli.emit(args, {"ok": ok, "repo": args.slug, "checks": checks}, "\n".join(lines))
+    return 0 if ok else 3

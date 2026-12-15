@@ -1,0 +1,129 @@
+import json
+import sys
+
+import pytest
+
+from cmem_push import CmemError, cli, commands, ledger
+
+HELLO = '''
+from cmem_push import CmemError, cli
+
+NEEDS_REPO = {needs_repo}
+
+
+def register(subparsers):
+    parser = subparsers.add_parser("hello", help="say hello")
+    parser.add_argument("--code", type=int, default=0)
+    parser.add_argument("--boom", default="")
+    parser.set_defaults(func=run)
+
+
+def run(args):
+    if args.boom == "known":
+        raise CmemError("bad setting", exit_code=2)
+    if args.boom:
+        raise RuntimeError("kaboom")
+    args.detail["greeting"] = "hi"
+    cli.emit(args, {{"repo": str(args.repo), "slug": args.slug, "branch": args.branch,
+                    "base": args.config.base if args.config else None}}, "hello there")
+    return args.code
+'''
+
+
+@pytest.fixture
+def hello(tmp_path, monkeypatch):
+    """Drop a new command file beside the real ones; nothing else is registered by hand."""
+    def install(needs_repo=True):
+        extra = tmp_path / "extra_commands"
+        extra.mkdir(exist_ok=True)
+        (extra / "hello.py").write_text(HELLO.format(needs_repo=needs_repo))
+        (extra / "helper.py").write_text("VALUE = 1\n")
+        monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
+        for name in ("hello", "helper"):
+            monkeypatch.delitem(sys.modules, f"cmem_push.commands.{name}", raising=False)
+    return install
+
+
+def test_unknown_command_and_no_command_are_exit_2(capsys):
+    assert cli.main(["nope"]) == 2
+    assert cli.main([]) == 2
+    assert "usage" in capsys.readouterr().err.lower()
+
+
+def test_usage_error_with_json_still_prints_json(capsys):
+    assert cli.main(["nope", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["exit_code"] == 2
+
+
+def test_a_new_command_file_is_discovered_with_the_shared_flags(hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"repo": str(git_repo.path), "slug": "acme/widget", "branch": "main",
+                               "base": "staging"}
+    assert "hello there" in err
+    assert cli.main(["hello", "--repo", str(git_repo.path)]) == 0
+    assert capsys.readouterr().out == "hello there\n"
+
+
+def test_every_run_records_one_ledger_row(hello, git_repo):
+    hello()
+    sha = git_repo.git("rev-parse", "HEAD")
+    for code in (0, 1, 3):
+        assert cli.main(["hello", "--repo", str(git_repo.path), "--code", str(code)]) == code
+    runs = ledger.recent_runs()
+    assert [r["outcome"] for r in runs] == ["blocked", "failed", "ok"]
+    assert {(r["command"], r["repo"], r["branch"], r["sha"]) for r in runs} == {
+        ("hello", "acme/widget", "main", sha)}
+    assert runs[0]["detail"] == {"greeting": "hi"}
+    assert runs[0]["duration_ms"] >= 0 and runs[0]["started_at"].endswith("+00:00")
+
+
+def test_a_known_error_keeps_its_exit_code_and_is_recorded(hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "known", "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"command": "hello", "ok": False, "exit_code": 2, "error": "bad setting"}
+    assert "bad setting" in err
+    assert ledger.last("hello")["outcome"] == "failed"
+    assert ledger.last("hello")["detail"] == {"error": "bad setting"}
+
+
+def test_an_unexpected_error_is_blocked_not_a_pass(hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "x", "--json"]) == 3
+    out, err = capsys.readouterr()
+    assert json.loads(out)["error"] == "RuntimeError: kaboom"
+    assert "Traceback" in err
+    assert ledger.last("hello")["outcome"] == "blocked"
+
+
+def test_a_ledger_write_error_never_hides_the_result(hello, git_repo, capsys, monkeypatch):
+    hello()
+
+    def broken(*args, **kwargs):
+        raise ledger.LedgerError("disk full")
+
+    monkeypatch.setattr(ledger, "record_run", broken)
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--code", "1", "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out)["branch"] == "main"
+    assert "ledger" in err and "disk full" in err
+
+
+def test_outside_a_git_repo_is_exit_2(hello, tmp_path, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(tmp_path), "--json"]) == 2
+    out, _ = capsys.readouterr()
+    assert "not a git repository" in json.loads(out)["error"]
+    assert ledger.last("hello")["repo"] == str(tmp_path)
+
+
+def test_a_command_can_opt_out_of_needing_a_repo(hello, tmp_path, capsys):
+    hello(needs_repo=False)
+    assert cli.main(["hello", "--repo", str(tmp_path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"repo": "None", "slug": None, "branch": None, "base": None}
+
+
+def test_cmem_error_defaults_to_blocked():
+    assert CmemError("x").exit_code == 3 and CmemError("x", exit_code=2).exit_code == 2

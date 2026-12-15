@@ -45,10 +45,76 @@ _Not built yet._
 
 ## Configuration
 
-_Not built yet._
+A repo needs no config to start. `cmem-push` reads `.cmem-push.json` from the repo root when it is
+there, and every key is optional:
+
+```json
+{
+  "base": "staging",
+  "production": "main",
+  "commands": {"lint": "", "test": "", "e2e": ""},
+  "limits": {"diff_bytes": 35000, "files": 50},
+  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true, "trusted_reviewers": []},
+  "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
+               "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
+  "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}
+}
+```
+
+What is left out is detected:
+
+- `base` is `staging` when `origin/staging` exists, otherwise the repo's default branch.
+- `commands` come from the `Makefile` (`lint`, `test` and `e2e` targets), then the `package.json`
+  scripts, then `pyproject.toml` (pytest and ruff). Set a command to `""` to switch it off.
+
+A config file that is not valid JSON stops the command with exit code 2 and names the file.
+
+These environment variables change where things live:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CMEM_PUSH_HOME` | `~/.cmem-push` | Ledgers and channel checkouts |
+| `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
+| `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
+| `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary |
+| `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV launcher |
+| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module |
+| `CMEM_PUSH_JURY_PYTHON` | the `python` beside the jury's own `llmjury` | Interpreter for the jury module |
+| `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else your `gh` login | Who is running the command |
+
+Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
+config error) or 3 (blocked: a tool or check could not run). Each run adds a row to the ledger at
+`$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it back: recent runs in this repo,
+how long `pr` runs took, and the last `stage` and `promote`. `cmem-push doctor` lists the tools it
+found and exits 3 when `git` or `gh` is missing or `gh` is not signed in.
 
 ## Development
 
-_Not built yet._
+Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.
+
+```sh
+python3 -m pip install pytest
+python3 -m pytest -q                 # everything
+python3 -m pytest -q tests/e2e       # only the end-to-end tests
+PYTHONPATH=src python3 -m cmem_push doctor
+```
+
+Tests never reach the network or your real tools. `tests/conftest.py` gives every test a temp
+`HOME` and `CMEM_PUSH_HOME`, and these fixtures:
+
+- `git_repo`: a throwaway repo with a bare `origin`, `main` and `staging` pushed, and an origin URL
+  that reads as `acme/widget`.
+- `fake_gh`: a stand-in for `gh` driven by rules. `fake_gh.rule(r"^api user$", {"login": "octo"})`
+  answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
+  was run. The rules are data, so `tests/fakes/gh` itself never needs editing.
+- `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
+
+To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.
+The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger. The ledger
+schema changes only through a new numbered file in `src/cmem_push/migrations/`; a migration that
+already ran is never edited.
+
+CI (`.github/workflows/ci.yml`) runs the tests on every pull request and on pushes to `staging`
+and `main`.
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).

@@ -1,0 +1,103 @@
+import pytest
+
+from cmem_push import gitio
+
+
+def test_root_from_a_subdirectory(git_repo):
+    sub = git_repo.path / "a" / "b"
+    sub.mkdir(parents=True)
+    assert gitio.root(sub) == git_repo.path
+
+
+def test_root_outside_a_repo_is_a_usage_error(tmp_path):
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.root(tmp_path)
+    assert caught.value.exit_code == 2 and "not a git repository" in str(caught.value)
+
+
+@pytest.mark.parametrize("url, slug", [
+    ("https://github.com/acme/widget.git", "acme/widget"),
+    ("https://github.com/acme/widget", "acme/widget"),
+    ("https://token@github.com/acme/wid.get/", "acme/wid.get"),
+    ("git@github.com:acme/widget.git", "acme/widget"),
+    ("ssh://git@github.com/acme/widget.git", "acme/widget"),
+    ("/tmp/somewhere/origin.git", None),
+    ("", None),
+])
+def test_slug_from_https_and_ssh_urls(url, slug):
+    assert gitio.parse_slug(url) == slug
+
+
+def test_origin_slug_reads_the_configured_url(git_repo):
+    assert gitio.origin_slug(git_repo.path) == "acme/widget"
+
+
+def test_no_origin_remote_is_a_usage_error(git_repo):
+    git_repo.git("remote", "remove", "origin")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.origin_slug(git_repo.path)
+    assert caught.value.exit_code == 2 and "origin" in str(caught.value)
+
+
+def test_branch_is_none_on_a_detached_head(git_repo):
+    assert gitio.branch(git_repo.path) == "main"
+    git_repo.git("checkout", "-q", "--detach")
+    assert gitio.branch(git_repo.path) is None
+    assert gitio.head_sha(git_repo.path) == git_repo.git("rev-parse", "HEAD")
+
+
+def test_refs_merge_base_ancestry_and_diffs(git_repo):
+    repo = git_repo.path
+    base = gitio.head_sha(repo)
+    git_repo.git("checkout", "-q", "-b", "feat")
+    sha = git_repo.commit("new.txt", "hello\n")
+    assert gitio.ref_exists(repo, "origin/staging") and not gitio.ref_exists(repo, "origin/nope")
+    assert gitio.head_sha(repo, "origin/staging") == base
+    assert gitio.merge_base(repo, "origin/staging", "HEAD") == base
+    assert gitio.is_ancestor(repo, base, sha) and not gitio.is_ancestor(repo, sha, base)
+    assert "+hello" in gitio.diff_text(repo, base, sha)
+    assert gitio.diff_names(repo, base, sha) == ["new.txt"]
+    assert "1 file changed" in gitio.diff_stat(repo, base, sha)
+    assert gitio.diff_names(repo, sha, sha) == []
+
+
+def test_dirty_sees_untracked_and_modified_files(git_repo):
+    assert not gitio.is_dirty(git_repo.path)
+    (git_repo.path / "scratch.txt").write_text("x")
+    assert gitio.is_dirty(git_repo.path)
+
+
+def test_worktree_add_and_remove(git_repo, tmp_path):
+    tree = gitio.worktree_add(git_repo.path, tmp_path / "wt", "origin/staging")
+    assert (tree / "README.md").exists()
+    assert gitio.branch(tree) is None
+    gitio.worktree_remove(git_repo.path, tree)
+    assert not tree.exists()
+
+
+def test_fetch_and_push(git_repo):
+    repo = git_repo.path
+    git_repo.git("checkout", "-q", "-b", "feat")
+    sha = git_repo.commit("new.txt", "hello\n")
+    gitio.push(repo, "HEAD:refs/heads/feat")
+    git_repo.git("update-ref", "-d", "refs/remotes/origin/feat")
+    gitio.fetch(repo)
+    assert gitio.head_sha(repo, "origin/feat") == sha
+
+
+def test_push_with_a_lease_stops_when_the_branch_moved(git_repo):
+    repo = git_repo.path
+    old = gitio.head_sha(repo)
+    sha = git_repo.commit("new.txt", "hello\n")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(repo, f"{sha}:refs/heads/main", lease="main:" + "1" * 40)
+    assert caught.value.exit_code == 3
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == old
+    gitio.push(repo, f"{sha}:refs/heads/main", lease=f"main:{old}")
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
+
+
+def test_a_failing_git_command_raises_with_its_error(git_repo):
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.head_sha(git_repo.path, "no-such-ref")
+    assert caught.value.exit_code == 3
