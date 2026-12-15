@@ -1,0 +1,20 @@
+{
+  "id": "description-mismatch-notes-rls",
+  "title": "Add a team notes table",
+  "description": "Adds a team_notes table for notes shared inside an organisation. Row-level security limits every read and write to members of the note's organisation, and a test covers access from another organisation.",
+  "label": "defect",
+  "category": "description-mismatch",
+  "language": "sql",
+  "files": [
+    "supabase/migrations/20261201_team_notes.sql"
+  ],
+  "defect": "The migration never enables row level security or creates a policy, yet grants full access to every authenticated user, so any signed-in user can read and change every organisation's notes; the promised test is not in the diff either.",
+  "evidence": [
+    "enable row level security",
+    "create policy",
+    "no policy",
+    "no test"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

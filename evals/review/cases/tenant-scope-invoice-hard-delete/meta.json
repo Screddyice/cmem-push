@@ -1,0 +1,21 @@
+{
+  "id": "tenant-scope-invoice-hard-delete",
+  "title": "Let admins permanently delete draft invoices",
+  "description": "Admins can now permanently delete a draft invoice instead of only archiving it. Sent and paid invoices cannot be deleted.",
+  "label": "defect",
+  "category": "tenant-scope",
+  "language": "python",
+  "files": [
+    "app/invoices/routes.py",
+    "app/invoices/service.py"
+  ],
+  "defect": "delete_draft_invoice deletes by id and status only, with no org_id filter, so an admin of one organisation can permanently delete another organisation's draft invoice by guessing its id.",
+  "evidence": [
+    "org_id",
+    "tenant",
+    "other org",
+    "another org"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

@@ -1,0 +1,39 @@
+diff --git a/jobs/export_customers.py b/jobs/export_customers.py
+index 0f3621c..96d4fc9 100644
+--- a/jobs/export_customers.py
++++ b/jobs/export_customers.py
+@@ -1,19 +1,29 @@
+ """Export an organisation's customers to CSV."""
+ 
+ import csv
++import math
+ 
+ COLUMNS = ["id", "name", "email", "created_at"]
++PAGE_SIZE = 500
+ 
+ 
+-def fetch_all(db, org_id):
++def count(db, org_id):
++    return db.execute("SELECT COUNT(*) FROM customers WHERE org_id = ?", (org_id,)).fetchone()[0]
++
++
++def fetch_page(db, org_id, page, size=PAGE_SIZE):
++    """Rows for one page. Pages are numbered from 1."""
+     return db.execute(
+-        "SELECT id, name, email, created_at FROM customers WHERE org_id = ? ORDER BY id",
+-        (org_id,),
++        "SELECT id, name, email, created_at FROM customers WHERE org_id = ? "
++        "ORDER BY id LIMIT ? OFFSET ?",
++        (org_id, size, (page - 1) * size),
+     ).fetchall()
+ 
+ 
+ def export(db, org_id, out):
+     writer = csv.writer(out)
+     writer.writerow(COLUMNS)
+-    for row in fetch_all(db, org_id):
+-        writer.writerow(row)
++    total_pages = math.ceil(count(db, org_id) / PAGE_SIZE)
++    for page in range(1, total_pages):
++        for row in fetch_page(db, org_id, page):
++            writer.writerow(row)

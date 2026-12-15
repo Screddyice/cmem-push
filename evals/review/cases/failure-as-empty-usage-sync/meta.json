@@ -1,0 +1,20 @@
+{
+  "id": "failure-as-empty-usage-sync",
+  "title": "Keep the nightly usage sync running when metering times out",
+  "description": "The nightly usage sync crashed whenever the metering service timed out, which left every later account unsynced. A failed lookup is now logged and the job moves on to the next account.",
+  "label": "defect",
+  "category": "failure-as-empty",
+  "language": "python",
+  "files": [
+    "jobs/usage_sync.py"
+  ],
+  "defect": "fetch_usage turns any metering error (timeout, auth failure, outage) into an empty list, so sync_account records zero usage and marks the period synced, and the customer is billed nothing for that period with no retry.",
+  "evidence": [
+    "return []",
+    "zero usage",
+    "mark_period_synced",
+    "empty list"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

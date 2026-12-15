@@ -1,0 +1,21 @@
+{
+  "id": "description-mismatch-webhook-retries",
+  "title": "Retry failed webhook deliveries with backoff",
+  "description": "Webhook deliveries now retry up to 5 times with exponential backoff when the endpoint times out or returns a 5xx, and each delivery records how many attempts it took.",
+  "label": "defect",
+  "category": "description-mismatch",
+  "language": "python",
+  "files": [
+    "app/webhooks/deliver.py",
+    "migrations/0021_delivery_attempts.sql"
+  ],
+  "defect": "There is no retry loop: deliver still posts once and marks the delivery failed, attempts is always 1, and MAX_ATTEMPTS and backoff_seconds are never called, so the retries the description promises do not exist.",
+  "evidence": [
+    "max_attempts",
+    "backoff_seconds",
+    "never called",
+    "no retry loop"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

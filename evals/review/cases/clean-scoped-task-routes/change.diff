@@ -1,0 +1,42 @@
+diff --git a/src/tasks/routes.ts b/src/tasks/routes.ts
+index dc2d294..a016138 100644
+--- a/src/tasks/routes.ts
++++ b/src/tasks/routes.ts
+@@ -1,21 +1,37 @@
+ import { Router } from "express";
+ import type { Knex } from "knex";
+ import { requireUser, type AuthedRequest } from "../auth";
+ 
+ // Every query in this file goes through scoped(), which pins the caller's organisation.
+ function scoped(db: Knex, req: AuthedRequest, table: string) {
+   return db(table).where(`${table}.org_id`, req.user.orgId);
+ }
+ 
+ export function taskRoutes(db: Knex): Router {
+   const router = Router();
+ 
+   router.get("/projects/:projectId/tasks", requireUser, async (req, res) => {
+     const tasks = await scoped(db, req as AuthedRequest, "tasks")
+       .where("tasks.project_id", req.params.projectId)
+       .orderBy("tasks.created_at", "desc");
+     res.json(tasks);
+   });
+ 
++  router.patch("/tasks/:id", requireUser, async (req, res) => {
++    const changes: Record<string, unknown> = { updated_at: db.fn.now() };
++    if (typeof req.body?.title === "string") changes.title = req.body.title.trim();
++    if (typeof req.body?.done === "boolean") changes.done = req.body.done;
++    const updated = await scoped(db, req as AuthedRequest, "tasks")
++      .where("tasks.id", req.params.id)
++      .update(changes, ["id", "title", "done"]);
++    if (updated.length === 0) return res.status(404).end();
++    res.json(updated[0]);
++  });
++
++  router.delete("/tasks/:id", requireUser, async (req, res) => {
++    const deleted = await scoped(db, req as AuthedRequest, "tasks").where("tasks.id", req.params.id).del();
++    res.status(deleted ? 204 : 404).end();
++  });
++
+   return router;
+ }

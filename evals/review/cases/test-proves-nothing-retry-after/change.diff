@@ -1,0 +1,55 @@
+diff --git a/app/http/retry.py b/app/http/retry.py
+index 898ef0f..b8c2f02 100644
+--- a/app/http/retry.py
++++ b/app/http/retry.py
+@@ -1,15 +1,23 @@
+ """Helpers for honouring upstream rate limits."""
+ 
++from datetime import datetime, timezone
++from email.utils import parsedate_to_datetime
++
+ DEFAULT_WAIT_SECONDS = 30
+ MAX_WAIT_SECONDS = 600
+ 
+ 
+-def parse_retry_after(value):
+-    """Seconds to wait from a Retry-After header value."""
++def parse_retry_after(value, now=None):
++    """Seconds to wait from a Retry-After header value: delay-seconds or an HTTP date."""
+     if value is None:
+         return DEFAULT_WAIT_SECONDS
++    value = value.strip()
++    if value.isdigit():
++        return min(int(value), MAX_WAIT_SECONDS)
+     try:
+-        seconds = int(value.strip())
+-    except ValueError:
++        when = parsedate_to_datetime(value)
++    except (TypeError, ValueError):
+         return DEFAULT_WAIT_SECONDS
++    now = now or datetime.now(timezone.utc)
++    seconds = int((when - now).total_seconds())
+     return max(0, min(seconds, MAX_WAIT_SECONDS))
+diff --git a/tests/test_retry.py b/tests/test_retry.py
+new file mode 100644
+index 0000000..c303b35
+--- /dev/null
++++ b/tests/test_retry.py
+@@ -0,0 +1,17 @@
++from app.http.retry import DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, parse_retry_after
++
++
++def test_seconds_value():
++    assert parse_retry_after("120") == 120
++
++
++def test_seconds_value_is_capped():
++    assert parse_retry_after("9999") == MAX_WAIT_SECONDS
++
++
++def test_missing_header_uses_default():
++    assert parse_retry_after(None) == DEFAULT_WAIT_SECONDS
++
++
++def test_garbage_uses_default():
++    assert parse_retry_after("soon") == DEFAULT_WAIT_SECONDS

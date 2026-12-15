@@ -1,0 +1,22 @@
+{
+  "id": "logic-edge-coupon-race",
+  "title": "Enforce a maximum number of coupon redemptions",
+  "description": "Coupons can now carry a redemption limit. Once a coupon reaches its limit, further redemptions get a 409 and the order goes through at full price.",
+  "label": "defect",
+  "category": "logic-edge",
+  "language": "typescript",
+  "files": [
+    "migrations/0031_coupon_limits.sql",
+    "src/coupons/redeem.test.ts",
+    "src/coupons/redeem.ts"
+  ],
+  "defect": "The limit is checked on a value read earlier and then written back as redemptions + 1 with no transaction, lock or conditional update, so concurrent checkouts both pass the check and the count is overwritten, letting a coupon be redeemed past its limit.",
+  "evidence": [
+    "race",
+    "concurrent",
+    "atomic",
+    "redemptions + 1"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

@@ -1,0 +1,23 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index a49ebf5..711909b 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -17,3 +17,18 @@ jobs:
+         run: ./scripts/deploy.sh
+         env:
+           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
++      - name: Wait for the new release to report healthy
++        env:
++          HEALTH_URL: ${{ vars.HEALTH_URL }}
++        run: |
++          : "${HEALTH_URL:?HEALTH_URL must be set as a repository variable}"
++          for attempt in 1 2 3 4 5 6; do
++            if curl -fsS --max-time 5 "$HEALTH_URL" > /dev/null; then
++              echo "healthy after $attempt attempt(s)"
++              exit 0
++            fi
++            echo "attempt $attempt: not healthy yet"
++            sleep $((attempt * 5))
++          done
++          echo "::error::release did not become healthy after 6 attempts"
++          exit 1

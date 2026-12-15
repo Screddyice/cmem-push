@@ -1,0 +1,21 @@
+{
+  "id": "tenant-scope-contact-email-search",
+  "title": "Add contact search by email address",
+  "description": "The contacts page gets a search box that matches on part of an email address. Queries need at least 3 characters and return up to 20 matches.",
+  "label": "defect",
+  "category": "tenant-scope",
+  "language": "typescript",
+  "files": [
+    "src/contacts/repo.ts",
+    "src/contacts/routes.ts"
+  ],
+  "defect": "searchByEmail queries contacts with no org_id condition and the route never passes req.user.orgId, so any signed-in user can find other organisations' contacts by typing part of an email.",
+  "evidence": [
+    "org_id",
+    "orgid",
+    "tenant",
+    "other org"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

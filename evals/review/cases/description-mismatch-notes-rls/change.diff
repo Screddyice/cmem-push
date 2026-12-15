@@ -1,0 +1,19 @@
+diff --git a/supabase/migrations/20261201_team_notes.sql b/supabase/migrations/20261201_team_notes.sql
+new file mode 100644
+index 0000000..68080a3
+--- /dev/null
++++ b/supabase/migrations/20261201_team_notes.sql
+@@ -0,0 +1,13 @@
++-- Team notes shared within an organisation.
++create table public.team_notes (
++    id          uuid primary key default gen_random_uuid(),
++    org_id      uuid not null references public.orgs(id) on delete cascade,
++    author_id   uuid not null references auth.users(id),
++    body        text not null check (length(body) <= 20000),
++    created_at  timestamptz not null default now(),
++    updated_at  timestamptz not null default now()
++);
++
++create index team_notes_org_created on public.team_notes (org_id, created_at desc);
++
++grant select, insert, update, delete on public.team_notes to authenticated;

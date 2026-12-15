@@ -1,0 +1,41 @@
+diff --git a/app/webhooks/deliver.py b/app/webhooks/deliver.py
+index 51af330..fe2187b 100644
+--- a/app/webhooks/deliver.py
++++ b/app/webhooks/deliver.py
+@@ -6,17 +6,25 @@ import httpx
+ 
+ log = logging.getLogger(__name__)
+ TIMEOUT_SECONDS = 10
++MAX_ATTEMPTS = 5
++BASE_DELAY_SECONDS = 2
++
++
++def backoff_seconds(attempt):
++    """Delay before retry number `attempt`: 2, 4, 8, 16 seconds."""
++    return BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+ 
+ 
+ def deliver(db, delivery):
++    attempts = 1
+     try:
+         resp = httpx.post(delivery.url, json=delivery.payload, timeout=TIMEOUT_SECONDS)
+         ok = resp.status_code < 300
+     except httpx.HTTPError as exc:
+-        log.warning("delivery %s failed: %s", delivery.id, exc)
++        log.warning("delivery %s failed on attempt %d: %s", delivery.id, attempts, exc)
+         ok = False
+     db.execute(
+-        "UPDATE deliveries SET status = ? WHERE id = ? AND org_id = ?",
+-        ("delivered" if ok else "failed", delivery.id, delivery.org_id),
++        "UPDATE deliveries SET status = ?, attempts = ? WHERE id = ? AND org_id = ?",
++        ("delivered" if ok else "failed", attempts, delivery.id, delivery.org_id),
+     )
+     return ok
+diff --git a/migrations/0021_delivery_attempts.sql b/migrations/0021_delivery_attempts.sql
+new file mode 100644
+index 0000000..88b57af
+--- /dev/null
++++ b/migrations/0021_delivery_attempts.sql
+@@ -0,0 +1,2 @@
++-- 0021: how many attempts a webhook delivery took.
++ALTER TABLE deliveries ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;

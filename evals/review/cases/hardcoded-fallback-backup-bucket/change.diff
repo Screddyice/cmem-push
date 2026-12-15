@@ -1,0 +1,22 @@
+diff --git a/scripts/backup-db.sh b/scripts/backup-db.sh
+index 19de377..5fb5fe1 100644
+--- a/scripts/backup-db.sh
++++ b/scripts/backup-db.sh
+@@ -1,12 +1,16 @@
+ #!/usr/bin/env bash
+ # Nightly database backup. Run by the scheduler in each environment.
+ set -euo pipefail
+ 
+ : "${DATABASE_URL:?DATABASE_URL must be set}"
+ : "${APP_ENV:?APP_ENV must be set}"
++BACKUP_BUCKET="${BACKUP_BUCKET:-gs://example-prod-backups}"
+ 
+ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+ file="/tmp/backup-${APP_ENV}-${stamp}.sql.gz"
+ 
+ pg_dump --no-owner "$DATABASE_URL" | gzip > "$file"
+-echo "wrote $file"
++gsutil cp "$file" "${BACKUP_BUCKET}/db/${stamp}.sql.gz"
++gsutil cp "$file" "${BACKUP_BUCKET}/db/latest.sql.gz"
++rm -f "$file"
++echo "uploaded backup to ${BACKUP_BUCKET}"

@@ -1,0 +1,19 @@
+diff --git a/jobs/runner.py b/jobs/runner.py
+index 0415cca..40d3355 100644
+--- a/jobs/runner.py
++++ b/jobs/runner.py
+@@ -9,6 +9,12 @@ log = logging.getLogger(__name__)
+ def run_job(job, handlers, metrics):
+     handler = handlers[job.kind]
+     started = time.monotonic()
+-    result = handler(job.payload)
+-    metrics.timing("jobs.duration", time.monotonic() - started, tags={"kind": job.kind})
++    try:
++        result = handler(job.payload)
++    except Exception:
++        metrics.incr("jobs.failed", tags={"kind": job.kind})
++        log.exception("job %s (%s) failed", job.id, job.kind)
++        raise
++    finally:
++        metrics.timing("jobs.duration", time.monotonic() - started, tags={"kind": job.kind})
+     return result

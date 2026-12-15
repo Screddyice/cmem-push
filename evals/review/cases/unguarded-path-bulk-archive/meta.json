@@ -1,0 +1,20 @@
+{
+  "id": "unguarded-path-bulk-archive",
+  "title": "Only managers can archive a project",
+  "description": "Archiving hides a project for the whole team, so it now needs the manager role. Members who try get a 403.",
+  "label": "defect",
+  "category": "unguarded-path",
+  "language": "python",
+  "files": [
+    "app/projects/routes.py",
+    "tests/test_project_archive.py"
+  ],
+  "defect": "require_role is added only to archive_project; bulk_archive (POST /projects/archive) calls the same store.archive with no role check, so any member can still archive projects through the bulk route.",
+  "evidence": [
+    "bulk_archive",
+    "/projects/archive",
+    "bulk"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}
