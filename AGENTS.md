@@ -133,6 +133,21 @@ The score is computed once per round, on that round's new evidence. It is never 
 evidence to fish for a pass. A blocking finding is fixed with a new commit, and a new commit needs
 a new review because the status is tied to the head SHA.
 
+Jury bridge rules. `jury_bridge.py` uses only four names from the jury module: `ask_peer`, `chain`,
+`model_for` and `outages`. It checks they exist when it starts and exits 3 if one is missing, so a
+jury update can never turn into a silent wrong answer. It asks one reviewer per process (the jury
+keeps per-run state in module globals), with a 200 second limit, and skips a reviewer the jury
+lists as in an outage. The reviewer descriptions JEV chooses between come from `review.reviewers`
+in the config (defaults ship in the code), not from text inside the jury. The jury accepts an
+approval only with an empty findings list, so the review instructions must say: any finding, even
+a minor one, means `changes_requested`.
+
+Lessons (planned, separate PR): before the review, `lessons.py` asks the owner's lesson corpus and
+claude-mem for past lessons that fit the change, using only the PR title and changed paths, never
+the diff, after a sensitivity filter. Up to five go to the reviewer as advisory context, cited by
+id. A source that is down is named in the PR comment; it never blocks the review and is never
+reported as "none found".
+
 JEV question shapes: `{"type": "choice", "criteria": {label: description}, "instructions": ...}`
 answers `{choice, confidence, probabilities}`; `{"type": "noul", "criteria": {"true": ..., "false": ...},
 "instructions": ...}` answers `{noul: <probability of true>}`. Text is capped at 29,000 characters.
@@ -196,7 +211,8 @@ the repo. `--dry-run` reports without changing anything.
   "production": "main",
   "commands": {"lint": "", "test": "", "e2e": ""},
   "limits": {"diff_bytes": 35000, "files": 50},
-  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true},
+  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true,
+             "trusted_reviewers": [], "reviewers": {"devin": "<what this reviewer is good at>"}},
   "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
   "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}
