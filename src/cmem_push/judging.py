@@ -13,8 +13,8 @@ that could not be had, raises ReviewBlocked (exit 3): neither is ever a pass.
 A diff over limits.diff_bytes, or one no reviewer answered on, is cut into pieces of at most
 limits.piece_bytes and each piece is reviewed and scored on its own. The head's score is its lowest
 piece score, a blocking finding in any piece fails it, and a later round asks again only about the
-pieces that did not pass. When nobody answers on a piece either, the pieces are cut once more, to half
-the size, before the review gives up.
+pieces that did not pass, each of a reviewer that has not answered on that piece yet. When nobody
+answers on a piece either, the pieces are cut once more, to half the size, before the review gives up.
 
 Up to review.lanes pieces are in flight at once. A piece's review, second looks, proofs and score stay in
 its lane, and the parts come back in piece order, so while every reviewer answers, the same
@@ -85,6 +85,7 @@ class Part:
     items: list
     index: int = 0
     total: int = 0
+    looks: list = field(default_factory=list)  # (piece, reviewer) of each second look its findings got
 
 
 @dataclass
@@ -190,7 +191,8 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
     on_miss(number, asked) is called for each reviewer that was asked in a round and gave no review, with
     its entry of Review.tried, also when the whole review ends with no answer. weigh(items) is called after
     the proofs and before the score, and may let a confirmed finding through by setting its known."""
-    review, left, rounds, said = cfg.review, list(order), [], list(earlier)
+    review, rounds, said = cfg.review, [], list(earlier)
+    answered = {}  # piece number, 0 for the whole diff -> the reviewers that answered on it, second looks too
     threshold, calibrated = review.threshold, bool(calibration.points(review))
     cut, standing, kept = _Cut(cfg, subject), {}, None
 
@@ -205,18 +207,13 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
         return Outcome(decision, reason, rounds, cut.total, sorted(kept or {}), passes)
 
     for number in range(1, cfg.review.max_rounds + 1):
-        ask = [peer for peer in left if peer not in run.skipped]
+        ask = [peer for peer in order if peer not in run.skipped]
 
         def missed(tried, number=number) -> None:
             for asked in tried if on_miss else ():
                 if asked["outcome"] not in ("answered", jury.SKIPPED):  # a skipped one is in run.skipped
                     on_miss(number, asked)
 
-        if rounds and not ask:
-            last = rounds[-1].score
-            was = (f"merge probability was {calibration.compared(review, last):.2f} (raw score {last:.2f})"
-                   if calibrated else f"score was {last:.2f}")
-            return end(UNSURE, f"the {was} after round {number - 1} and no other reviewer is left to ask")
         while True:  # until somebody answers, or the diff cannot be cut smaller
             if kept is None and cut.pieces:
                 kept = cut.kept(subject.passed, review)
@@ -225,15 +222,25 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                                      "earlier head and were not sent again")
             todo = [at for at in range(1, cut.total + 1) if at not in (kept or {})
                     and (at not in standing or not calibration.passes(review, standing[at].score))]
+            spent = [at for at in todo or [0] if not _new(ask, answered, at)]
+            if rounds and spent:  # that piece stays under the threshold, so asking about the others changes nothing
+                last = rounds[-1].score
+                was = (f"merge probability was {calibration.compared(review, last):.2f} (raw score {last:.2f})"
+                       if calibrated else f"score was {last:.2f}")
+                return end(UNSURE, f"the {was} after round {number - 1} and no other reviewer is left to ask"
+                           + (f" about piece {_listed(spent)}" if cut.pieces else ""))
             try:
-                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed, weigh) \
-                    if cut.pieces else [_whole(run, cfg, number, ask, subject, said, prove, missed, weigh)]
+                parts = _pieces(run, cfg, number, ask, answered, subject, said, cut, todo, prove, missed, weigh) \
+                    if cut.pieces else [_whole(run, cfg, number, _new(ask, answered, 0), subject, said, prove, missed,
+                                               weigh)]
                 break
             except Unanswered:
                 was = cut.what()
-                if all(peer in run.skipped for peer in ask) or not cut.smaller():
+                # the new pieces hold lines of any old one, so whoever answered on one of those has seen them
+                seen = set().union(*answered.values())
+                if all(peer in run.skipped or peer in seen for peer in ask) or not cut.smaller():
                     raise
-                standing, kept = {}, None
+                standing, kept, answered = {}, None, {at: set(seen) for at in range(1, cut.total + 1)}
                 run.notes.append(f"no reviewer answered on {was}, so it was cut into {cut.total} pieces of at most "
                                  f"{cut.limit:,} bytes")
         standing.update({part.index: part for part in parts})
@@ -252,7 +259,8 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                     f"{current.score:.2f})" if calibrated else f"merge score of {current.score:.2f}")
             return end(PASS, f"no blocking finding and a {said} in round {number}"
                        + (f", the lowest of {cut.total} pieces" if cut.pieces else ""))
-        left = [peer for peer in left if peer not in current.reviewers]
+        for at, peer in [look for part in parts for look in [(part.index, part.review.reviewer), *part.looks]]:
+            answered.setdefault(at, set()).add(peer)
         said += [f"round {number}, {item.reviewer}: {item.label()} "
                  f"({'disproven: ' + item.why if item.state == DISPUTED else LET if item.known else 'open'})"
                  for item in current.items]
@@ -260,6 +268,11 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
         return end(UNSURE, f"the merge probability stayed under {threshold} after {len(rounds)} rounds "
                    f"(last: {calibration.told(review, rounds[-1].score)})")
     return end(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds")
+
+
+def _new(ask, answered, at) -> list:
+    """Those in ask that have not answered on piece at in an earlier round, in the same order."""
+    return [peer for peer in ask if peer not in answered.get(at, ())]
 
 
 def _listed(numbers) -> str:
@@ -294,8 +307,9 @@ def _whole(run, cfg, number, ask, subject, said, prove, missed, weigh=None) -> P
     return Part(review, _score(run, cfg, subject, review, items, said), items)
 
 
-def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed, weigh=None) -> list:
+def _pieces(run, cfg, number, ask, answered, subject, said, cut, todo, prove, missed, weigh=None) -> list:
     """Review and score the pieces in todo, up to review.lanes at a time, and return them in piece order.
+    No piece goes to a reviewer that answered on it in an earlier round, for a second look either.
     A reviewer that gave no answer on a piece is asked last by the pieces that start after that, so that a
     slow one costs its time limit once per lane and not once per piece. When a lane is blocked, no new piece
     starts, the lanes in flight finish, and the error of the lowest-numbered piece that failed is raised."""
@@ -312,23 +326,23 @@ def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed, weig
                                                subject.lessons, subject.flagged, cut.files,
                                                briefing.scope_note(index, total))
         with lock:
-            order = list(ask)
+            order = _new(ask, answered, index)
         review = _ask(run, cfg, order, instructions, content, heard, f"piece {index} of {total}")
         with lock:
             ask.sort(key=[one["peer"] for one in review.tried if one["outcome"] != "answered"].__contains__)
             order = list(ask)
-        items = _items(review, number, index)
+        items, looks = _items(review, number, index), []
         for at, item in enumerate(items, 1):
             if item.severity == "blocking":
                 with progress.about(f"piece {index}, finding {at}"):
-                    _second_look(run, cfg, order, subject, cut, item, piece, heard)
+                    looks += _second_look(run, cfg, order, answered, subject, cut, item, piece, heard)
         _proofs(items, prove, index)
         if weigh:
             with progress.about(f"piece {index}"):
                 weigh(items)
         note = f"\n\nThis is piece {index} of {total} ({', '.join(piece['files'])}); the others are scored on their own."
         scored = dataclasses.replace(subject, pr_text=subject.pr_text + note)
-        return Part(review, _score(run, cfg, scored, review, items, said), items, index, total)
+        return Part(review, _score(run, cfg, scored, review, items, said), items, index, total, looks)
 
     def lane() -> None:
         while True:
@@ -378,29 +392,31 @@ def _proofs(items, prove, index=0) -> None:
         item.why = "; ".join(filter(None, [why, item.why]))
 
 
-def _second_look(run, cfg, ask, subject, cut, item, piece, missed) -> None:
+def _second_look(run, cfg, ask, answered, subject, cut, item, piece, missed) -> list:
     """A blocking finding about a file that is only in another piece is asked again there, once, before
-    it counts. Seen again, it stands. Not seen, it is disputed. Nobody answering leaves it standing."""
+    it counts. Seen again, it stands. Not seen, it is disputed. Nobody answering leaves it standing.
+    Returns (piece, reviewer) for the look that was had, or nothing."""
     named = [name for name in subject.names if re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/-])", item.text)]
     if not named or any(name in piece["files"] for name in named):
-        return
+        return []
     there = next((at for at, other in enumerate(cut.pieces, 1) if named[0] in other["files"]), None)
     if there is None:
-        return
+        return []
     other, where = cut.pieces[there - 1], f"piece {there}, where {named[0]} is"
     reported = f"REPORTED FROM ANOTHER PIECE {briefing.DATA}\n- {item.text}\n"
     instructions, content = briefing.build(subject.pr_text, other["prefix"] + other["diff"], subject.rules, reported,
                                            files=cut.files, scope=briefing.scope_note(there, cut.total))
     try:
-        review = _ask(run, cfg, ask, instructions + SECOND_LOOK, content, missed,
+        review = _ask(run, cfg, _new(ask, answered, there), instructions + SECOND_LOOK, content, missed,
                       f"second look, piece {there} of {cut.total}")
     except reviewing.ReviewBlocked:
         item.why = f"could not be checked against {where}: no reviewer answered"
-        return
+        return []
     if review.blocking:
         item.why = f"seen again by {review.reviewer} in {where}"
     else:
         item.state, item.why = DISPUTED, f"{review.reviewer} did not find it in {where}"
+    return [(there, review.reviewer)]
 
 
 def _score(run, cfg, subject, review, items, said) -> float:
