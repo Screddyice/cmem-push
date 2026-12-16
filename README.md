@@ -217,7 +217,7 @@ How each part works:
   | `no_tests` | Production code changed and no test did. The gate fails. |
   | `waived` | You gave `--no-tests-reason "<why>"`. The reason goes into the pull request. |
   | `not_needed` | No production code changed: only tests, documents, images, lockfiles or built output. |
-  | `blocked` | The run could not finish, no test command is set, or the base is red without the changed tests and nothing tells the failures apart. Exit code 3. |
+  | `blocked` | The run could not finish, no test command is set, or nothing shows that a changed test is what failed. Exit code 3. |
 
   A test file is a file in a `test`, `tests`, `__tests__`, `spec`, `e2e` or `testdata` folder, or one
   named like a test (`test_x.py`, `x_test.go`, `x.test.ts`, `x.spec.ts`, `x_spec.rb`, `XTest.java`,
@@ -232,15 +232,24 @@ How each part works:
   `commands.failures` set and a baseline, a failure counts only when the base does not already have
   it.
 
-  A red run does not show by itself that a changed test failed, because the base may be red without
-  them. So with no baseline, a red run is made once more with the test files as the base has them
-  (step `red-first:without`; with `commands.proof`, only those files). It is skipped when the base has
-  no such test to run. If that run passes, the changed tests are the proof. If it fails too,
-  `commands.failures` has to name a failure that is new. Without names the proof is `blocked`: set
-  `commands.failures`, or give `--no-tests-reason`. When only the run without the changed tests names
-  nothing (a coverage limit that fails, or a crash), a failure counts as new only when its name starts
-  with the path of a test file the change adds. Edited and moved files do not count, because the
-  failing test in them may be an old one.
+  A red run does not show by itself that a changed test failed: the base may be red without it, or the
+  test runner may have stopped before any test. `proved` needs one of these:
+
+  - A failure that `commands.failures` names and that is new: its name starts with the path of a test
+    file the change adds, or it is not among the base's own failures. Those come from the baseline, or
+    from one more run without the changed tests (step `red-first:without`).
+  - No name, but that second run passes and the base has an older test for it to run. Then the changed
+    test files are what turns the run red. This is also how a new test counts that cannot be loaded on
+    the base because the module it tests is new. A package only the new test needs looks the same.
+
+  With `commands.proof`, the second run takes the changed test files the base already has, or else the
+  nearest older test with the same file ending. When the base's own failures cannot all be named (a
+  coverage limit, a crash, or a test command that stops at its first failure), only a name in an added
+  file counts. Edited and moved files do not, because the failing test in them may be an old one.
+
+  Anything else is `blocked`, and the message says what to do: set `commands.failures`, let it also name
+  a test file that cannot be loaded, make the base pass, or give `--no-tests-reason`. The first test of
+  a repo has no older test beside it, so it needs `commands.failures`.
 - Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
   the reason is its message body, unless you give them. With no `--title` and no commit message to
   take one from, the run stops with a usage error (exit 2). The description has four parts: what

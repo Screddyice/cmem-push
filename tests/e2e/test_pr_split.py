@@ -26,7 +26,8 @@ STACK = {"README.md": "# widget\n\nalpha does nothing.\n\nbeta does nothing eith
 def change(git_repo, fake_gh, fake_router):
     """A base with a test runner and a 1,000 byte limit, and a branch feat well over it."""
     def make(files=STACK, permission="write", prs=(), seed=None, **commands):
-        settings = {"commands": {"test": "sh run-tests.sh", "lint": "", "e2e": "", **commands}, "limits": {"diff_bytes": 1000}}
+        settings = {"commands": {"test": "sh run-tests.sh", "lint": "", "e2e": "", "failures": r"^FAILED (\S+)",
+                                 **commands}, "limits": {"diff_bytes": 1000}}
         for name, content in {".cmem-push.json": json.dumps(settings), "run-tests.sh": RUNNER, **(seed or {})}.items():
             git_repo.commit(name, content, "base")
         git_repo.git("push", "-q", "origin", "main", "main:staging")

@@ -33,6 +33,7 @@ def order(run_cli, git_repo, fake_gh):
     commands = {"lint": "true", "typecheck": "true", "test": "sh tests/test_value.sh", "e2e": "true"}
     git_repo.commit(".cmem-push.json", json.dumps({"commands": commands}), "base")
     git_repo.commit("value.txt", "1\n", "base")
+    git_repo.commit("tests/test_value.sh", "test -s value.txt\n", "base")  # it shows that the runner works on the base
     git_repo.git("push", "-q", "origin", "main", "main:staging")
     git_repo.git("checkout", "-q", "-b", "feat")
     for name, content in {"value.txt": "2\n", "tests/test_value.sh": "grep -q 2 value.txt\n", "README.md": "2\n"}.items():

@@ -167,8 +167,11 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 3. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
    test pass. Run the configured `lint`, `typecheck`, `test` and `e2e` commands there.
 4. Red-first proof: run the changed tests against the base code. At least one must fail there and
-   pass on the branch. Production code changed with no test change fails the gate, before step 3 runs,
-   unless `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
+   pass on the branch. A non-zero exit alone is not the proof, because the runner may have stopped before
+   any test: a new failure must have a name, or the same run must pass without the changed tests on a
+   base that has an older test. When neither holds the proof is blocked (exit 3). Production code
+   changed with no test change fails the gate, before step 3 runs, unless `--no-tests-reason "<why>"` is
+   given, which is recorded in the PR body.
 5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
    test output. If a PR already exists, update it. `--title`, `--what` and `--why` replace the text
    taken from the commits; `--base` names another base.
