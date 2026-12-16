@@ -52,7 +52,7 @@ def _of(part: int, whole: int) -> str:
 
 def _reviewer(name: str, got: dict) -> str:
     if got["status"] == policy.TOO_FEW:
-        return f"  {name:<10}not enough data: {got['cases']} of {got['needed']} cases"
+        return f"  {name:<10}not enough data: {got['why']}"  # too few cases, or none of one kind
     seconds = "-" if got["median_seconds"] is None else f"{got['median_seconds']:.1f}s"
     line = (f"  {name:<10}utility {got['utility']:.2f}  catch {got['caught']}/{got['defects']}  false alarms "
             f"{got['false_alarms']}/{got['clean']}  median {seconds}  errors {_of(got['errors'], got['asked'])}")

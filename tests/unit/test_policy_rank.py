@@ -78,6 +78,15 @@ def test_a_rate_with_no_case_under_it_is_not_measured_so_the_reviewer_is_not_ran
     assert too_few["why"] == "15 of 16 cases"
 
 
+def test_the_report_says_which_kind_of_case_is_missing_not_a_count_that_looks_like_enough():
+    from cmem_push.commands import policy as report
+    no_defect = policy.measure(SETTINGS, answers("devin", defects=0, caught=0, clean=16, alarms=0), [])["devin"]
+    line = report._reviewer("devin", no_defect)
+    assert "not enough data: no defect case" in line and "16 of 16" not in line
+    too_few = policy.measure(SETTINGS, answers("devin", defects=10, caught=10, clean=5), [])["devin"]
+    assert "not enough data: 15 of 16 cases" in report._reviewer("devin", too_few)
+
+
 @pytest.fixture
 def seeded(sandbox):
     """An eval run in the ledger: devin is good, codex is slower and noisier, cursor fails too often."""
