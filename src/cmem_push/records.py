@@ -101,7 +101,13 @@ def _finding(item) -> tuple[str, str]:
 
 
 def _add_findings(conn, review_id, found) -> list[int]:
-    return [_insert(conn, "findings", review_id=review_id, severity=severity, text=text) for severity, text in found]
+    """Store them and count them again on the review, so its two totals never trail its stored findings."""
+    ids = [_insert(conn, "findings", review_id=review_id, severity=severity, text=text) for severity, text in found]
+    if ids:
+        conn.execute("UPDATE reviews SET blocking = (SELECT count(*) FROM findings WHERE review_id = :id AND "
+                     "severity = 'blocking'), minor = (SELECT count(*) FROM findings WHERE review_id = :id AND "
+                     "severity = 'minor') WHERE id = :id", {"id": review_id})
+    return ids
 
 
 def add_review(repo, pr, sha, reviewer, round=1, model="", routed_by="", seconds=0.0, verdict="", blocking=0,
@@ -121,7 +127,8 @@ def add_review(repo, pr, sha, reviewer, round=1, model="", routed_by="", seconds
 
 def add_findings(review_id, findings, db=None) -> list[int]:
     """Store findings for a review and return their ids. Each is "[blocking] text" or "[minor] text",
-    a (severity, text) pair, or {"severity", "text"}. They start as open."""
+    a (severity, text) pair, or {"severity", "text"}. They start as open, and the review's blocking and
+    minor totals become the count of its stored findings."""
     found = [_finding(item) for item in findings]
     with _ledger(db, "add the findings", write=True) as conn:
         return _add_findings(conn, review_id, found)

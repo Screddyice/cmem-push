@@ -85,6 +85,18 @@ def test_a_bad_value_is_refused_by_name_and_nothing_is_written(sandbox, call, na
         assert raw(f"SELECT count(*) FROM {table}") == [(0,)], table
 
 
+def test_findings_added_later_are_counted_on_their_review(sandbox):
+    review = records.add_review(REPO, 7, "a1", "devin", findings=["[blocking] loses rows"])
+    counted = records.add_review(REPO, 7, "a1", "codex", round=2, blocking=2, minor=1)  # counts only, no text
+    records.add_findings(review, ["[minor] naming", ("blocking", "no test"), "[minor] long line"])
+    records.add_findings(counted, [])
+    rows = records.reviews_for(REPO, 7)
+    assert [(row["blocking"], row["minor"], len(row["findings"])) for row in rows] == [(2, 2, 4), (2, 1, 0)]
+    with pytest.raises(LedgerError):
+        records.add_findings(review, ["[minor] kept?", "bad one"])
+    assert [(row["blocking"], row["minor"]) for row in records.reviews_for(REPO, 7)] == [(2, 2), (2, 1)]
+
+
 def test_findings_are_all_stored_or_none(sandbox):
     review = records.add_review(REPO, 7, "a1", "devin")
     with pytest.raises(LedgerError):
