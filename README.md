@@ -545,7 +545,9 @@ up to `review.lanes` (4) of them at the same time.
 - A blocking finding about a file that is only in another piece is asked again once, against that
   file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
   not block.
-- A later round asks a different reviewer only about the pieces that did not pass.
+- A later round asks only about the pieces that did not pass, each of a reviewer that has not answered
+  on that piece in an earlier round, a second look included. One that answered only on other pieces can take it. When a piece
+  has nobody new left, the outcome is `unsure` and the reason names the piece.
 - A reviewer that gave no answer on one piece is asked last by the pieces that start after that, so a
   slow one costs its time limit once per lane and not once per piece.
 - While every reviewer answers, the same answers give the same outcome with any number of lanes. After
