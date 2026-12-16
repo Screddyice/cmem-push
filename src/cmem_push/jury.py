@@ -43,7 +43,8 @@ _SKIP = re.compile(
     r"authentication[ _](required|failed|error)|unauthori[sz]ed|"
     r"\b(http|status|error|code)\W{0,3}40[123]\b|\b40[123]\W{0,3}(unauthori[sz]ed|payment required|forbidden)|"
     r"invalid (api[ _-]?key|token|credentials)|(token|session) (has )?expired|"
-    r"usage limit|quota|out of (credits?|tokens|usage)|insufficient (credits?|balance|funds)|credit balance|"
+    r"^\W*40[123]\W*$|usage limit|(?<![a-z])quotas?(?![a-z])|"
+    r"out of (credits?|tokens|usage)|insufficient (credits?|balance|funds)|credit balance|"
     r"not included in your|payment required|billing (hard )?limit|billing (error|issue|problem)|"
     r"spend(ing)? limit|not installed|could not start", re.I)
 _TIMED_OUT = re.compile(r"timed out", re.I)
@@ -118,10 +119,10 @@ def reviewers(author: str, run: Run) -> list[str]:
     listed = _bridge({"op": "reviewers", "author": author}, LIST_SECONDS)
     if listed is None:
         raise JuryError(f"the jury did not list its reviewers in {LIST_SECONDS}s")
-    try:
-        order, models, out = list(listed["chain"]), dict(listed["models"]), dict(listed["outages"])
-    except (KeyError, TypeError, ValueError):
-        raise JuryError(f"the jury bridge listed reviewers in an unknown shape: {str(listed)[:200]}") from None
+    order, models, out = listed.get("chain"), listed.get("models"), listed.get("outages")
+    if (not isinstance(order, list) or not all(isinstance(peer, str) and peer for peer in order)
+            or not isinstance(models, dict) or not isinstance(out, dict)):
+        raise JuryError(f"the jury bridge listed reviewers in an unknown shape: {str(listed)[:200]}")
     marks, mine = _availability(run), family(author)
     unknown = f"the author {author} has no known model family, so only {author} itself was left out"
     if mine is None and unknown not in run.notes:

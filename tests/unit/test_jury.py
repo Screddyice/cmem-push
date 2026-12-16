@@ -118,7 +118,7 @@ def test_an_auth_credit_quota_or_usage_error_is_a_skip(fake_jury, reason):
 
 @pytest.mark.parametrize("reason", [
     "API Error: 402", "HTTP 403", "status code 401", "403 Forbidden", "billing hard limit has been reached",
-    "Billing error: card declined", 'API Error: {"type": "authentication_error"}',
+    "Billing error: card declined", 'API Error: {"type": "authentication_error"}', "401", " 402. ", "quota_exceeded",
 ])
 def test_an_error_code_or_a_billing_error_is_a_skip(fake_jury, reason):
     fake_jury.set(peers={"devin": {"fail": reason}})
@@ -127,7 +127,7 @@ def test_an_error_code_or_a_billing_error_is_a_skip(fake_jury, reason):
 
 @pytest.mark.parametrize("reason", [
     'File "billing.py", line 401, in charge', "the diff renames billing_total to invoice_total",
-    "wrote 403 bytes and stopped", "KeyError: 402",
+    "wrote 403 bytes and stopped", "KeyError: 402", "SyntaxError: missing closing quotation mark",
 ])
 def test_a_number_or_the_word_billing_in_passing_does_not_skip_a_healthy_reviewer(fake_jury, reason):
     fake_jury.set(peers={"devin": {"fail": reason}})
@@ -256,6 +256,18 @@ def test_a_bridge_answer_in_a_shape_this_code_does_not_know_blocks_the_run(fake_
     with blocked("unknown shape") as stop:
         jury.ask("devin", "i", "c", "claude", run)
     assert stop.value.exit_code == 3 and run.skipped == {} and run.timed_out == []
+
+
+@pytest.mark.parametrize("listed", [
+    {"chain": "codex", "models": {}, "outages": {}}, {"chain": [["codex"]], "models": {}, "outages": {}},
+    {"chain": [None], "models": {}, "outages": {}}, {"chain": ["codex"], "models": [], "outages": {}},
+    {"chain": ["codex"], "models": {}, "outages": "codex"}, {"chain": ["codex"], "models": {}},
+])
+def test_a_reviewer_list_in_a_shape_this_code_does_not_know_blocks_the_run(monkeypatch, sandbox, listed):
+    """A name read letter by letter would be asked as five reviewers."""
+    monkeypatch.setattr(jury, "_bridge", lambda request, timeout: listed)
+    with blocked("unknown shape"):
+        jury.reviewers("claude", jury.Run())
 
 
 @pytest.mark.parametrize("where", ["instructions", "content"])
