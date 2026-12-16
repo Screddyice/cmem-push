@@ -72,7 +72,7 @@ def load(repo) -> Config:
     path, data = root / FILE, {}
     if path.exists():
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
         except OSError as exc:  # a folder of that name, or a file this user may not read
             raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
         except ValueError as exc:
@@ -84,12 +84,19 @@ def load(repo) -> Config:
     for key in ("base", "production"):  # these become git arguments: a branch name, not an option or a revision
         if not (_is_branch(root, cfg[key]) or (key == "base" and cfg[key] == "")):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
+    for who, what in cfg["review"]["reviewers"].items():  # free-form keys, so _merge cannot type them
+        if not (who.strip() and isinstance(what, str) and what.strip()):
+            raise ConfigError(f'{path}: "review.reviewers" maps a reviewer name to a line of text about it')
     if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
         raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
     for section, key in (("review", "max_rounds"), ("limits", "diff_bytes"), ("limits", "files")):
         if cfg[section][key] < 1:  # zero or less would switch the gate off
             raise ConfigError(f'{path}: "{section}.{key}" must be 1 or more')
-    cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
+    if not cfg["base"]:
+        cfg["base"] = _detect_base(root, cfg["production"])
+        if not _is_branch(root, cfg["base"]):  # the remote chose this name; it becomes a git argument too
+            raise ConfigError(f'{root}: the default branch "{cfg["base"]}" is not a usable branch name; '
+                              f'set "base" in {FILE}')
     unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
     cfg["commands"].update(_detect_commands(root, unset))
     return cfg
@@ -98,14 +105,16 @@ def load(repo) -> Config:
 def _detect_base(root: Path, production: str) -> str:
     if gitio.ref_exists(root, "origin/staging"):
         return "staging"
-    head = gitio.run(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD").out.strip()
-    return head.removeprefix("origin/") or production
+    asked = gitio.run(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    if asked.code not in (0, 1):  # 1 is git's "there is none"; anything else is git failing, not an answer
+        raise ConfigError(f"{root}: cannot read the default branch: {asked.err.strip() or asked.code}")
+    return asked.out.strip().removeprefix("origin/") or production
 
 
 def _is_branch(root: Path, name: str) -> bool:
     """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
-    if not _BRANCH.match(name) or name in ("@", "HEAD"):
-        return False
+    if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"[A-Z_]*HEAD", name):
+        return False  # HEAD, FETCH_HEAD, ORIG_HEAD...: git reads those from .git before any branch
     return gitio.run(root, "check-ref-format", f"refs/heads/{name}").ok  # .lock, a leading dot, a control char
 
 
@@ -113,7 +122,7 @@ def _read(path: Path) -> str:
     if path.is_dir():  # a folder of that name is not "no such file": detection must not pass over it
         raise ConfigError(f"{path}: is a folder, not a file")
     try:
-        return path.read_text(errors="replace") if path.is_file() else ""
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
         raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
 
@@ -122,7 +131,7 @@ def _npm(root: Path) -> dict[str, str]:
     scripts = json.loads(_read(root / "package.json") or "{}").get("scripts", {})
     if not isinstance(scripts, dict):
         raise ValueError('"scripts" is not an object')
-    return {name: f"npm run {name}" for name in scripts}
+    return {name: f"npm run {name}" for name, body in scripts.items() if isinstance(body, str) and body.strip()}
 
 
 def _python(root: Path) -> dict[str, str]:
@@ -196,7 +205,7 @@ def jury_python() -> Path | None:
     if os.environ.get("CMEM_PUSH_JURY_PYTHON"):
         return _path("CMEM_PUSH_JURY_PYTHON", "")
     try:
-        llmjury = json.loads(_path("", "~/.config/llmjury/local-council.json").read_text())["llmjury"]
+        llmjury = json.loads(Path("~/.config/llmjury/local-council.json").expanduser().read_text())["llmjury"]
         beside = Path(llmjury).expanduser()
         return beside.parent / "python" if beside.is_absolute() else None  # a bare name has no folder to look in
     except (OSError, ValueError, KeyError, TypeError):
