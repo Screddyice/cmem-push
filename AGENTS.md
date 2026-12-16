@@ -127,6 +127,11 @@ Commit statuses (context names are fixed):
 
 The label `hold` on a PR keeps `stage` from merging it.
 
+What the checks, the statuses and GitHub's own facts say about a commit or pull request is decided in
+`decide/`, asked through `decision.py` (`staging.judge`, `staging.status_on`), and nowhere else. Python
+reads those facts and who set each status (`staging.Trust`). The version 2 rules (`rules.py`), the order of
+a stack, incidents and preflight are still Python. All open pull requests go to one Node process.
+
 `stage` trusts a `cmem-push/review` status only when the account that created it has admin
 permission on the repo or is listed in `review.trusted_reviewers`. Anyone with write access can
 post a status, so the creator is checked, not just the context name. Known limit: on a free
@@ -324,7 +329,7 @@ the repo. `--dry-run` reports without changing anything.
   `--tool-ref` name where the workflows fetch the tool from.
 - `status`: recent runs, how long PRs took to open, the last staging and production runs, and the
   parked PRs, which it asks GitHub for.
-- `doctor`: which tools are present and signed in.
+- `doctor`: which tools are present and signed in, and whether Node is new enough for `stage` and `promote`.
 
 ## Config: `.cmem-push.json` (every key optional)
 

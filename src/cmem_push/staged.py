@@ -1,6 +1,6 @@
 """After the last merge of a stage run: the staging deploy, its smoke check and the repo's own
 end-of-run check, on the tip of the base branch, and the cmem-push/staging status that says how it went."""
-from . import gh, gitio, incidents, proc, secrets, staging, steps, trial, workflows
+from . import decision, gh, gitio, incidents, proc, secrets, staging, steps, trial, workflows
 
 EXIT = {"success": 0, "failure": 1, "error": 3}
 DEPTH = 10  # how many commits back a red streak is traced
@@ -23,7 +23,8 @@ def tip(repo, base: str) -> str:
 
 
 def _failing(slug, sha: str) -> list[str]:
-    return staging.checks(workflows.checks_of_code(slug, sha), gh.statuses(slug, sha))["failing"]
+    asked = decision.about_checks(sha, workflows.checks_of_code(slug, sha), gh.statuses(slug, sha))
+    return decision.ask([asked])[0]["failing"]
 
 
 def red(repo, slug, sha: str):
@@ -79,7 +80,7 @@ def finish(args, found: dict, trust) -> int:
         state, ran = "failure", []
         description = incidents.on_status(found["incident"]["number"], found["incident"]["reason"])
     else:
-        seen = staging.verdict(gh.statuses(slug, sha), staging.STAGING, trust)
+        seen = staging.status_on(slug, sha, staging.STAGING, trust)
         if not found["landed"] and seen["state"] == "success":
             return 0
         if seen["state"] is None and seen["ignored"]:

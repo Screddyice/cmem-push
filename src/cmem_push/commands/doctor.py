@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from .. import cli, config, gh, proc
+from .. import cli, config, decision, gh, proc
 
 NEEDS_REPO = False
 TIMEOUT = 30  # seconds for one tool to answer
@@ -25,10 +25,19 @@ def _file(name: str, path, executable: bool = True) -> dict:
     return {"name": name, "required": False, "ok": ok, "detail": str(path or "not found")}
 
 
+def _node() -> dict:
+    """stage and promote decide with it; the other commands run without it."""
+    found = {**_command("node", [decision.node(), "--version"]), "required": False}
+    if found["ok"] and not decision.usable(found["detail"]):
+        found.update(ok=False, detail=f"{found['detail']} is too old: stage and promote need {decision.NEEDS}")
+    return found
+
+
 def run(args) -> int:
     checks = [_command("git", ["git", "--version"]),
               _command("gh", [gh.binary(), "--version"]),
               _command("gh auth", [gh.binary(), "auth", "status"]),
+              _node(),
               _file("devin", config.devin_bin()),
               _file("jev", config.jev_launcher()),
               _file("jury module", config.jury_module(), executable=False),

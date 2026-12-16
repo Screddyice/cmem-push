@@ -1,21 +1,19 @@
-"""What stage reads about an open pull request, and the reasons it may not land yet."""
+"""What stage reads about an open pull request. Whether it may land is decided in decision.py."""
 import os
 import re
 import time
 
-from . import gh, opening, records, workflows
+from . import decision, gh, opening, records, workflows
 
 REVIEW, STAGING, PREFLIGHT, INTEGRATION, SIZE = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
                                                                                  "integration", "size"))
 CI_CONTEXTS = (STAGING, PREFLIGHT, SIZE)  # what CI sets; stage.ci_account is trusted for these and nothing else
-HOLD, PARKED = "hold", "parked"
+PARKED = "parked"
 _PARKED_NOTE = "parked: "  # review puts this in front of the reason, in its ledger note and in its status
 PR_FIELDS = ("number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository,"
              "body")
 OWN_FIELDS = "isDraft,headRefName,isCrossRepository,body"  # what split_draft reads
-STAYS_DRAFT = "stays a draft: stage marks it ready for review only when nothing else holds it"
 _PART = re.compile(r".-part-([1-9][0-9]*)$")  # how `pr --split` names a part's branch: <branch>-part-<k>
-GREEN = ("success", "neutral", "skipped")  # check-run conclusions that are not a failure
 ASKS, WAIT = 3, 3.0  # how often an unknown "mergeable" is asked again, and the seconds between two asks
 
 
@@ -77,48 +75,6 @@ class Trust:
         return self.known[key]
 
 
-def checks(runs, statuses) -> dict:
-    """Check runs and commit statuses on one commit as names under green, failing, running and waiting.
-
-    Some CI reports with a commit status, so one counts as a check; this tool's own cmem-push/ statuses
-    do not. Statuses come newest first, and the newest of a context is the one that counts. Waiting
-    means a person has to approve the run on GitHub; stage lists those and never approves one.
-    """
-    found, seen = {"green": [], "failing": [], "running": [], "waiting": []}, set()
-    for run in runs:
-        if run["conclusion"] == "action_required" or run["status"] == "waiting":
-            kind = "waiting"
-        elif run["status"] != "completed":
-            kind = "running"
-        else:
-            kind = "green" if run["conclusion"] in GREEN else "failing"
-        found[kind].append(run["name"])
-    for status in statuses:
-        context = status["context"]
-        if context in seen or context.startswith("cmem-push/"):
-            continue
-        seen.add(context)
-        found[{"success": "green", "pending": "running"}.get(status["state"], "failing")].append(context)
-    return found
-
-
-def verdict(statuses, context, trust) -> dict:
-    """The newest status of this context that a trusted account set. state is None when there is none.
-    ignored lists accounts whose status did not count, unchecked those GitHub would not answer about."""
-    found = {"state": None, "creator": "", "description": "", "ignored": [], "unchecked": []}
-    for status in statuses:
-        if status["context"] != context:
-            continue
-        trusted = trust(status["creator"], context)
-        if trusted:
-            return {**found, "state": status["state"], "creator": status["creator"],
-                    "description": status["description"]}
-        skipped = found["unchecked" if trusted is None else "ignored"]
-        if status["creator"] not in skipped:
-            skipped.append(status["creator"])
-    return found
-
-
 def pr_of(slug, sha: str) -> int | None:
     """The merged pull request this commit came from, or None. GitHub also lists open pull requests whose
     branch happens to hold the commit; those did not bring it."""
@@ -130,26 +86,40 @@ def pr_of(slug, sha: str) -> int | None:
 
 
 def look(slug, pr, trust, sleep=time.sleep) -> dict:
-    """One open PR (an entry of gh.pr_list with PR_FIELDS) with what stage needs to decide about it.
-    A draft is not asked about any further, checks and review staying None, unless it is ours."""
+    """One open PR (an entry of gh.pr_list with PR_FIELDS) with the facts judge() decides on. A draft is
+    not asked about any further, its runs and statuses staying None, unless it is ours."""
     with gh._shape("an open pull request"):
         facts = {"number": pr["number"], "title": pr["title"], "url": pr.get("url") or "",
                  "author": (pr.get("author") or {}).get("login") or "", "draft": bool(pr["isDraft"]),
                  "labels": [label["name"] for label in pr["labels"]], "base": pr["baseRefName"],
                  "head": pr["headRefName"], "sha": pr["headRefOid"], "fork": bool(pr.get("isCrossRepository")),
-                 "mergeable": pr["mergeable"], "checks": None, "review": None,
-                 "preflight": None, "ours": split_draft(pr)}
+                 "mergeable": pr["mergeable"], "runs": None, "statuses": None,
+                 "ours": split_draft(pr)}
     if facts["draft"] and not facts["ours"]:
         return facts
-    statuses = gh.statuses(slug, facts["sha"])
-    facts["review"], facts["preflight"] = verdict(statuses, REVIEW, trust), verdict(statuses, PREFLIGHT, trust)
-    facts["checks"] = checks(workflows.checks_of_code(slug, facts["sha"]), statuses)
+    facts["statuses"] = decision.settled(gh.statuses(slug, facts["sha"]), trust, REVIEW, PREFLIGHT)
+    facts["runs"] = workflows.checks_of_code(slug, facts["sha"])
     for _ in range(ASKS):  # GitHub works this out in the background and says UNKNOWN until it has
         if facts["mergeable"] != "UNKNOWN":
             break
         sleep(WAIT)
         facts["mergeable"] = gh.pr_mergeable(slug, facts["number"])
     return facts
+
+
+def judge(asked: list[tuple[dict, str]]) -> list[list[str]]:
+    """For each (facts, the branch it should land on): every reason it cannot land there now, and none when it
+    is ready. It also writes what was found into the facts as "checks", "review" and "preflight" (see
+    decision.py). One call for every pull request of a run: each call starts Node once."""
+    answers = decision.ask([decision.about_pull(facts, onto, ASKS) for facts, onto in asked])
+    for (facts, _), found in zip(asked, answers):
+        facts.update({key: found[key] for key in ("checks", "review", "preflight")})
+    return [found["reasons"] for found in answers]
+
+
+def status_on(slug, sha: str, context: str, trust) -> dict:
+    """What the newest status of this context that counts says on a commit, as decision.py describes it."""
+    return decision.ask([decision.about_status(sha, gh.statuses(slug, sha), context, trust)])[0]
 
 
 def parked_why(repo, number) -> str:
@@ -192,45 +162,3 @@ def parked(slug) -> tuple[list[dict], str]:
         return [entry(number) for number in sorted(remembered)], (
             f"GitHub could not be read, so the parked list is what this machine's ledger remembers: {failed}")
     return sorted(found, key=lambda pr: pr["number"]), ""
-
-
-def _status_reasons(found: dict, context: str, sha: str) -> list[str]:
-    if found["state"] == "success":
-        return []
-    if found["state"]:
-        return [f"{context} is {found['state']} on {sha}" + (f" ({found['description']})" if found["description"] else "")]
-    reasons = [f"the {context} status is from {who}, who is neither an admin nor a trusted reviewer"
-               for who in found["ignored"]]
-    reasons += [f"cannot tell whether {who} may set {context}: GitHub refused the permission question"
-                for who in found["unchecked"]]
-    return reasons or [f"no {context} status on {sha}"]
-
-
-def why_not(facts: dict, base: str) -> list[str]:
-    """Every reason this PR cannot land on base now, in plain words. An empty list means it is ready.
-    A draft of ours with no other reason is ready: stage marks it ready for review just before it lands."""
-    if facts["draft"] and not facts.get("ours"):
-        return ["is a draft"]
-    labels, sha, reasons = {label.lower() for label in facts["labels"]}, facts["sha"][:8], []
-    if HOLD in labels:
-        reasons.append("has the hold label")
-    if PARKED in labels:
-        reasons.append("is parked" + (f": {facts['parked']}" if facts.get("parked") else ""))
-    if facts["base"] != base:
-        reasons.append(f"targets {facts['base']}, not {base}")
-    if facts["mergeable"] == "CONFLICTING":
-        reasons.append(f"conflicts with {base}: left for resolve")
-    elif facts["mergeable"] != "MERGEABLE":
-        reasons.append(f"GitHub has not said whether it can be merged (asked {ASKS} more times)")
-    reasons += check_reasons(facts["checks"], sha) + _status_reasons(facts["review"], REVIEW, sha)
-    return reasons + [STAYS_DRAFT] if facts["draft"] and reasons else reasons
-
-
-def check_reasons(found: dict, sha: str) -> list[str]:
-    """Why the checks on a commit are not all green: none at all, failing, still running, or waiting."""
-    reasons = [] if any(found.values()) else [f"has no checks on {sha}"]
-    for kind, said in (("failing", "checks failing"), ("running", "checks still running"),
-                       ("waiting", "checks waiting for a maintainer's approval")):
-        if found[kind]:
-            reasons.append(f"{said}: {', '.join(found[kind])}")
-    return reasons

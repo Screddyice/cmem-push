@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cmem_push import decision
+from cmem_push.commands import doctor
 
 SHA = "a1b2c3d4" + "0" * 32
 CHECKS = decision.about_checks(SHA, [{"name": "e2e", "status": "completed", "conclusion": "success"}], [])
@@ -39,6 +40,8 @@ def test_a_node_that_is_too_old_is_named_with_what_is_needed(fake_node):
     fake_node('[ "$1" = --version ] && echo v20.19.4 && exit 0\necho "Unknown file extension .mts" >&2; exit 1')
     with pytest.raises(decision.DecisionError, match="it is v20.19.4, and this needs Node 22.18"):
         decision.ask([CHECKS])
+    found = doctor._node()
+    assert not found["ok"] and not found["required"] and "v20.19.4 is too old" in found["detail"]
 
 
 @pytest.mark.parametrize("version, ok", [("v20.19.4", False), ("v22.17.1", False), ("v22.18.0", True), ("v23.5.0", False),

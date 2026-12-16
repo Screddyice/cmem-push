@@ -28,7 +28,7 @@ def pr(repo, files, number=7, author="octo", base="staging"):
     sha = repo.git("rev-parse", "HEAD")
     repo.git("push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
     repo.git("checkout", "-q", "main")
-    nothing = {"state": None, "creator": "", "description": "", "ignored": [], "unchecked": []}
+    nothing = {"state": None, "description": "", "ignored": [], "reasons": [f"no cmem-push/preflight status on {sha[:8]}"]}
     return {"number": number, "sha": sha, "author": author, "base": base, "preflight": nothing}
 
 
@@ -149,9 +149,10 @@ def test_with_one_branch_a_change_to_what_the_database_watches_needs_the_preflig
     assert rules.paths_rules(git_repo.path, SLUG, loaded, facts) == [
         f"changes what the database watches (migrations/0002_more.sql) and has no cmem-push/preflight status on {facts['sha'][:8]}: "
         "run cmem-push preflight --pr 7"]
-    passed = {**facts, "preflight": {**facts["preflight"], "state": "success", "creator": "boss"}}
+    passed = {**facts, "preflight": {**facts["preflight"], "state": "success", "reasons": []}}
     assert rules.paths_rules(git_repo.path, SLUG, loaded, passed) == []
-    failed = {**facts, "preflight": {**facts["preflight"], "state": "failure", "creator": "boss", "description": "2 blocking"}}
+    failed = {**facts, "preflight": {**facts["preflight"], "state": "failure", "reasons": [
+        f"cmem-push/preflight is failure on {facts['sha'][:8]} (2 blocking)"]}}
     assert rules.paths_rules(git_repo.path, SLUG, loaded, failed) == [
         f"changes what the database watches (migrations/0002_more.sql) and cmem-push/preflight is failure on {facts['sha'][:8]} (2 blocking)"]
     other = pr(git_repo, {"docs.txt": "words\n"}, number=8, base="main")
@@ -171,6 +172,8 @@ def test_look_reads_the_preflight_status_with_the_same_trust_as_the_review(fake_
     fake_gh.rule(rf"commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
     listed = {"number": 7, "title": "t", "isDraft": False, "labels": [], "baseRefName": "main", "headRefName": "f",
               "headRefOid": sha, "mergeable": "MERGEABLE"}
-    facts = staging.look(SLUG, listed, lambda login, context: login == "boss")
-    assert facts["preflight"]["state"] == "success" and facts["preflight"]["creator"] == "boss"
-    assert staging.look(SLUG, listed, lambda login, context: False)["preflight"]["ignored"] == ["boss"]
+    trusted, other = (staging.look(SLUG, listed, trust) for trust in (lambda login, context: login == "boss",
+                                                                      lambda login, context: False))
+    staging.judge([(trusted, "main"), (other, "main")])
+    assert trusted["preflight"]["state"] == "success"
+    assert other["preflight"]["state"] is None and other["preflight"]["ignored"] == ["boss"]

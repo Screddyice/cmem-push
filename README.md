@@ -623,7 +623,8 @@ would not. A dry run changes nothing, so anyone who can read the repo can run it
 write permission: an account that may only read is stopped with exit 3 before anything is touched.
 
 Each merge is pinned to the head commit that was checked (`gh pr merge --match-head-commit`), so a
-commit pushed after the checks is never merged. The method is `merge.method`, and for a squash
+commit pushed after the checks is never merged. `stage` and `promote` need Node to decide (see
+[Development](#development)); without one they stop with exit 3 and change nothing. The method is `merge.method`, and for a squash
 `merge.subject` is the title format: it may name `{title}`, `{number}` and `{author}`. `stage` never
 uses an admin bypass. A merge GitHub refuses (a missing approval, a head that moved) is a skip with
 GitHub's reason, and the rest of the queue still lands. After a merge the run writes a `landed`
@@ -1864,7 +1865,9 @@ A run of `staging-to-production.yml` started by hand passes `--manual`. Neither 
 model.
 
 `templates/workflows/` holds the same two files for another repo, and `pr-check.yml`, which runs
-`cmem-push pr --check` on every pull request. `cmem-push init` copies all three.
+`cmem-push pr --check` on every pull request. `cmem-push init` copies all three. The first two set up Node,
+which `stage` and `promote` need. A repo that copied them before this has to add that `setup-node` step, or
+its runner needs a Node that is new enough already.
 
 The ledger survives between runs. Each run restores the newest saved ledger from the Actions cache
 before it starts and saves its own at the end, also when the run failed, so `promote` sees an
@@ -2191,7 +2194,8 @@ A usage error adds one too, under the command it named or `(usage)` when it name
 with what was typed after it; asking for `--help` adds none.
 
 `cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing, `gh` is
-not signed in, or a command file cannot load. Each tool it asks gets 30 seconds; one that hangs is
+not signed in, or a command file cannot load. `node` is listed too: `stage` and `promote` need it (22.18 or
+newer in the 22 line, or 23.6 and later) and the other commands do not. Each tool it asks gets 30 seconds; one that hangs is
 reported as a failed call.
 
 `cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
@@ -2433,8 +2437,8 @@ The decision whether a commit or pull request may move on is written in TypeScri
 types can make such a state impossible to write: a refusal without a reason does not compile, and neither
 does a status that counts without a check of who set it. `tests/types/wrong.mts` holds one such line for
 each rule. Node runs the files as they are, which takes 22.18 or newer in the 22 line, or 23.6 and later.
-`stage` and `promote` do not use it yet: for now a test gives the same facts to it and to the Python
-version, and every reason must be the same.
+Python still reads GitHub, git and the ledger. It sends the facts of all open pull requests to one Node
+process. A start takes 0.1 to 0.2 seconds, and a `stage` run needs two to four. No Node, an old one, or an answer in another shape is exit 3, never a yes.
 
 ```sh
 python3 -m pip install pytest

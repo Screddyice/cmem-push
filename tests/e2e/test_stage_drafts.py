@@ -2,11 +2,13 @@
 draft, ready for review right before it lands it. Every other draft stays a draft."""
 import json
 
-from cmem_push import opening, staging
+from cmem_push import opening
 from fakes.stage_fakes import RED, hub  # noqa: F401
 
 SLUG = "acme/widget"
 BODY = f"{opening.START}\n## What changes\n\nPart of a split change.\n{opening.END}\n"
+
+STAYS_DRAFT = "stays a draft: stage marks it ready for review only when nothing else holds it"
 
 
 def stage(run_cli, hub, *more):
@@ -48,7 +50,7 @@ def test_our_draft_that_is_not_otherwise_ready_stays_a_draft_and_the_dry_run_say
     hub.open(2, head="feat/big-part-2", draft=True, body=BODY, checks=RED)
     code, found, err = stage(run_cli, hub, "--dry-run")
     assert code == 0 and found["ready"] == []
-    assert found["skipped"][0]["reasons"] == ["checks failing: tests", staging.STAYS_DRAFT]
+    assert found["skipped"][0]["reasons"] == ["checks failing: tests", STAYS_DRAFT]
     code, found, _ = stage(run_cli, hub)
     assert code == 0 and found["landed"] == [] and hub.calls(r"^pr (ready|merge)") == [] and hub.pr(2)["draft"]
 
@@ -57,7 +59,7 @@ def test_a_draft_with_the_hold_label_stays_a_draft(run_cli, hub):
     hub.open(2, head="feat/big-part-2", draft=True, body=BODY, labels=["hold"])
     code, found, _ = stage(run_cli, hub)
     assert code == 0 and found["landed"] == [] and hub.pr(2)["draft"] and hub.calls(r"^pr (ready|merge)") == []
-    assert found["skipped"][0]["reasons"] == ["has the hold label", staging.STAYS_DRAFT]
+    assert found["skipped"][0]["reasons"] == ["has the hold label", STAYS_DRAFT]
 
 
 def test_a_draft_from_a_fork_stays_a_draft_even_when_it_looks_like_one_of_ours(run_cli, hub):

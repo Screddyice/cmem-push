@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cmem_push import assets, gh, staging, workflows
+from cmem_push import assets, decision, gh, workflows
 from cmem_push.commands import stage
 from fakes.stage_fakes import GREEN, hub  # noqa: F401
 
@@ -57,8 +57,8 @@ def test_a_commit_with_nothing_but_its_own_runs_has_no_checks(hub):
     sha = hub.tip("staging")
     hub.checks(sha, [])
     hub.actions(sha, "to-staging.yml", conclusion="success")
-    found = staging.checks(workflows.checks_of_code(SLUG, sha), [])
-    assert staging.check_reasons(found, "abc") == ["has no checks on abc"]
+    (found,) = decision.ask([decision.about_checks("abc", workflows.checks_of_code(SLUG, sha), [])])
+    assert found["reasons"] == ["has no checks on abc"]
 
 
 def test_runs_that_cannot_be_read_in_full_are_an_error_not_a_guess(fake_gh):
