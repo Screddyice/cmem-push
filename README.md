@@ -9,6 +9,24 @@ Code or run `cmem-push pr` in a terminal.
 
 Status: being built. Each section below is filled in by the PR that ships it.
 
+## Built for Claude Mem
+
+The first repo this serves is [Claude Mem](https://github.com/thedotmack/claude-mem). Claude Mem
+already has a written way of landing pull requests (its `community-sweep` skill and merge rubric).
+CMEM PUSH turns that into commands and adds four things: a scored review by a different model, a
+`staging` branch between a merge and users, a database rehearsal before production, and
+measurements of whether the review and each gate earn their time.
+
+The order is: take stock of open PRs (`triage`), finish the ones that need work on the
+contributor's own branch (`resolve`), `review`, land on `staging` (`stage`), check staging against
+production (`preflight`), then `promote`. A repo that has not set up `triage` skips the first step,
+and your own new change starts with `pr` and goes straight to `review`. Releases stay with Claude
+Mem's own release skill.
+
+Nothing about Claude Mem is hardcoded. Its settings are a recipe (`recipes/claude-mem/`), and the
+same commands work in any repo. Without write access to a repo the commands run in advisory mode:
+they judge and report but change nothing.
+
 ## Install
 
 _Not built yet._

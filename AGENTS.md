@@ -8,6 +8,13 @@ open the PR, review it adversarially, land it on staging, check staging against 
 promote. Each command is a `cmem-push <name>` subcommand and a user-wide skill of the same name
 (`/cmem-pr`, `/cmem-review`, ...), so a person can type it or an agent can run it.
 
+It is built for Claude Mem (`thedotmack/claude-mem`) and kept generic. The first half of this file
+is the base of each command. "Version 2: built for Claude Mem" below adds `triage`, `resolve`, repo
+rules, the database rehearsal and the commands that measure the pipeline (`eval`, `bench`,
+`policy`). Claude Mem is why version 2 exists, not where it stops: a section named "`<command>` in
+version 2" is part of that command's contract in every repo. Only the values in
+`recipes/claude-mem/` belong to Claude Mem.
+
 This file is the shared contract. If the code and this file disagree, fix one of them in the same PR.
 
 ## Ground rules
@@ -142,11 +149,9 @@ in the config (defaults ship in the code), not from text inside the jury. The ju
 approval only with an empty findings list, so the review instructions must say: any finding, even
 a minor one, means `changes_requested`.
 
-Lessons (planned, separate PR): before the review, `lessons.py` asks the owner's lesson corpus and
-claude-mem for past lessons that fit the change, using only the PR title and changed paths, never
-the diff, after a sensitivity filter. Up to five go to the reviewer as advisory context, cited by
-id. A source that is down is named in the PR comment; it never blocks the review and is never
-reported as "none found".
+Repo rules, threads already on the PR, past lessons, the reviewer order and the records each round
+writes are in "`review` in version 2" below. They are part of `review` in every repo, not only in
+Claude Mem.
 
 JEV question shapes: `{"type": "choice", "criteria": {label: description}, "instructions": ...}`
 answers `{choice, confidence, probabilities}`; `{"type": "noul", "criteria": {"true": ..., "false": ...},
@@ -226,3 +231,231 @@ the repo. `--dry-run` reports without changing anything.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 
 Scheduled workflows run from `main`, so both become active once they reach production.
+
+CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
+and `promote`, which only read statuses that a person's machine set.
+
+## Version 2: built for Claude Mem
+
+Everything above still holds. This part adds what Claude Mem needs and the commands that measure
+the pipeline. Nothing about Claude Mem is hardcoded in `src/`: it is config, and the values are in
+`recipes/claude-mem/`.
+
+Claude Mem already has a written protocol for landing pull requests: its `community-sweep` skill
+(`.claude/skills/community-sweep/SKILL.md`), `docs/merge-rubric.md` and `AGENTS.md`. CMEM PUSH
+turns that protocol into commands, gates and measurements. It does not replace the protocol's
+judgement and does not copy its text: the rules are loaded from the repo when a command runs.
+Read those three files before changing anything in this part.
+
+What the design takes from them:
+
+- Take stock first. Every open PR is placed by what already happened to it, and nothing that is
+  done is redone.
+- One verdict per PR, from the repo's own list. A PR that is partly right is finished, not rejected.
+  No PR is closed for being old.
+- A contributor's branch is never rebased or force-pushed. Bringing it up to date is a merge commit.
+- The contributor is the author of what lands: no admin bypass, and authorship on the base branch is
+  checked after every merge. Claude Mem squash-merges, so there it is the squash commit's author.
+- Generated files and the changelog never land from a PR.
+- A test that also fails on the base branch is not the PR's failure.
+- The pipeline decides and reports. It does not hand the owner a question.
+- Releases (version bump, npm, changelog, the 24-hour watch) stay with the repo's `release`,
+  `version-bump` and `childhood` skills. CMEM PUSH never bumps a version or publishes a package.
+
+What CMEM PUSH adds: a scored adversarial review, a `staging` branch between a merge and users, a
+database rehearsal before production, and numbers on whether any of it works.
+
+Facts checked on 2026-12-15: one long-lived branch (`main`), which marketplace installs follow;
+PRs are squash-merged; migrations are code that runs when the worker opens each user's database;
+most contributors can read the upstream repo but not write to it; its `npm-publish` workflow
+starts on `v*` tags only.
+
+### Modes: full and advisory
+
+Before a command changes anything on GitHub it reads the actor's permission on the repo.
+
+- **Full** (admin, maintain or write): the command does what its section says.
+- **Advisory** (read or triage only, for example a contributor on someone else's repo): the
+  command still reads, runs its checks, scores and records the run, and prints what it would have
+  done. It changes nothing. `review` and `triage` exit with their result and say nothing was
+  posted; `--comment` posts the report as one PR comment. `stage`, `promote`, `resolve --push` and
+  `triage --apply` exit 3 and name the missing permission, because the work they exist for did not
+  happen.
+
+### Branch models
+
+- **Two branches** (`base` differs from `production`; the default when `origin/staging` exists):
+  PRs land on `base`, `preflight` checks `base` against `production`, `promote` moves it.
+  Promotion is a fast-forward to the exact SHA, so every squash commit keeps its author.
+- **One branch** (`base` equals `production`): the PR head plays the part of staging.
+  `preflight --pr N` checks `production` against the PR head and sets `cmem-push/preflight` on
+  that head. `stage` needs that status as well as the review status whenever the PR touches a
+  path in `database.watch`. `promote` has nothing to do and exits 0 saying so.
+
+`init` never creates a branch. `init --branches` says which model the repo is in and prints the one
+command an admin would run to add `staging`. `promote.tag` is the tag format; an empty string
+means no tag. `promote.after` runs after a successful promotion (Claude Mem: a reminder that the
+release skill is next).
+
+### Paths, gates and the baseline
+
+`paths` names groups of files by glob. Each is optional.
+
+| Key | Meaning | Used by |
+|---|---|---|
+| `paths.generated` | Built output that must not land from a PR | Left out of every size count. `pr` fails if the diff touches them. `resolve` restores them from the base. |
+| `paths.forbidden` | Files no PR may change, each `{"glob", "why"}` | `pr`, `review` and `stage` fail. |
+| `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's state in `triage` step 1 is `approved`. |
+| `paths.flagged` | Files that need a judgement, each `{"glob", "why"}` | `triage` and `review` tell the reviewer which rule applies. |
+
+`gates.readme` (default true) is the README rule. `gates.patterns` is a list of
+`{"name", "pattern", "paths"}`: a regex that may not appear in an added line. `merge.method` is
+`merge`, `squash` or `rebase`; `merge.subject` is the squash title format. A failed gate is exit 1
+and names the rule. Every gate a script can check runs before any model is asked.
+
+Baseline. With `commands.baseline` true, the test command's failures on the base SHA are recorded
+once per SHA (`baselines` table) and a PR fails only on a test that is not in that list. A new
+failure is run again on its own before it counts. `commands.failures` is the regex that pulls
+failing test names out of the output; baseline on without it is a config error (exit 2).
+
+### Size limits and splitting
+
+A reviewer that runs out of time has reviewed nothing, so size is a gate, not a guideline. The
+first core PR of this repo was about 130 KB; no reviewer could answer on it and it sat unscored
+for two hours.
+
+Limits. `limits.diff_bytes` (35,000) and `limits.files` (50) apply to every PR this tool opens,
+with `paths.generated` and lockfiles left out of the count. `limits.piece_bytes` (28,000) is the
+most one reviewer is sent at a time.
+
+`pr` splits instead of failing. A change over the limit is turned into a stack of PRs
+(`<branch>-part-1`, `-part-2`, ...) unless `--no-split` is given:
+
+1. Group the changed files into units that must travel together: a source file with its tests
+   (by name, and by `split.pairs` globs), a migration with the code that needs it.
+2. Order the units so nothing comes before what it imports. When the order cannot be worked out
+   from the files, the router's best model proposes one; the proposal is only an order, and step 4
+   decides whether it is right.
+3. Pack units, in order, into parts that fit the limits. A single unit over the limit is its own
+   part and is reported as one that review will take in pieces.
+4. Prove every part: in a clean worktree holding the base plus parts 1 to k, the configured lint
+   and test commands must pass, and part k must contain a test for the production code it adds.
+   A part that fails is merged with the next and tried again. If the parts cannot be made to pass,
+   nothing is opened: exit 1 with what failed.
+5. Open part 1 against the base and each later part against the one before it, as drafts except
+   part 1. Each has its own description and its own README change. When a part lands, the next is
+   retargeted to the base.
+
+`review` takes a large or slow PR in pieces. This is the only choice for a contributor's PR, whose
+branch is not ours to restack. It happens when the diff is over `limits.diff_bytes`, or when a
+reviewer times out on the whole diff (a timeout is not a skip: the model is there, the input is
+too big). The diff is cut into pieces of at most `limits.piece_bytes`, a source file with its
+tests, and each piece is reviewed and scored on its own, one at a time. Every piece is sent with
+the full list of changed files and a line on what each one holds, because a reviewer that sees one
+piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
+reads: this is piece N of M, the other pieces are in the same PR and reviewed separately, and
+nothing outside the piece is to be reported as missing. Placed lower down, it was ignored. A
+blocking finding about a file outside
+its piece is asked again once against that file's piece before it counts. The PR's score is its
+lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
+reviewed in pieces and how many.
+
+`bench` reports reviewer timeouts by diff size, and `policy` recommends the limit: the largest
+size at which reviewers still answered at least nine times in ten.
+
+### `triage`: take stock of the open PRs
+
+`cmem-push triage [--pr N ...] [--author LOGIN] [--limit N] [--apply] [--comment]`. Without
+`--apply` it changes nothing on GitHub.
+
+1. Take stock. Each open PR into the base branch gets a state from its last `pr_actions` row:
+   `new` (no row); `blocked` (looked at again only if the author pushed or replied since); `held`
+   (left alone, new activity reported); `approved` (triaged afresh, protected paths allowed);
+   `done` (the ledger says merged or closed but it is open, so say why). `triage.import` names a
+   tab-separated ledger to read as well (Claude Mem's `.scratch/community/ledger.tsv`). It is
+   read, never written, and only its PR number, action, SHA and note are kept.
+2. Facts, without a model: author, draft, mergeable, whether maintainers may edit the branch,
+   checks on the head and whether a failing check also fails on the base, diff size without
+   generated files, linked issues, unresolved review threads and who raised them, other open PRs
+   that touch the same files, and which `paths` groups the diff touches.
+3. Already there? The head is fetched to `refs/cmem-push/pr/<n>` and never checked out or run.
+   The PR's changes are already on the base when one of these holds, tried in this order:
+   the patch-id of the PR's whole diff (merge base to head) equals the patch-id of a commit on the
+   base, which is how a squash merge shows up; a base commit's subject ends in `(#<n>)` for this
+   PR; the head is an ancestor of the base; `git cherry` shows every commit applied; or merging
+   the head into the base in memory (`git merge-tree --write-tree`) gives the base's own tree.
+   On Claude Mem (measured on 40 merged PRs, 2026-12-15) the squash patch-id found 39 of 39 it
+   could be tried on, `git cherry` 13 of 40 and the ancestor test none, so the first check is the
+   one that counts. Base patch-ids are computed once per base SHA and cached. The commit or PR
+   that carried the change is cited. Some commits applied and some not is reported as that, with
+   what is left. Overlap between two open PRs is measured by shared hunks, not shared files:
+   two different fixes to one file are not duplicates.
+
+   Reading GitHub: PR heads come from the API by SHA, never from `FETCH_HEAD`. A `mergeable` of
+   unknown is asked again, a few seconds apart, before it is reported. A maintainer's comment that
+   puts a PR on hold, and an unresolved finding from a review bot, are facts for the verdict.
+4. Verdict. A reviewer chosen as in `review` reads the facts, the diff, the repo rules and the
+   overlapping PRs' titles. It returns one verdict from `triage.verdicts`, its evidence, a
+   numbered gap list when the verdict asks for more work, and the PR it overlaps if any. JEV then
+   answers one `choice` over the same verdicts from that evidence. JEV agreeing with confidence at
+   or above the threshold settles it. Otherwise a second reviewer on a different model looks, up
+   to `review.max_rounds`. Still unsettled: the PR is recorded `blocked` with both opinions.
+   Nothing is ever closed on an unsettled verdict.
+5. Record one `pr_actions` row per PR (action `triaged`, verdict, confidence, head SHA) and print
+   the table: number, author, verdict, confidence, one-line reason, may edit, mergeable, CI.
+
+`triage.verdicts` maps a verdict name to `{"means", "next"}`, where `next` is `land`, `finish`,
+`close`, `hold` or `block`. The defaults are `MERGE` (land), `REWORK` (finish), `SUPERSEDED`
+(close), `DECLINE` (close) and `HOLD` (hold). A recipe replaces the list.
+
+`--apply` carries out `close` and `hold` verdicts only, and only in full mode. A close posts one
+comment that cites the commit or PR that made this one unnecessary and says exactly how the author
+is credited, then closes. It never deletes a branch. `land` verdicts are left for `stage` and
+`finish` verdicts for `resolve`.
+
+### `resolve`: finish a PR on its own branch
+
+`cmem-push resolve --pr N | --all [--push]` works on PRs that cannot land as they are: the branch
+conflicts with the base, carries generated files, has a `finish` verdict with a gap list, or
+failed `review` with blocking findings (those findings are the gap list).
+
+1. Work in a clean worktree of the PR head. Merge the base in with a merge commit. Never rebase.
+2. Restore every `paths.generated` file from the base, and remove the ones the PR added, in one
+   commit. When the PR changed a generated file and nothing under the source it is built from,
+   the edit is not dropped silently: "move this edit to its source" becomes a gap for step 3.
+3. Conflicts and gaps go through one loop: identify, solve, verify.
+   - Identify: the router's best model for diagnosis, read-only, gets the conflicted hunks or the
+     gap list, the PR text, the repo rules and the base commits that touched the same lines. It
+     returns the cause and a plan per file.
+   - Solve: the router's best model for implementation applies the plan in the worktree. For a gap
+     list it writes the failing test first.
+   - Verify, with no model: no conflict markers; the merge commit has both parents; every file
+     git merged on its own is byte-identical to git's result unless the plan named it; the
+     `paths` gates pass; the configured lint, typecheck and test commands pass against the baseline.
+   If verify fails, the loop runs again with the failure attached and the router told to escalate,
+   up to `resolve.max_attempts` (2). After that the PR is recorded `blocked` and the diagnosis
+   goes in one comment.
+4. A hunk that matches a secret pattern is never sent to a model: exit 3.
+5. Without `--push` the result stays in the worktree and the report says what would be pushed.
+   `--push` needs full mode and a branch maintainers may edit, or a branch in this repo. It pushes
+   new commits to the PR's own branch: never a force-push, never to the base or production branch.
+   If the push is refused because the author pushed meanwhile, their commits are pulled in with a
+   merge and verified again, and our work is dropped if theirs already does it. When maintainers
+   may not edit, the exact changes needed go in one comment and the PR is recorded `blocked`.
+6. One comment on the PR, one to three bullets: what was changed and why.
+
+The new head needs CI and a new review like any other commit.
+
+`cmem-push resolve --instructions [--open-pr]` handles agent instruction files that contradict
+each other or the repo, such as three files naming three test commands. A model lists the
+contradictions, each as two files and two quoted rules. Each claim is then checked without a model
+where it can be: a command is "defined" if the package scripts or the Makefile define it, a path
+"exists" if the base ref has it. Nothing from an instruction file is executed. The report says
+which side the repo supports. `--open-pr` opens a PR with the fix; anything a check could not
+settle is listed and left alone.
+
+The router is `route-model` (`CMEM_PUSH_ROUTER`), called as
+`route-model run --host H --task BRIEF --cwd DIR [--read-only] [--escalate]`; `resolve.host` sets
+H (default `claude`). The router picks the model, moves to the next one when a provider is out of
+credits, and reports which model served. `resolve` records that in `resolutions`. No router, or
+every model failed: exit 3.
