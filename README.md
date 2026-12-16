@@ -1896,7 +1896,9 @@ merge made with a workflow's own token, except one started by `workflow_dispatch
 refuses a commit that has no checks. So set `stage.ci_workflow` to the file name of your CI workflow
 (here `ci.yml`) and give that workflow a `workflow_dispatch` trigger, also on the default branch. When
 the base tip has no run of it, `stage` starts one, which is why `to-staging.yml` has `actions: write`.
-A start GitHub refuses ends the run red (exit 3) and the next run tries again. When the setting is
+A start GitHub refuses ends the run red (exit 3) and the next run tries again. GitHub starts it on the
+branch, not on a commit, so `stage` says CI started on a commit only when it sees the run there. If
+staging moved first, it names the commit that has the run, and the next run looks at the new tip. When the setting is
 empty, `stage` says so after a landing and starts nothing. If your CI cancels older runs, put
 `github.event_name` in its concurrency group, or a started run could cancel a push's own.
 

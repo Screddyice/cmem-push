@@ -1,6 +1,6 @@
 """stage: land the pull requests that are ready on the base branch, one at a time."""
 from .. import (CmemError, cli, config, gh, gitio, incidents, landing, modes, records, restack, rules,
-                stacks, staged, staging, steps, trial)
+                stacks, staged, staging, steps, trial, workflows)
 
 
 def register(subparsers):
@@ -231,7 +231,10 @@ def render(found: dict) -> str:
                      f"{found['staging']['description']}")
     if found["ci"]:
         ci, at = found["ci"], found["ci"]["sha"][:8]
-        lines.append({"started": f"asked GitHub to start {ci['workflow']} on {found['base']}: {at} had no run of it",
+        lines.append({"started": f"started {ci['workflow']} on {at}, which had no run of it",
+                      "moved": f"no run of {ci['workflow']} is seen on {at}: {ci['why']}. The next run looks at the new tip.",
+                      "not seen": f"asked GitHub to start {ci['workflow']} on {found['base']}, but no run is seen on {at} "
+                                  f"yet{': ' * bool(ci['why'])}{ci['why']}. The next run looks again.",
                       "has a run": f"{ci['workflow']} has a run on {at}",
                       "failed": f"CI was not started on {at}: {ci['why']}",
                       "not checked": f"{ci['why']}, so stage did not look whether CI runs on {at}. promote refuses a "
@@ -266,6 +269,24 @@ def _close(args) -> int:
     return 0
 
 
+def _see_ci(args, found: dict) -> int:
+    """GitHub starts CI on a branch, which may have moved since stage read its tip. So CI is reported as
+    started on a commit only when a run is seen there. Returns the exit code this adds to the run."""
+    ci, base = found["ci"], found["base"]
+    if not ci or ci["state"] != "started":
+        return 0
+    try:
+        commit = workflows.ran_on(args.slug, ci["workflow"], ci["sha"], lambda: staged.tip(args.repo, base))
+    except CmemError as failed:
+        ci.update(state="not seen", why=str(failed))
+        return 3
+    if not commit:
+        ci.update(state="not seen")
+    elif commit != ci["sha"]:
+        ci.update(state="moved", why=f"{base} moved to {commit}, which has a run of it")
+    return 0
+
+
 def run(args) -> int:
     if not args.slug:
         raise CmemError("stage needs a repo whose origin is on GitHub (owner/name)", exit_code=2)
@@ -288,7 +309,7 @@ def run(args) -> int:
     found = survey(args, go, trust)
     found.update(incidents=still, closed_incidents=closed, red=red, would_run=[name for name, _ in staged.commands(cfg)])
     after = staged.finish(args, found, trust) if go else 0
-    ci = staged.start_ci(args, found) if go else 0
+    ci = (staged.start_ci(args, found) or _see_ci(args, found)) if go else 0
     args.detail.update({key: [pr["number"] for pr in found[key]] for key in ("ready", "landed", "skipped")})
     args.detail["incidents"] = [entry["number"] for entry in still] + ([found["incident"]["number"]] if found["incident"] else [])
     args.detail.update(staging=found["staging"], red=red, nothing_to_do=not (still or red or any(found[key] for key in (

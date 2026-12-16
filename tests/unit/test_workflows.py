@@ -1,7 +1,10 @@
 """Which checks on a commit are this tool's own scheduled jobs, and starting CI on a commit that has none."""
+from types import SimpleNamespace
+
 import pytest
 
 from cmem_push import assets, gh, staging, workflows
+from cmem_push.commands import stage
 from fakes.stage_fakes import GREEN, hub  # noqa: F401
 
 SLUG = "acme/widget"
@@ -91,3 +94,23 @@ def test_a_run_of_another_workflow_is_not_ci(hub):
     sha = hub.tip("staging")
     hub.actions(sha, "to-staging.yml")
     assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, sleep=lambda _: None) is True
+
+
+def test_the_commit_that_got_the_run_is_the_one_github_lists_it_on(hub):
+    sha, tip, waits = hub.tip("staging"), "f" * 40, []
+    seen = lambda: workflows.ran_on(SLUG, "ci.yml", sha, lambda: tip, sleep=waits.append)
+    assert seen() == "" and waits == [workflows.WAIT] * (workflows.ASKS - 1), "not listed yet is not started"
+    hub.actions(tip, "ci.yml", "workflow_dispatch")
+    assert seen() == tip
+    hub.actions(sha, "ci.yml", "workflow_dispatch")
+    assert seen() == sha and len(waits) == workflows.ASKS - 1
+
+
+@pytest.mark.parametrize("ran_on, code, state", ((lambda *_: "", 0, "not seen"), (None, 3, "not seen")))
+def test_a_start_no_run_is_seen_of_is_never_reported_as_started(monkeypatch, ran_on, code, state):
+    def broken(*_):
+        raise gh.GhError("HTTP 502")
+    monkeypatch.setattr(workflows, "ran_on", ran_on or broken)
+    found = {"base": "staging", "ci": {"workflow": "ci.yml", "sha": "a" * 40, "state": "started", "why": ""}}
+    assert stage._see_ci(SimpleNamespace(slug=SLUG, repo="."), found) == code
+    assert found["ci"]["state"] == state and (ran_on or "HTTP 502" in found["ci"]["why"])
