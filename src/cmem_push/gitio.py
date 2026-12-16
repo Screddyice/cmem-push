@@ -73,11 +73,16 @@ def branch(repo) -> str | None:
 
 
 def head_sha(repo, ref="HEAD") -> str:
+    _plain(ref)
     return git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
 
 
 def ref_exists(repo, ref) -> bool:
-    return run(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").ok
+    """Whether ref names a commit. A git that could not look is an error, never "no such ref"."""
+    _plain(ref)
+    result = run(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+    _answer(result, f"whether {ref} exists")
+    return result.ok
 
 
 def merge_base(repo, a, b) -> str:
@@ -140,10 +145,12 @@ def push(repo, refspec, remote="origin", lease=None) -> None:
     replace history, so the source must contain sha or nothing is pushed. git checks a lease only on
     the branch it names, so that must be the branch being pushed to.
     """
-    source, _, target = refspec.partition(":")
+    source, colon, target = refspec.partition(":")
     _plain(remote, source, target)
     if not source or source.startswith("+"):
         raise GitError(f"refusing to push {refspec!r}: it would delete or overwrite a branch")
+    if (colon and not target) or target.startswith("+") or ":" in target:
+        raise GitError(f"refusing to push {refspec!r}: the target must be one branch name")
     options = []
     if lease:
         branch, _, sha = lease.partition(":")
