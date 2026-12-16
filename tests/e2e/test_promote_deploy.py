@@ -71,6 +71,21 @@ def test_the_next_run_finishes_a_promotion_that_was_left_undone(run_cli, hub, pr
     assert code == 0 and "nothing to promote" in err and said(log) == ["deploy", "deploy", "smoke"]
 
 
+def test_a_push_whose_outcome_was_lost_is_finished_by_the_next_run(run_cli, hub, preflight, log):
+    """The push reports an error, and production turns out to have moved all the same."""
+    configure(hub, f"echo deploy >> {log}")
+    sha = staged(hub)
+    hook = hub.repo.origin / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    assert promote(run_cli, hub)[0] == 3 and said(log) == []
+    hook.unlink()
+    hub.repo.git("push", "-q", "origin", f"{sha}:refs/heads/main")
+    code, found, err = promote(run_cli, hub)
+    assert code == 0 and said(log) == ["deploy"] and found["ran"] == ["deploy.production"], err
+
+
 def test_a_dry_run_names_the_commands_and_runs_none(run_cli, hub, preflight, log):
     configure(hub, f"echo deploy >> {log}", "", f"echo after >> {log}")
     staged(hub)

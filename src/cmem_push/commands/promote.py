@@ -83,8 +83,7 @@ def _tag(args, found: dict, name: str, sha: str) -> None:
 
 
 def _deploy(args, found: dict, sha: str) -> int:
-    """The production commands on the promoted commit. The ledger holds it as not finished until they
-    all passed, so a run that dies on the way is finished by the next one. Returns the exit code."""
+    """The production commands on the promoted commit. Returns the exit code."""
     args.detail["deployed"] = {"sha": sha, "ok": False}
     try:
         state, wrong, ran = staged.sequence(args, sha, promotion.commands(args.config))
@@ -104,10 +103,12 @@ def run(args) -> int:
     args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
     found = {"repo": slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(dry),
              "manual": bool(args.manual), "nothing": "", "refused": [], "would_promote": None, "promoted": None,
-             "preflight": None, "prs": [], "overlap": {}, "issues": [], "would_run": [], "backup": "", "tag": "", "ran": [], "after": "", "failed": [], "warnings": []}
+             "preflight": None, "prs": [], "overlap": {}, "issues": [], "would_run": [], "backup": "", "tag": "",
+             "ran": [], "after": "", "failed": [], "warnings": []}
 
     def done(code: int) -> int:
-        args.detail.update({key: found[key] for key in ("refused", "promoted", "manual", "backup", "tag", "failed", "ran", "prs")},
+        args.detail.update({key: found[key] for key in ("refused", "promoted", "manual", "backup", "tag", "failed",
+                                                        "ran", "prs")},
                            nothing_to_do=bool(found["nothing"]))
         cli.emit(args, found, render(found))
         return code
@@ -166,6 +167,9 @@ def run(args) -> int:
         found["would_run"] = ["database backup"] * bool(database) + ["tag"] * bool(tag) + after
         return done(0)
     _back_up(args, found, database, now, production)
+    # Written down as not finished before the push: if that fails and production moved all the same, or a
+    # command after it fails, the next run sees this and runs the production commands.
+    args.detail["deployed"] = {"sha": candidate, "ok": False}
     with steps.step(args, "move production"):  # the exact commit, and only if production is still where it was
         gitio.push(repo, f"{candidate}:refs/heads/{cfg.production}", lease=f"refs/heads/{cfg.production}:{production}")
     found["promoted"] = args.detail["promoted"] = move  # from here on production has moved, whatever fails

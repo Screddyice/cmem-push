@@ -464,6 +464,11 @@ the queue goes on. That holds for a parked one too, and its line says why it was
 machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
 are reported and never land.
 
+`cmem-push status` lists what is parked and why. GitHub's `parked` label says which pull requests
+are, since a person takes the label off to put one back in the queue. The reason comes from this
+machine's ledger, or else from the review status on the head. When GitHub cannot be read, the list
+is what the ledger remembers and a warning says so. The command still exits 0.
+
 Version 2 rules. A pull request that GitHub's facts would let through is then held to the rules a
 script can check, before anything is changed:
 
@@ -491,6 +496,11 @@ again first. When the credit is right, or the commit is no longer on the base, t
 incident and goes on. While the cause is still there the run lands nothing and exits 1, because
 `promote` moves nothing to users while an incident is open.
 
+A merge that could not be read back (GitHub stopped answering right after it) is held the same way,
+because nobody has seen yet whether the credit is right. That run exits 3 and says nothing on the
+pull request, and the next run settles it. When `gh` reports an error on a merge GitHub did do, the
+pull request counts as landed.
+
 When the cause will not go away (the commit stays as it is and the people involved accept it), an
 admin closes the incident and says why: `cmem-push stage --close-incident 7 --why "..."`. The reason
 is kept in the ledger with who closed it. Write access is not enough, and the command does nothing
@@ -510,7 +520,8 @@ account only), writes the incident into its own ledger and looks at it again lik
 After the last merge. `stage` then runs `deploy.staging`, `deploy.smoke.staging` and
 `gate.after_stage`, in that order, in a clean work tree of the new tip of the base branch, and sets
 the `cmem-push/staging` status on that commit. The first command that fails stops the rest, the
-status is `failure` with the command's name and its last line, and the run exits 1. A command that
+status is `failure` with the command's name and its last line (a line that looks like it holds a
+secret is left out), and the run exits 1. A command that
 could not run sets `error` and exits 3. With none of the three set, the status still says what
 landed. After an incident the status is `failure` and nothing is deployed. When nothing landed and
 the tip already has a `cmem-push/staging` success from an account `stage` trusts, there is nothing
@@ -520,8 +531,8 @@ failed once is retried without anyone asking. A dry run runs none of this and sa
 `--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
 `skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval`, `warnings`,
 `incident` (the one this run hit, or null), `incidents` (still open), `closed_incidents`,
-`retargeted`, `restacked`, `could_not_check`, `staging` (the status this run set, or null) and `red` (what is failing on the
-base tip, or null).
+`retargeted`, `restacked`, `could_not_check`, `staging` (the status this run set, or null) and
+`red` (what is failing on the base tip, or null).
 
 Retargeting. Contributors open pull requests against the production branch. When the repo has a
 staging branch, `stage` points a ready one at the base branch before it merges it (`stage.retarget`,
@@ -629,7 +640,8 @@ to close one after the push. If they cannot be read that is a warning: the promo
 `--json` prints one object with `refused` (the reasons), `would_promote` or `promoted` (`from`, `to`,
 `commits`), `preflight` (the report), `prs`, `overlap` (shared paths with their pull
 requests), `issues`, `backup` (a path), `tag`, `ran` (the production commands), `after` (what
-`promote.after` printed), `failed` (what went wrong after production moved), `would_run` (a dry run) and `warnings`.
+`promote.after` printed), `failed` (what went wrong after production moved), `would_run` (a dry run)
+and `warnings`.
 
 ### install, init, status, doctor
 

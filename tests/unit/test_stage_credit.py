@@ -53,6 +53,14 @@ def test_a_squash_commit_must_be_credited_to_the_pull_requests_author(git_repo, 
         f"the squash commit {commit[:8]} is credited to no GitHub account, not to octo")
 
 
+def test_a_bot_is_the_same_author_under_both_of_its_names(git_repo, fake_gh):
+    commit = git_repo.git("rev-parse", "HEAD")
+    fake_gh.rule(rf"^api repos/acme/widget/commits/{commit}$", {"sha": commit, "author": {"login": "dependabot[bot]"}})
+    assert landing.credit(git_repo.path, SLUG, facts("a" * 40, "app/dependabot"), "squash", commit) == ""
+    assert "not to app/renovate" in landing.credit(git_repo.path, SLUG, facts("a" * 40, "app/renovate"), "squash", commit)
+    assert landing.credit(git_repo.path, SLUG, facts("a" * 40, "dependabot"), "squash", commit), "a person of that name"
+
+
 def test_a_rebase_keeps_the_credit_when_each_new_commit_has_the_author_of_the_one_it_came_from(git_repo):
     head = branch(git_repo, "feat", ["octo", "pat"])
     git_repo.commit("later.txt", "later\n", "the base moved on")

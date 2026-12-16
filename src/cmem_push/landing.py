@@ -68,6 +68,12 @@ def _authors(repo, *revs) -> list[tuple[str, str]]:
     return [tuple(line.split("\0", 1)) for line in listed.splitlines()]
 
 
+def _same(one: str, other: str) -> bool:
+    """One GitHub account? gh writes a bot that opened a PR as app/name, and a commit names it name[bot]."""
+    one, other = (f"{name[4:]}[bot]" if name.startswith("app/") else name for name in (one.lower(), other.lower()))
+    return one == other
+
+
 def credit(repo, slug, facts: dict, method: str, commit: str) -> str:
     """Did the contributor keep the credit for what landed as commit? "" when they did, else what is
     wrong. What is compared depends on the merge method: a merge commit must have the checked head as
@@ -83,7 +89,7 @@ def credit(repo, slug, facts: dict, method: str, commit: str) -> str:
         found = gh.api(f"repos/{gh._repo(slug)}/commits/{commit}")
         with gh._shape("the landed commit"):
             login = (found["author"] or {}).get("login") or ""
-        if login.lower() == str(facts["author"]).lower():
+        if login and _same(login, str(facts["author"])):
             return ""
         return f"the squash commit {commit[:8]} is credited to {login or 'no GitHub account'}, not to {facts['author']}"
     if not gitio.ref_exists(repo, head):

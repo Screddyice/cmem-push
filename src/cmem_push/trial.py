@@ -15,8 +15,8 @@ TIMEOUT = 1800  # seconds one command may take: a hung test is a check that did 
 @contextlib.contextmanager
 def worktree(repo, commit):
     path = tempfile.mkdtemp(prefix="cmem-push-trial-")
-    gitio.worktree_add(repo, path, commit)
     try:
+        gitio.worktree_add(repo, path, commit)
         yield path
     finally:
         with contextlib.suppress(gitio.GitError):

@@ -7,6 +7,7 @@ from . import gh, records
 REVIEW, STAGING, PREFLIGHT, INTEGRATION = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
                                                                            "integration"))
 HOLD, PARKED = "hold", "parked"
+_PARKED_NOTE = "parked: "  # review puts this in front of the reason, in its ledger note and in its status
 PR_FIELDS = "number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository"
 GREEN = ("success", "neutral", "skipped")  # check-run conclusions that are not a failure
 ASKS, WAIT = 3, 3.0  # how often an unknown "mergeable" is asked again, and the seconds between two asks
@@ -122,7 +123,42 @@ def parked_why(repo, number) -> str:
     """What the ledger says about why this PR was parked: the note of its last record when that is a
     blocked one. Empty when this machine's ledger does not know."""
     last = records.last_pr_action(repo, number)
-    return last["note"] if last and last["action"] == "blocked" else ""
+    return last["note"].removeprefix(_PARKED_NOTE) if last and last["action"] == "blocked" else ""
+
+
+def parked(slug) -> tuple[list[dict], str]:
+    """The parked pull requests, each with number, title, why and since, and a warning or "".
+
+    GitHub's label decides: a person takes it off to put a pull request back in the queue. The reason is
+    in this machine's ledger, or in the review status another machine set. When GitHub cannot be read
+    the ledger's own list is given, with a warning that says that is what it is."""
+    remembered = {}
+    for row in records.pr_actions(slug):
+        remembered[row["pr"]] = row
+    remembered = {number: row for number, row in remembered.items()
+                  if row["action"] == "blocked" and row["note"].startswith(_PARKED_NOTE)}
+
+    def entry(number, title="", why="") -> dict:
+        row = remembered.get(number)
+        return {"number": number, "title": title, "why": row["note"].removeprefix(_PARKED_NOTE) if row else why,
+                "since": row["created_at"] if row else ""}
+
+    found = []
+    try:
+        listed = gh.pr_list(slug, fields="number,title,labels,headRefOid")
+        with gh._shape("the open pull requests"):
+            for pr in listed:
+                if PARKED not in {label["name"].lower() for label in pr["labels"]}:
+                    continue
+                said = "" if pr["number"] in remembered else next(
+                    (status["description"] for status in gh.statuses(slug, pr["headRefOid"])
+                     if status["context"] == REVIEW), "")
+                found.append(entry(pr["number"], pr["title"],
+                                   said.removeprefix(_PARKED_NOTE) if said.startswith(_PARKED_NOTE) else ""))
+    except gh.GhError as failed:
+        return [entry(number) for number in sorted(remembered)], (
+            f"GitHub could not be read, so the parked list is what this machine's ledger remembers: {failed}")
+    return sorted(found, key=lambda pr: pr["number"]), ""
 
 
 def _status_reasons(found: dict, context: str, sha: str) -> list[str]:
