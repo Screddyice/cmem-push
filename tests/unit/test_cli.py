@@ -27,6 +27,10 @@ def run(args):
     if args.boom == "late":
         cli.emit(args, {{"where": args.repo}}, "half done")
         raise CmemError("failed after the answer was printed")
+    if args.boom == "returns-false":
+        return False
+    if args.boom == "returns-text":
+        return "done"
     if args.boom == "exit":
         raise SystemExit(args.code)
     if args.boom == "claims-ok":
@@ -318,3 +322,13 @@ def test_a_command_that_calls_exit_is_still_recorded_and_answered(hello, git_rep
 def test_a_usage_error_names_the_command_in_json_as_it_does_in_the_ledger(capsys):
     assert cli.main(["doctor", "--no-such-flag", "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["command"] == "doctor"
+
+
+@pytest.mark.parametrize("boom", ["returns-false", "returns-text"])
+def test_a_command_that_returns_something_other_than_an_exit_code_is_blocked(hello, git_repo, capsys, boom):
+    """False would otherwise count as exit 0: a command that meant "it failed" would be recorded as ok."""
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", boom, "--json"]) == 3
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["ok"] is False and "not an exit code" in answer["error"]
+    assert ledger.last("hello")["outcome"] == "blocked"
