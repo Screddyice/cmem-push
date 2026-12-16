@@ -1,0 +1,115 @@
+"""Bridge to the LLM Jury module. jury.py runs this file as a script under the jury's own interpreter:
+
+    <jury python> jury_bridge.py <path to the jury module>     request on stdin, one JSON line on stdout
+
+It imports nothing from cmem_push and uses four names from the jury: ask_peer, chain, model_for and
+outages. It checks that they exist before doing anything and exits 3 when one is missing, so a jury
+update cannot turn into a silent wrong answer. When ask_peer gives no answer, the jury's FAILURE
+note is read for the reason if the jury still has one; without it the reason is empty.
+
+Requests:
+    {"op": "reviewers", "author": A}
+        -> {"ok": true, "chain": [peer], "outages": {peer: until}, "models": {peer: model or null}}
+    {"op": "ask", "peer": P, "author": A, "instructions": "...", "content": "..."}
+        -> {"ok": true, "peer", "model", "verdict", "summary", "findings", "seconds"}
+        -> {"ok": false, "peer", "model", "kind", "reason", "seconds"} with kind "outage" (the jury
+           lists the reviewer as out, so it was not asked), "no_answer" or "bad_answer"
+
+One process asks one reviewer, because the jury keeps per-run state in module globals. The caller
+sets the time limit and stops the whole process group when it runs out.
+
+Exit codes: 0 the bridge worked (also when the reviewer gave no answer), 2 a bad request,
+3 the jury could not be loaded or lacks a name.
+"""
+import importlib.util
+import json
+import os
+import sys
+import time
+
+REQUIRED = ("ask_peer", "chain", "model_for", "outages")
+VERDICTS = ("approve", "changes_requested")
+USE = "review"
+
+
+def main(argv):
+    # Whatever the jury or a reviewer CLI prints goes to stderr. Only the answer goes to stdout.
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+
+    def finish(code, answer):
+        out.write(json.dumps(answer) + "\n")
+        out.flush()
+        if not answer.get("ok") and "error" in answer:
+            sys.stderr.write("jury bridge: %s\n" % answer["error"])
+        return code
+
+    if len(argv) != 2:
+        return finish(2, {"ok": False, "error": "usage: jury_bridge.py <path to the jury module>"})
+    try:
+        request = json.loads(sys.stdin.read())
+        op, author = request["op"], request["author"]
+        if op not in ("reviewers", "ask") or not isinstance(author, str):
+            raise ValueError("op must be reviewers or ask, and author a string")
+        asked = [request[key] for key in ("peer", "instructions", "content")] if op == "ask" else []
+        if not all(isinstance(value, str) for value in asked):
+            raise ValueError("peer, instructions and content must be strings")
+    except (ValueError, KeyError, TypeError) as exc:
+        return finish(2, {"ok": False, "error": "bad request: %s: %s" % (type(exc).__name__, exc)})
+    try:
+        jury = load(argv[1])
+    except Exception as exc:  # a missing file, a missing dependency, or code that fails on import
+        return finish(3, {"ok": False, "error": "cannot load the jury module %s: %s: %s"
+                                                % (argv[1], type(exc).__name__, exc)})
+    missing = [name for name in REQUIRED if not callable(getattr(jury, name, None))]
+    if missing:
+        return finish(3, {"ok": False, "error": "the jury module has no %s; this bridge needs %s"
+                                                % (", ".join(missing), ", ".join(REQUIRED))})
+    if op == "reviewers":
+        order = [peer for peer in jury.chain(author, USE) if isinstance(peer, str)]
+        return finish(0, {"ok": True, "chain": order, "outages": dict(jury.outages()),
+                          "models": {peer: jury.model_for(peer, USE, author) for peer in order}})
+    return finish(0, ask(jury, author, *asked))
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location("cmem_push_jury", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("not a Python file")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def ask(jury, author, peer, instructions, content):
+    answer = {"ok": False, "peer": peer, "model": jury.model_for(peer, USE, author), "seconds": 0.0}
+    if peer in jury.outages():
+        return dict(answer, kind="outage", reason="the jury lists it as in an outage")
+    note = getattr(jury, "FAILURE", None)
+    if isinstance(note, dict):
+        note.clear()  # only a reason written by this call counts
+    started = time.time()
+    try:
+        result = jury.ask_peer(peer, instructions, content, USE, author)
+    except Exception as exc:  # a fault inside the jury costs this reviewer, not the whole run
+        return dict(answer, kind="no_answer", seconds=round(time.time() - started, 1),
+                    reason="the jury raised %s: %s" % (type(exc).__name__, exc))
+    answer["seconds"] = round(time.time() - started, 1)
+    if result is None:
+        reason = note.get("reason") if isinstance(note, dict) else None
+        return dict(answer, kind="no_answer", reason=reason if isinstance(reason, str) else "")
+    try:
+        verdict, summary, findings = result["verdict"], result["summary"], result["findings"]
+        shaped = (verdict in VERDICTS and isinstance(summary, str) and isinstance(findings, (list, tuple))
+                  and all(isinstance(finding, str) for finding in findings)
+                  and bool(findings) == (verdict == "changes_requested"))
+    except (KeyError, TypeError):
+        shaped = False
+    if not shaped:
+        return dict(answer, kind="bad_answer", reason="the jury returned an answer in a shape this bridge does not know")
+    return dict(answer, ok=True, verdict=verdict, summary=summary, findings=list(findings))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

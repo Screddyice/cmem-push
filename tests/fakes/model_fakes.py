@@ -6,8 +6,16 @@ fake_jev
     Points CMEM_PUSH_JEV at tests/fakes/jev. fake_jev.set(answers=None, cost=0.0, mode="ok", **more)
     says what it answers (modes are listed at the top of tests/fakes/jev). fake_jev.sent() returns
     every JSON-RPC message it read, and fake_jev.calls() the arguments of each jev_decide call.
+fake_jury
+    Points CMEM_PUSH_JURY_MODULE at tests/fakes/jury_module.py and CMEM_PUSH_JURY_PYTHON at this
+    interpreter, and CMEM_PUSH_AVAILABILITY at a file that does not exist. fake_jury.set(chain=[...],
+    models={...}, outages={...}, peers={...}, missing=[...], import_error="...") is the module's state
+    (the keys are explained at the top of jury_module.py). fake_jury.calls(name=None) returns the
+    logged calls. fake_jury.availability(data) writes the router's availability file.
+    APPROVE and CHANGES are two ready reviews.
 """
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,3 +44,34 @@ def fake_jev(sandbox, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_JEV", str(FAKES / "jev"))
     monkeypatch.setenv("CMEM_PUSH_FAKE_JEV_STATE", str(state))
     return FakeJev(state)
+
+
+APPROVE = {"verdict": "approve", "summary": "Nothing wrong found.", "findings": []}
+CHANGES = {"verdict": "changes_requested", "summary": "One hole.",
+           "findings": ["[blocking] app.py:7 the delete has no tenant filter", "[minor] app.py:2 unused import"]}
+
+
+class FakeJury:
+    def __init__(self, state: Path, availability: Path):
+        self.state, self.log, self.availability_file = state, Path(str(state) + ".log"), availability
+        self.set()
+
+    def set(self, **state):
+        self.state.write_text(json.dumps(state))
+
+    def calls(self, name=None):
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [call for call in calls if name is None or call["call"] == name]
+
+    def availability(self, data):
+        self.availability_file.write_text(data if isinstance(data, str) else json.dumps(data))
+
+
+@pytest.fixture
+def fake_jury(sandbox, monkeypatch):
+    state = sandbox / "fake-jury.json"
+    monkeypatch.setenv("CMEM_PUSH_JURY_MODULE", str(FAKES / "jury_module.py"))
+    monkeypatch.setenv("CMEM_PUSH_JURY_PYTHON", sys.executable)
+    monkeypatch.setenv("CMEM_PUSH_FAKE_JURY_STATE", str(state))
+    monkeypatch.setenv("CMEM_PUSH_AVAILABILITY", str(sandbox / "availability.json"))
+    return FakeJury(state, sandbox / "availability.json")
