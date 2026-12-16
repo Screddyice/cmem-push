@@ -113,3 +113,53 @@ def test_a_timeout_keeps_what_the_command_had_already_said():
 def test_a_shell_command_that_ran_and_exited_127_is_not_a_missing_binary():
     result = proc.run("exit 127")
     assert result.code == 127 and not result.missing
+
+
+def test_line_ends_come_back_as_the_command_wrote_them():
+    """A diff of a file with Windows line ends must still say so, or a gate reads lines that are not there."""
+    result = proc.run(py("import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\rthree\\n'); "
+                         "sys.stderr.buffer.write(b'warn\\r\\n')"))
+    assert result.out == "one\r\ntwo\rthree\n"
+    assert result.err == "warn\r\n"
+
+
+def test_input_is_sent_as_utf8_and_not_rewritten():
+    result = proc.run(py("import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"), input="grün\r\nzwei\n")
+    assert result.out == "grün\r\nzwei\n"
+
+
+def test_a_command_that_leaves_a_child_running_still_returns(tmp_path):
+    """A deploy script may start a server and exit. Waiting for the server to close its output would never end."""
+    import threading
+    box = {}
+    worker = threading.Thread(target=lambda: box.update(result=proc.run("sleep 6 & echo started")), daemon=True)
+    worker.start()
+    worker.join(3)
+    assert "result" in box, "run() was still waiting on the background child after 3 seconds"
+    assert box["result"].ok and box["result"].out == "started\n"
+
+
+def test_what_was_printed_before_a_timeout_is_kept_even_with_a_child_left_behind():
+    result = proc.run("echo before; sleep 30 & sleep 30", timeout=1)
+    assert result.timed_out and result.code == 124 and result.out == "before\n"
+
+
+def test_input_that_cannot_be_encoded_is_sent_with_the_bad_character_replaced():
+    """Text from an API can hold half of a surrogate pair. That is the caller's text, not a reason to crash."""
+    result = proc.run([sys.executable, "-c", "import sys; print(len(sys.stdin.buffer.read()))"], input="a\ud800b")
+    assert result.ok and result.out.strip() == "3"
+
+
+def test_a_tool_that_is_there_but_may_not_be_run_is_not_reported_as_missing(tmp_path):
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\necho hi\n")
+    tool.chmod(0o644)
+    result = proc.run([str(tool)])
+    assert result.code == 126 and not result.missing and not result.ok
+    assert proc.run([str(tmp_path / "no-such-tool")]).missing
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GH_TOKEN", "GITHUB_TOKEN"])
+def test_the_sandbox_hides_the_real_agent_folders_and_tokens(name):
+    """These point outside the temp HOME, so a test could write into your own agent config or use your login."""
+    assert name not in os.environ
