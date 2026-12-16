@@ -1,9 +1,10 @@
-"""A stand-in for launchctl, so no test can put a schedule on the machine it runs on.
+"""Stand-ins for launchctl and systemctl, so no test can put a schedule on the machine it runs on.
 
     from fakes.timer_fakes import timers  # noqa: F401
 
 timers (autouse once imported)
-    Points CMEM_PUSH_LAUNCHCTL at a script that keeps what is loaded in a file, and makes schedule.system() answer "darwin". timers.on("win32") changes that. timers.loaded() lists
+    Points CMEM_PUSH_LAUNCHCTL and CMEM_PUSH_SYSTEMCTL at a script that keeps what is loaded in a file,
+    and makes schedule.system() answer "darwin". timers.on("linux") changes that. timers.loaded() lists
     what is loaded, timers.calls() every call, and timers.fail("bootstrap", "why") makes one fail.
 """
 import json
@@ -27,10 +28,13 @@ elif verb == "bootstrap":
     label = plistlib.loads(Path(rest[1]).read_bytes())["Label"]
     code, said = (5, "already loaded") if label in data["loaded"] else (0, "")
     data["loaded"] += [] if code else [label]
-elif verb in ("bootout", "print"):
+elif verb == "enable":
+    code, said = (0, "") if (Path.home() / ".config/systemd/user" / rest[0]).is_file() else (1, "no such unit")
+    data["loaded"] += [] if code else [rest[0]]
+elif verb in ("bootout", "print", "disable", "is-active"):
     name = rest[0].split("/")[-1]
-    code = 0 if name in data["loaded"] else 113
-    if verb == "bootout" and not code:
+    code = 0 if name in data["loaded"] else 113 if verb in ("bootout", "print") else 3
+    if verb in ("bootout", "disable") and not code:
         data["loaded"].remove(name)
 STATE.write_text(json.dumps(data))
 print(said, file=sys.stderr)
@@ -45,7 +49,8 @@ class Timers:
         script = folder / "timer-tool"
         script.write_text(SCRIPT.format(python=sys.executable, state=str(self.state)))
         script.chmod(0o755)
-        monkeypatch.setenv("CMEM_PUSH_LAUNCHCTL", str(script))
+        for name in ("CMEM_PUSH_LAUNCHCTL", "CMEM_PUSH_SYSTEMCTL"):
+            monkeypatch.setenv(name, str(script))
 
     def on(self, system):
         from cmem_push import schedule

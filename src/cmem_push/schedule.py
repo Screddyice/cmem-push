@@ -1,5 +1,5 @@
-"""The system's own timer for the hourly review (see hourly.py): a launchd agent on macOS. One per
-repo and per user, named after the repo.
+"""The system's own timer for the hourly review (see hourly.py): a launchd agent on macOS, a systemd user
+timer on Linux. One per repo and per user, named after the repo.
 
     schedule.on(made, repo, slug, dry)   # write the files and load them
     schedule.off(made, slug, dry)        # stop it and remove the files
@@ -18,11 +18,12 @@ from pathlib import Path
 
 from . import CmemError, config, hourly, installed, proc
 
-LAUNCHCTL = "CMEM_PUSH_LAUNCHCTL"  # another binary; the tests name a fake
+LAUNCHCTL, SYSTEMCTL = "CMEM_PUSH_LAUNCHCTL", "CMEM_PUSH_SYSTEMCTL"  # another binary; the tests name a fake
 SOURCE = Path(__file__).resolve().parents[1]
 EVERY = 3600
-TIMEOUT = 60    # seconds for one call to launchctl
-NO_JOB = 113    # launchctl print: no such job in the domain
+TIMEOUT = 60    # seconds for one call to launchctl or systemctl
+NO_JOB = (113,)       # launchctl print: no such job in the domain
+NOT_ACTIVE = (3, 4)   # systemctl is-active: not active, no such unit
 STOPPING = 60   # seconds for a run that is going to stop
 # A timer starts with almost no environment, so what this shell had is written down: where the tools are
 # and which agent folder holds the sign-ins. Only these names, so no token ends up in the file.
@@ -44,11 +45,19 @@ def system() -> str:
     return sys.platform
 
 
+def _mac() -> bool:
+    if system() != "darwin" and not system().startswith("linux"):
+        raise CmemError(f"there is no schedule for this system ({system()}): it uses launchd on macOS and a systemd "
+                        "user timer on Linux. Nothing was changed.")
+    return system() == "darwin"
+
+
 def places(slug) -> list[Path]:
     """The files that make up this repo's schedule, whether or not they are there."""
-    if system() != "darwin":
-        raise CmemError(f"there is no schedule for this system ({system()}): it uses launchd on macOS. Nothing was changed.")
-    return [Path.home() / "Library" / "LaunchAgents" / f"{hourly.label(slug)}.plist"]
+    name = hourly.label(slug)
+    if _mac():
+        return [Path.home() / "Library" / "LaunchAgents" / f"{name}.plist"]
+    return [Path.home() / ".config" / "systemd" / "user" / f"{name}.{kind}" for kind in ("service", "timer")]
 
 
 def _environment() -> dict:
@@ -61,22 +70,41 @@ def _environment() -> dict:
     return env
 
 
+def _quoted(word, dollar="$") -> str:
+    """One word for a systemd unit file: quoted, with its specifiers and variables taken literally."""
+    word = word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", dollar)
+    return f'"{word}"'
+
+
 def files(repo, slug) -> dict[Path, str]:
     """Each file of the schedule and its text."""
     if not sys.executable:
         raise CmemError("cannot tell which python is running, so no schedule can be written")
     cmd = [sys.executable, "-P", "-m", "cmem_push.hourly", "--repo", str(repo), "--slug", slug]
     env, log, where = _environment(), str(hourly.log_file(slug).absolute()), places(slug)
-    # ExitTimeOut: how long a run told to stop has before it is killed. It needs GRACE for its own commands.
-    agent = {"Label": hourly.label(slug), "ProgramArguments": cmd, "EnvironmentVariables": env,
-             "StartInterval": EVERY, "RunAtLoad": False, "ExitTimeOut": hourly.GRACE + 15,
-             "StandardOutPath": log, "StandardErrorPath": log}
-    return {where[0]: plistlib.dumps(agent).decode()}
+    if _mac():
+        # ExitTimeOut: how long a run told to stop has before it is killed. It needs GRACE for its own commands.
+        agent = {"Label": hourly.label(slug), "ProgramArguments": cmd, "EnvironmentVariables": env,
+                 "StartInterval": EVERY, "RunAtLoad": False, "ExitTimeOut": hourly.GRACE + 15,
+                 "StandardOutPath": log, "StandardErrorPath": log}
+        return {where[0]: plistlib.dumps(agent).decode()}
+    made_by = "# Written by `cmem-push install --schedule`. Turn it off with `cmem-push install --unschedule`.\n"
+    service = [f"[Unit]\nDescription=cmem-push review of {slug}\n\n[Service]\nType=oneshot",
+               "ExecStart=" + " ".join(_quoted(word, "$$") for word in cmd),
+               *(f"Environment={_quoted(f'{name}={value}')}" for name, value in env.items()),
+               *(f"Standard{stream}=append:{log.replace('%', '%%')}" for stream in ("Output", "Error")),
+               # mixed: only the run is told to stop, and it stops its own commands. 1: a pull request did
+               # not pass, which is an answer and not a broken service.
+               "KillMode=mixed", "SuccessExitStatus=1"]
+    timer = (f"[Unit]\nDescription=cmem-push review of {slug}, hourly\n\n[Timer]\nOnCalendar=hourly\n"
+             "RandomizedDelaySec=10min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
+    return {where[0]: made_by + "\n".join(service) + "\n", where[1]: made_by + timer}
 
 
 def _tool(*args) -> proc.Result:
-    binary = os.environ.get(LAUNCHCTL, "").strip() or "launchctl"
-    result = proc.run([binary, *map(str, args)], timeout=TIMEOUT)
+    named = os.environ.get(LAUNCHCTL if _mac() else SYSTEMCTL, "").strip()
+    binary = named or ("launchctl" if _mac() else "systemctl")
+    result = proc.run([binary, *([] if _mac() else ["--user"]), *map(str, args)], timeout=TIMEOUT)
     if result.missing or result.timed_out:
         raise CmemError(f"{binary} cannot be run, so no schedule can be turned on or off: "
                         + (f"no answer in {TIMEOUT} seconds" if result.timed_out else result.err.strip()))
@@ -88,10 +116,11 @@ def _domain() -> str:
 
 
 def loaded(slug) -> bool:
-    """Whether launchd has the job. Only its own "no such job" counts as no: anything else it says may
-    mean it cannot see a job that is there."""
-    result = _tool("print", f"{_domain()}/{hourly.label(slug)}")
-    if result.ok or result.code == NO_JOB:
+    """Whether the timer is there. Only the tool's own "no such job" or "not active" counts as no:
+    anything else it says may mean it cannot see a timer that is there."""
+    name = hourly.label(slug)
+    result = _tool("print", f"{_domain()}/{name}") if _mac() else _tool("is-active", "--quiet", f"{name}.timer")
+    if result.ok or result.code in (NO_JOB if _mac() else NOT_ACTIVE):
         return result.ok
     raise CmemError(f"cannot tell whether the schedule for {slug} is on, so it was left as it is: {_said(result)}")
 
@@ -102,15 +131,25 @@ def _said(result) -> str:
 
 def _load(slug) -> str:
     """Why it could not be loaded, or ""."""
-    result = _tool("bootstrap", _domain(), places(slug)[0])
-    return "" if result.ok else _said(result)
+    if _mac():
+        steps = [("bootstrap", _domain(), places(slug)[0])]
+    else:
+        steps = [("daemon-reload",), ("enable", "--now", places(slug)[1].name)]
+    for step in steps:
+        result = _tool(*step)
+        if not result.ok:
+            return _said(result)
+    return ""
 
 
 def _unload(slug) -> None:
     """Stop the timer, and a run that is going. It returns when both are gone."""
     if not loaded(slug):
         return
-    result = _tool("bootout", f"{_domain()}/{hourly.label(slug)}")
+    name = hourly.label(slug)
+    result = _tool("bootout", f"{_domain()}/{name}") if _mac() else _tool("disable", "--now", f"{name}.timer")
+    if not _mac():
+        _tool("stop", f"{name}.service")
     end = time.monotonic() + STOPPING
     while loaded(slug):  # launchd answers before the job is gone, and loading it again too early fails
         if not result.ok or time.monotonic() > end:
@@ -130,6 +169,8 @@ def _remove(made, where) -> None:
         path.unlink(missing_ok=True)
         made.drop(path)
     made.save()
+    if not _mac():
+        _tool("daemon-reload")
 
 
 def _write(made, path, text, slug) -> None:
@@ -148,6 +189,8 @@ def on(made, repo, slug, dry) -> State:
     _free(made, wanted, "nothing was scheduled")
     state.notes += [f"{name} is set in this shell and is not written to the schedule: the hourly run uses the account "
                     "`gh auth login` signed in" for name in TOKENS if os.environ.get(name)]
+    if not _mac():
+        state.notes.append("a user timer stops when you log out, unless `loginctl enable-linger` was run once")
     there = [path for path in wanted if path.exists()]
     running = bool(there) and loaded(slug)
     same = len(there) == len(wanted) and all(path.read_text(encoding="utf-8") == text for path, text in wanted.items())

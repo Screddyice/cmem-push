@@ -68,7 +68,7 @@ def test_a_system_without_a_timer_is_blocked_and_says_so(here, sandbox, timers, 
     timers.on("win32")
     for flag in ("--schedule", "--unschedule"):
         code, out = install(capsys, flag, "--repo", here)
-        assert code == 3 and "win32" in out["error"] and "macOS" in out["error"]
+        assert code == 3 and "win32" in out["error"] and "macOS" in out["error"] and "Linux" in out["error"]
     assert timers.calls() == [] and not (sandbox / ".cmem-push" / "schedule").exists()
 
 
