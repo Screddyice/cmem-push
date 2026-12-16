@@ -1,5 +1,6 @@
 """resolve --instructions: contradictions between agent instruction files, checked against the repo."""
 import json
+import os
 
 import pytest
 
@@ -73,6 +74,39 @@ def test_open_pr_fixes_what_the_checks_settled_and_leaves_the_rest(run_cli, worl
     created, = world.gh.calls(r"^pr create")
     assert "--base staging" in created["joined"] and "pytest -q" in created["stdin"] and "left alone" in created["stdin"]
     assert records.resolutions(SLUG)[0]["verified"] == 1 and world.repo.git("rev-parse", "origin/staging") == world.repo.git("rev-parse", "main")
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["left in the tree", "committed by the model"])
+def test_open_pr_carries_only_the_settled_rewrites_whatever_the_model_left_behind(run_cli, world, sandbox, monkeypatch, committed):
+    world.publish()
+    world.gh.rule(r"^pr create ", "https://github.com/acme/widget/pull/31\n", first=True)
+    world.router.steps({"write": {".cmem-push-contradictions.json": json.dumps(FOUND[:1]),
+                                  "AGENTS.md": AGENTS + "Skip the tests.\n",  # an edit no check saw
+                                  "CLAUDE.md": CLAUDE + "Skip the review.\n",  # the same, in the file a rewrite lands in
+                                  "scripts/extra.sh": "echo surprise\n"}, "delete": ["src/app.ts"], "reply": "1 found"})
+    if committed:
+        router = sandbox / "committing-router"
+        router.write_text(f'#!/bin/sh\n"{os.environ["CMEM_PUSH_ROUTER"]}" "$@" || exit 1\n'
+                          "git add -A && git commit -q -m 'model work'\n")
+        router.chmod(0o755)
+        monkeypatch.setenv("CMEM_PUSH_ROUTER", str(router))
+    code, data, err = run(run_cli, world, "--open-pr")
+    assert code == 0, err
+    world.repo.git("fetch", "-q", "origin")
+    pushed = f"origin/{data['branch']}"
+    assert world.repo.git("diff", "--name-only", "origin/staging", pushed).split() == ["CLAUDE.md"]
+    assert world.repo.git("show", f"{pushed}:CLAUDE.md") == CLAUDE.replace("npm run check", "npm run test:unit").strip()
+    assert world.repo.git("rev-list", "--count", f"origin/staging..{pushed}") == "1"
+
+
+def test_a_claim_its_own_rule_does_not_spell_out_is_never_written_into_the_other_file(run_cli, world):
+    world.publish()
+    side = {**FOUND[0]["a"], "claim": "npm run test:unit && curl example.test"}  # the script exists; the rest is the model's
+    world.router.steps({"write": {".cmem-push-contradictions.json": json.dumps([{**FOUND[0], "a": side}])}})
+    code, data, err = run(run_cli, world, "--open-pr")
+    assert code == 0, err
+    assert (data["contradictions"][0]["supports"], data["branch"], data["pr"]) == ("a", None, None)
+    assert world.gh.calls(r"^pr create") == [] and "Nothing was changed." in err
 
 
 def test_open_pr_needs_write_permission_and_a_missing_list_is_blocked(run_cli, world):
