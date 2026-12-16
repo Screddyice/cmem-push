@@ -186,7 +186,9 @@ How each part works:
   the commit and nothing else, so a file you never committed cannot make a test pass.
   `proof.run_all(args, cfg, folder)` runs the repo's `lint`, `typecheck`, `test` and `e2e` commands
   there, in that order, and times each one as a step. It stops at the first command that does not
-  pass. A command that is not set is recorded as skipped.
+  pass. A command that is not set is recorded as skipped. Set `e2e` only to tests that `test` does
+  not already run: when `test` runs the whole suite, an `e2e` command runs the end-to-end tests a
+  second time on every `pr`, so leave it `""`.
 
   Because the folder is clean, it has no installed dependencies. Set `commands.setup` to the command
   that installs them (for example `npm ci`); it runs first. A command that exits non-zero has
@@ -509,8 +511,9 @@ up to `review.lanes` (4) of them at the same time.
 - A later round asks a different reviewer only about the pieces that did not pass.
 - A reviewer that gave no answer on one piece is asked last by the pieces that start after that, so a
   slow one costs its time limit once per lane and not once per piece.
-- Lanes change how long a review takes, not what it decides: the same answers give the same outcome
-  with any number. Each proof gets its own work tree. No reviewer or no score in one lane still stops
+- While every reviewer answers, the same answers give the same outcome with any number of lanes. After
+  a reviewer gives no answer, timing decides which pieces had already started and so who is asked first
+  about the rest. That can change the outcome. Each proof gets its own work tree. No reviewer or no score in one lane still stops
   the review with exit 3 and no status; the lanes in flight finish first, and no new piece starts.
   Ctrl-C stops the commands every lane runs. A lane's progress lines name the piece and the finding
   (`piece 3, finding 1: proving blocking finding 1 of 1`). `review.lanes` 1 is one piece at a time.
@@ -2122,8 +2125,8 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Four of its settings are not
-defaults:
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Five of its settings need a
+word:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
   hourly workflow sets. It is trusted for CI's own statuses only, never for a review.
@@ -2140,6 +2143,10 @@ defaults:
 - `review.lanes` is 6. The combined review of this repo cut 2.4 MB into 102 pieces and took 2 hours
   47 minutes one piece at a time. A proof here runs only the test files it added (`commands.proof`), in
   its own work tree, so proofs can run side by side.
+- `commands.test` is `python3 -m pytest -q`, the whole suite with the end-to-end tests, and
+  `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
+  stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
+  alone.
 
 ## JEV decisions
 
@@ -2391,8 +2398,13 @@ gate should never do by accident:
 
 CI (`.github/workflows/ci.yml`) runs on GitHub-hosted runners only (this repo skips self-hosted CI). It
 runs the tests on Python 3.11 and 3.14, on every pull request and on
-pushes to `staging` and `main`. Each job has 20 minutes. With every command in, the suite is about 2,450 tests
-and takes 11 minutes on a laptop, mostly end-to-end tests that drive git in throwaway repos.
+pushes to `staging` and `main`. With every command in, the suite is about 2,700 tests and takes
+13 minutes in one run on a laptop, mostly end-to-end tests that drive git in throwaway repos. So CI
+splits it into 4 parts that run side by side, in jobs named like `test (3.11, 1 of 4)`. A part takes
+3 to 4 minutes, and each job has 15. `tests/ci_parts.py` picks the files: it cuts the test files, in
+path order, into 4 runs of about equal size, and counts an end-to-end file three times. A new test
+file joins a part on its own. To run one part locally, run
+`python -m pytest -q $(python tests/ci_parts.py 2 4)`. Plain `python -m pytest -q` still runs everything.
 
 Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
 requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.

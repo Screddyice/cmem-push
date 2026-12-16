@@ -75,7 +75,8 @@ for Cursor's 5 of 10 is 24% to 76%.
 ## Redundancies
 
 - The suite runs on every pull request and again on the push to `staging` after the merge.
-- This repo's `e2e` command is a subset of its `test` command, so those tests run twice.
+- Fixed: this repo's `e2e` command was a subset of its `test` command, so those tests ran twice.
+  `e2e` is now `""` and `test` runs the whole suite once.
 - Three separate "which tests already failed on the base" comparisons (`pr`, `stage`'s trial,
   `resolve`), each slightly different. The proof has a fourth.
 - `review.hosted` posts a `/devin review` comment on every reviewed pull request. Nothing checks

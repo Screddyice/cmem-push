@@ -14,12 +14,15 @@ concurrency:
 
 jobs:
   test:
+    # The suite runs in 4 parts side by side; tests/ci_parts.py says which test files are in each.
+    name: test (${{ matrix.python }}, ${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.14"]  # the oldest version the contract allows, and the newest
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,5 +36,8 @@ jobs:
         run: |
           git config --global user.name "cmem-push ci"
           git config --global user.email "ci@example.invalid"
-      - name: Run the tests
-        run: python -m pytest -q
+      - name: Run part ${{ matrix.part }} of 4 of the tests
+        run: |
+          files="$(python tests/ci_parts.py ${{ matrix.part }} 4)"
+          mapfile -t files <<< "$files"
+          python -m pytest -q "${files[@]}"
