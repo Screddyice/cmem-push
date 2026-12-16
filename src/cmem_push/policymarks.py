@@ -3,21 +3,26 @@
 Both take plain rows and return a dict. With too little data the answer has "enough": False, the
 count it has and the count it needs, and recommends nothing.
 """
+from . import calibration
+
 CUTS = tuple(round(0.5 + 0.05 * step, 2) for step in range(10))  # 0.50 to 0.95
 ANSWERED = 0.9  # reviewers must have answered this share of asks at a size for the size to be fine
 MIN_BAND = 5    # asks in a size band before it says anything about that size
 
 
-def _cut(cut: float, defects, clean, settings: dict) -> dict:
-    unsafe = sum(row["score"] >= cut and not row["caught"] and not row["false_alarm"] for row in defects)
-    blocked = sum(bool(row["false_alarm"]) or row["score"] < cut for row in clean)
+def _cut(cut: float, defects, clean, settings: dict, points=()) -> dict:
+    """points: review.calibration, used for the configured mark only, which holds what review compares."""
+    marks = {"threshold": cut, "calibration": list(points)}
+    unsafe = sum(calibration.passes(marks, row["score"]) and not row["caught"] and not row["false_alarm"]
+                 for row in defects)
+    blocked = sum(bool(row["false_alarm"]) or not calibration.passes(marks, row["score"]) for row in clean)
     shares = unsafe / len(defects), blocked / len(clean)
     return {"cut": cut, "unsafe": unsafe, "unsafe_share": shares[0], "clean_blocked": blocked,
             "clean_blocked_share": shares[1],
             "meets": shares[0] <= settings["max_unsafe_pass"] and shares[1] <= settings["max_clean_blocked"]}
 
 
-def thresholds(settings: dict, eval_rows, configured: float) -> dict:
+def thresholds(settings: dict, eval_rows, configured: float, points=()) -> dict:
     """What each pass mark from 0.50 to 0.95 would have done on the eval answers, the lowest one that
     meets both limits in settings (the policy block), and what the configured mark does on the same data.
 
@@ -34,7 +39,7 @@ def thresholds(settings: dict, eval_rows, configured: float) -> dict:
     if out["enough"]:
         out["cuts"] = [_cut(cut, defects, clean, settings) for cut in CUTS]
         out["recommended"] = next((cut["cut"] for cut in out["cuts"] if cut["meets"]), None)
-        out["configured"] = _cut(configured, defects, clean, settings)
+        out["configured"] = _cut(configured, defects, clean, settings, points)
     return out
 
 

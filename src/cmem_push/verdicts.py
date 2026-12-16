@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from pathlib import Path
 
-from . import gh, parking
+from . import calibration, gh, parking
 from .secrets import has_secret
 
 CONTEXT = "cmem-push/review"
@@ -45,6 +45,7 @@ class Result:
     reason: str = ""
     rounds: list = field(default_factory=list)   # judging.Round
     threshold: float = 0.8
+    calibration: list = field(default_factory=list)  # review.calibration: [] compares the raw score
     routed_by: str = ""
     diff_hash: str = ""
     base: str = ""
@@ -73,6 +74,11 @@ class Result:
         return self.rounds[-1].score if self.rounds else self.again.get("score")
 
     @property
+    def marks(self) -> dict:
+        """The settings the score was held against, for calibration.py."""
+        return {"threshold": self.threshold, "calibration": self.calibration}
+
+    @property
     def exit_code(self) -> int:
         return 0 if self.outcome == "pass" else 1
 
@@ -91,7 +97,8 @@ class Result:
              "piece": part.index, "of": part.total, "tried": part.review.tried} for part in current.parts]}
             for current in self.rounds]
         return {"pr": self.number, "url": self.url, "sha": self.sha, "title": self.title, "base": self.base,
-                "outcome": self.outcome, "reason": self.reason, "score": self.score, "threshold": self.threshold,
+                "outcome": self.outcome, "reason": self.reason, "score": self.score,
+                **calibration.extra(self.marks, self.score), "threshold": self.threshold,
                 "routed_by": self.routed_by, "diff_hash": self.diff_hash, "mode": self.mode,
                 "published": self.published, "already": self.already, "carried_from": self.carried_from, "repeat_of": self.repeat_of,
                 "parked": self.parked, "heads": self.heads, "split": self.split,
@@ -113,6 +120,14 @@ def describe(result: Result) -> str:
 
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def _score(result, raw) -> str:
+    if raw is None:
+        return "none"
+    if not result.calibration:
+        return f"{raw:.2f}"
+    return f"{raw:.2f} (p {calibration.compared(result.marks, raw):.2f})"
 
 
 def _finding(item) -> str:
@@ -145,7 +160,12 @@ def markdown(result: Result, run) -> str:
              f"Head `{result.sha[:12]}` into `{result.base}`. {result.reason[:1].upper()}{result.reason[1:]}."]
     if result.rounds:
         score = "none" if result.score is None else f"{result.score:.2f}"
-        lines += [f"Merge score {score} (passes at {result.threshold:.2f}), {_plural(len(result.rounds), 'round')}."
+        mark = f"(passes at {result.threshold:.2f})"
+        if result.calibration and result.score is not None:
+            score = (f"{score} raw, probability {calibration.compared(result.marks, result.score):.2f} by "
+                     "review.calibration:")
+            mark = f"the probability is what is compared with the pass mark {result.threshold:.2f}"
+        lines += [f"Merge score {score} {mark}, {_plural(len(result.rounds), 'round')}."
                   + (f" Reviewed in {result.pieces} pieces: the score is the lowest piece score." if result.pieces else ""),
                   "",
                   "| Round | Reviewer | Model | Routed by | Score | Blocking | Minor | Seconds |",
@@ -155,7 +175,7 @@ def markdown(result: Result, run) -> str:
                 blocking = sum(item.severity == "blocking" for item in part.items)
                 where = f"{current.number}" + (f", piece {part.index} of {part.total}" if part.total else "")
                 lines.append(f"| {where} | {part.review.reviewer} | {part.review.model or 'default'} | "
-                             f"{result.routed_by} | {'none' if part.score is None else format(part.score, '.2f')} | "
+                             f"{result.routed_by} | {_score(result, part.score)} | "
                              f"{blocking} | {len(part.items) - blocking} | {part.review.seconds:g} |")
         lines += ["", "### Findings", ""]
         ordered = sorted(result.items, key=lambda item: 0 if item.blocks else 2 if item.state == "disputed" else 1)

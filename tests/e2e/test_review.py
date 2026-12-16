@@ -118,3 +118,20 @@ def test_the_pr_of_the_current_branch_is_reviewed_when_none_is_named(run_cli, sc
     code, out, err = run_cli("review", "--repo", scene.repo.path)
     assert code == 0 and "PR #7 Fix retries" in out and "passed" in out, err
     assert scene.gh.calls(r"^pr view ")[0]["argv"][2] == "feat/retry"
+
+
+def test_with_a_calibration_the_probability_is_compared_and_both_numbers_are_told(run_cli, scene, fake_jury, fake_jev):
+    (scene.repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"calibration": [[0.1, 0.4], [0.4, 0.85]]}}))
+    sha = scene.head()
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.43}})
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["score"], data["probability"], data["compared"]) == (
+        0, "pass", 0.43, 0.85, "probability"), err
+    status, = scene.statuses()
+    assert status["state"] == "success" and "merge probability of 0.85 (raw score 0.43)" in status["description"]
+    assert "Merge score 0.43 raw, probability 0.85 by review.calibration" in scene.comments()[0]
+    row, = records.reviews("acme/widget", 7)
+    assert row["score"] == 0.43, "the ledger row keeps the raw score"
+    pull, = ledger.last("review", repo="acme/widget")["detail"]["pulls"]
+    assert (pull["sha"], pull["score"], pull["probability"], pull["compared"]) == (sha, 0.43, 0.85, "probability")
