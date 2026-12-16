@@ -40,7 +40,8 @@ def test_a_confirmed_finding_fails_the_pr_and_its_test_is_kept_and_posted(run_cl
     found = records.reviews("acme/widget", 7)[0]["findings"]
     assert [(f["outcome"], f["note"]) for f in found] == [("open", blocking["test"]), ("open", "")]
     body = scene.comments()[0]
-    assert "Confirmed: a test written by claude-opus-5-5 fails on this head: FAILED: delete has no tenant filter." in body
+    assert ("Confirmed: the test command fails on this head with the test claude-opus-5-5 wrote; commands.failures is "
+            "not set, so no failing test is named: FAILED: delete has no tenant filter.") in body
     assert f"Failing test for finding {blocking['id']} (tests/tenant.sh)" in body and FAILING in body
     assert "confirmed by a failing test" in scene.statuses()[0]["description"]
     assert scene.repo.git("status", "--porcelain", "--untracked-files=no") == "" and "prove" not in scene.repo.git("worktree", "list")

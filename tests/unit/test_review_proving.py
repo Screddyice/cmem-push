@@ -39,7 +39,8 @@ def test_a_test_that_fails_on_the_head_confirms_the_finding_and_is_kept(repo, fa
         assert tree != repo.path and not (tree / "tests" / "tenant.sh").exists(), "the work tree is clean again"
     assert not tree.exists(), "the work tree is removed when the prover closes"
     assert item.state == "confirmed" and item.blocks
-    assert item.why == "a test written by claude-opus-5-5 fails on this head: FAILED: delete has no tenant filter"
+    assert item.why == ("the test command fails on this head with the test claude-opus-5-5 wrote; commands.failures is "
+                        "not set, so no failing test is named: FAILED: delete has no tenant filter")
     kept = Path(item.test)
     assert kept == sandbox / ".cmem-push" / "proofs" / "acme__widget" / "7" / repo.sha[:12] / "1" / "tests" / "tenant.sh"
     assert kept.read_text() == FAILING and not (repo.path / "tests" / "tenant.sh").exists()
@@ -250,8 +251,7 @@ def test_with_commands_proof_only_the_new_test_runs_and_a_failure_confirms(repo,
         proof.prove(item)
     assert not marker.exists(), "the whole test command must not run when commands.proof is set"
     assert item.state == "confirmed" and Path(item.test).read_text() == FAILING
-    assert item.why == ("a test written by claude-opus-5-5 fails on this head when the proof command runs it: "
-                        "FAILED: delete has no tenant filter")
+    assert item.why.startswith("the proof command fails on this head with the test claude-opus-5-5 wrote")
     assert ONLY in fake_router.calls()[0]["stdin"], "the model is told the command that will run its test"
 
 
@@ -293,7 +293,7 @@ def test_a_commands_proof_of_only_spaces_is_no_setting_and_the_whole_test_comman
     with prover(repo) as proof:
         proof.prove(item)
     assert item.state == "confirmed" and item.blocks, item.why
-    assert "when the proof command runs it" not in item.why
+    assert item.why.startswith("the test command fails"), item.why
 
 
 def test_a_proof_command_the_shell_cannot_start_proves_nothing(repo, fake_router):
@@ -306,3 +306,51 @@ def test_a_proof_command_the_shell_cannot_start_proves_nothing(repo, fake_router
         proof.prove(item)
     assert item.state == "unproven" and item.blocks, item.why
     assert "commands.proof" in item.why and "127" in item.why
+
+
+NAMES = "^FAILED: (.+)$"  # commands.failures for these tests: FAILING prints "FAILED: delete has no tenant filter"
+UNREADABLE = "if grep -q tenant app.txt; then\n"  # no "fi": the shell cannot read it, so no test in it runs
+
+
+@pytest.mark.parametrize("proof", ["", ONLY], ids=["whole test command", "commands.proof"])
+def test_with_commands_failures_set_a_failure_confirms_only_when_a_test_fails_by_name(repo, fake_router, proof):
+    """A non-zero exit alone does not show the new test ran: a file that cannot be loaded fails the run too."""
+    only_new(repo, test=TESTS, proof=proof, failures=NAMES)
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    named_failure = finding()
+    with prover(repo) as proof_run:
+        proof_run.prove(named_failure)
+    assert named_failure.state == "confirmed" and named_failure.test, named_failure.why
+    assert named_failure.why == "a test written by claude-opus-5-5 fails on this head: delete has no tenant filter"
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": UNREADABLE})
+    unread = finding()
+    with prover(repo) as proof_run:
+        proof_run.prove(unread)
+    assert (unread.state, unread.blocks, unread.test) == ("unproven", True, ""), unread.why
+    assert unread.why.startswith(f"the {'proof' if proof else 'test'} command failed with the test claude-opus-5-5 "
+                                 "wrote, but no test failed by name (commands.failures), so it cannot be told "
+                                 "whether that test ran: "), unread.why
+
+
+def test_a_proof_command_that_breaks_before_any_test_runs_proves_nothing_when_failures_can_tell(repo, fake_router):
+    only_new(repo, test=TESTS, proof="echo 'runner: no such plugin' >&2; exit 2; {files}", failures=NAMES)
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "exit 0\n"})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
+    assert item.why.endswith("whether that test ran: runner: no such plugin")
+
+
+@pytest.mark.parametrize("proof", ["", ONLY], ids=["whole test command", "commands.proof"])
+def test_without_commands_failures_a_failure_confirms_and_says_no_more_than_the_command_failed(repo, fake_router, proof):
+    """Nothing names the failing test, so the evidence says the command failed with the new file, not that it ran."""
+    only_new(repo, test=TESTS, proof=proof)
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof_run:
+        proof_run.prove(item)
+    kind = "proof" if proof else "test"
+    assert item.state == "confirmed" and item.blocks and item.test
+    assert item.why == (f"the {kind} command fails on this head with the test claude-opus-5-5 wrote; commands.failures "
+                        "is not set, so no failing test is named: FAILED: delete has no tenant filter")

@@ -527,14 +527,17 @@ Set `commands.proof` (for example `python3 -m pytest -q {files}`) on a slow suit
 proof costs a whole test run, and can pass its time limit and stay `unproven`. It runs only the files
 the model added, quoted for the shell in place of `{files}`, and a failure confirms the finding with no
 check of whether the head already fails, since no older test ran. The trade: a new test that fails
-only beside the rest of the suite is not noticed, and any other failure of the proof command confirms
-too, so a head that cannot import its own code confirms every finding (it blocks, which is the safe
-side). A proof command the shell cannot start (exit 126 or 127) leaves the finding `unproven` and says
-so.
+only beside the rest of the suite is not noticed. A proof command the shell cannot start (exit 126 or
+127) leaves the finding `unproven` and says so.
+
+A failed run does not show the new test ran: a file that cannot be loaded, or a runner that stops
+first, fails it too. With `commands.failures` set, a test has to fail by name, or the finding is
+`unproven` and the report says no test failed by name. Without it a failure still confirms, and the
+reason says only that the command failed with the new test, with no failing test named.
 
 | Result | When | What it means |
 |---|---|---|
-| `confirmed` | The new test fails, and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
+| `confirmed` | The new test fails (by name, when `commands.failures` is set), and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
@@ -2067,7 +2070,7 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Two of its settings are not
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Three of its settings are not
 defaults:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
@@ -2079,6 +2082,9 @@ defaults:
   #2. With it, a raw score of 0.05 or more is compared as a probability of 0.80 or more and passes
   the 0.80 mark; a lower one gets another review. A blocking finding that was reproduced still
   fails the review at any score.
+- `commands.failures` is `^FAILED (.+?)(?: - .*)?$`, the test name in each `FAILED` line pytest
+  prints. A proof confirms a finding only when a test fails by name, so a model's test file pytest
+  cannot collect (an `ERROR` line) leaves the finding `unproven`.
 
 ## JEV decisions
 

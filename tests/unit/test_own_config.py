@@ -21,3 +21,16 @@ def test_the_pass_mark_compares_a_measured_probability():
 
 def test_a_proof_runs_only_the_test_files_it_added():
     assert OWN["commands"]["proof"] == "python3 -m pytest -q {files}"
+
+
+def test_a_proof_confirms_only_on_a_test_pytest_names_as_failed():
+    """pytest -q ends with one FAILED line per failing test. A file it cannot collect is an ERROR line, and a
+    proof whose new file never ran must not confirm a finding, so that line names no failed test."""
+    import re
+    found = re.compile(OWN["commands"]["failures"], re.M)
+    said = ("FAILED tests/unit/test_x.py::test_a - assert 1 == 2\n"
+            "FAILED tests/unit/test_x.py::test_b[a b] - assert 0\n"
+            "FAILED tests/unit/test_x.py::test_c\n"
+            "ERROR tests/unit/test_y.py - SyntaxError: invalid syntax\n")
+    assert [hit[1] for hit in found.finditer(said)] == [
+        "tests/unit/test_x.py::test_a", "tests/unit/test_x.py::test_b[a b]", "tests/unit/test_x.py::test_c"]
