@@ -1213,7 +1213,9 @@ each other or the repo, such as two files naming two test commands.
   supports, or that no check could settle it.
 - `--open-pr` (write permission needed) rewrites the losing rule with the supported command or
   path, pushes `cmem-push/instructions-<base sha>` and opens one PR into the base branch. What no
-  check could settle is listed in the PR and left alone.
+  check could settle is listed in the PR and left alone. The rewrites are made in a fresh checkout,
+  so nothing else the model changed, added or committed gets into the PR. A command or path that its
+  own quoted rule does not spell out is never written into the other file.
 - Each run is one `resolutions` row of kind `instructions`. Exit 3 when no model could be used or
   the model wrote no list.
 
