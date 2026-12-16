@@ -2330,7 +2330,8 @@ gate should never do by accident:
   stays in the command list and exits 3 when asked for. The
   other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
-CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
+CI (`.github/workflows/ci.yml`) runs on GitHub-hosted runners only (this repo skips self-hosted CI). It
+runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`. Each job has 20 minutes. With every command in, the suite is about 2,450 tests
 and takes 11 minutes on a laptop, mostly end-to-end tests that drive git in throwaway repos.
 
@@ -2346,6 +2347,10 @@ review caught on real merged changes, what can still slip through, what it does 
 it repeats work, and the decisions left to the owner. The real-history cases and answers behind it
 are in [`evals/real-history`](evals/real-history), and `tests/unit/test_real_history.py` recomputes
 the numbers it quotes.
+
+The first combined review of this repo (93 blocking findings, 12 confirmed by a failing test, all 12
+real or partly real) is in [`evals/first-combined-review`](evals/first-combined-review), with
+`tests/unit/test_first_combined_review.py` recomputing its numbers.
 
 `evals/review/cases` holds small pull requests with known answers: some have a real defect, and the
 rest are correct changes that only look risky. They will measure how often each reviewer catches a
