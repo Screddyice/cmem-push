@@ -296,7 +296,9 @@ the repo. `--dry-run` reports without changing anything.
   user-wide (default channel `production`). Keeps a checkout of the channel's branch under
   `CMEM_PUSH_HOME/channels/<channel>`, links every skill into each agent config directory that
   exists on the machine, writes the `cmem-push` launcher into `CMEM_PUSH_BIN`, and migrates that
-  channel's ledger. It never replaces a file or link it did not create. `--uninstall` removes only
+  channel's ledger. It never replaces a file or link it did not create. A checkout is its own only
+  while it carries the mark install left in its `.git` and follows the recorded origin: any other
+  folder at that path is never updated (exit 3) or removed (listed as kept). `--uninstall` removes only
   what install made and still is as it left it, keeps the ledger, and turns that channel's
   schedules off first.
 - `install --schedule --repo PATH` turns on the hourly review of that repo on this machine: a

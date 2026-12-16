@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cmem_push import CmemError, assets, cli, config, gates, gitio, jury, resolve_instructions, resolve_push, splitting
+from cmem_push import CmemError, assets, cli, config, gates, gitio, installed, jury, resolve_instructions, resolve_push, splitting
 from cmem_push import resolve_tree, triage_verdict
 from cmem_push.commands import install, pr
 from fakes.install_fakes import land, only_sandbox_agents, tool_repo  # noqa: F401
@@ -164,13 +164,13 @@ def test_an_update_git_could_not_check_does_not_say_the_channel_is_not_this_tool
 
 def test_a_source_git_could_not_read_is_not_replaced_by_this_folder(tool_repo, monkeypatch, tmp_path, break_git):  # noqa: F811
     monkeypatch.setattr(assets, "ROOT", tool_repo.path)
-    assert install._source("", tmp_path / "none") == tool_repo.url
+    assert install._source("", installed.Made(), tmp_path / "none") == tool_repo.url
     break_git("remote.origin.url")
     with blocked("origin"):
-        install._source("", tmp_path / "none")
+        install._source("", installed.Made(), tmp_path / "none")
     break_git()
     tool_repo.git("remote", "remove", "origin")
-    assert install._source("", tmp_path / "none") == str(tool_repo.path), "a tool with no origin is its own source"
+    assert install._source("", installed.Made(), tmp_path / "none") == str(tool_repo.path), "a tool with no origin is its own source"
 
 
 @pytest.mark.parametrize("word", ["remote.origin.url", "--verify"])

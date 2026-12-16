@@ -58,14 +58,17 @@ class Plan:
         self.lines.append(f"would {action} {said}" if self.dry else f"{DONE[action]} {said}")
 
 
-def _source(given: str, checkout: Path) -> str:
+def _source(given: str, made: installed.Made, checkout: Path) -> str:
     """--source, else what the checkout already follows, else the origin of the checkout this code runs from."""
     if given.startswith("-"):
         raise CmemError(f"refusing the source {given!r}: git would read it as an option", exit_code=2)
     if given and Path(given).expanduser().exists():  # a path is kept in full, so it means the same from any folder
         given = str(Path(given).expanduser().resolve())
-    if checkout.exists():
-        follows = gitio.git(_ours(checkout), "config", "--get", "remote.origin.url")
+    if checkout.is_symlink() or checkout.exists():
+        if not made.ours(_ours(checkout)):
+            raise CmemError(f"nothing shows that {checkout} is still the checkout install cloned there, so it was "
+                            "left as it is. Nothing was changed: move it away and run install again.")
+        follows = gitio.origin_url(checkout)
         if given and given != follows:
             raise CmemError(f"{checkout} follows {follows}, not {given}: uninstall the channel first to "
                             "install it from somewhere else", exit_code=2)
@@ -80,7 +83,7 @@ def _source(given: str, checkout: Path) -> str:
 
 
 def _ours(checkout: Path) -> Path:
-    """The folder, once it is known to be a git checkout of its own. Anything else there is left alone."""
+    """The folder, once it is known to be a git checkout of its own. Whether install made it is for Made.ours."""
     try:
         if checkout.is_dir() and gitio.root(checkout).resolve() == checkout.resolve():
             return checkout
@@ -105,13 +108,15 @@ def _branch(checkout: Path, channel: str, where: str = "it") -> str:
     return settings.base if channel == "staging" else settings.production
 
 
-def _clone(source: str, checkout: Path, channel: str) -> str:
+def _clone(made: installed.Made, source: str, checkout: Path, channel: str) -> str:
     checkout.parent.mkdir(parents=True, exist_ok=True)
     gitio.git(checkout.parent, "clone", "-q", "--", source, checkout.name)
     try:  # the folder is this run's own until it is a working channel, so a failed install leaves nothing behind
         branch = _branch(checkout, channel)
         gitio.git(checkout, "switch", "-q", branch)
         _branch(checkout, channel, f"its {branch} branch")  # the default branch held the tool; this one must too
+        made.add_clone(checkout, channel)
+        made.save()
     except BaseException:
         shutil.rmtree(checkout, ignore_errors=True)
         raise
@@ -276,17 +281,20 @@ def _uninstall(args, plan: Plan, made: installed.Made, checkout: Path, channel: 
             plan.add(action, str(path), path=str(path))
     if checkout.is_symlink() or checkout.exists():
         try:
-            git_checkout = made.ours(checkout) and bool(_ours(checkout))
+            git_checkout = bool(_ours(checkout))
         except gitio.GitError:
             raise
         except CmemError:  # its .git folder is gone: the launcher and links above are removed all the same
-            git_checkout = None
-        if not made.ours(checkout):
+            git_checkout = False
+        if made.entries.get(str(checkout), {}).get("kind") != "checkout":
             kept.append({"path": str(checkout), "why": "install did not clone it"})
-        elif git_checkout is None:
+        elif not git_checkout:
             kept.append({"path": str(checkout), "why": "it is no longer a git checkout (its .git folder is gone), so "
                          "nothing shows whether it holds work: look through it and remove it yourself"})
             code = 3
+        elif not made.ours(checkout):
+            kept.append({"path": str(checkout), "why": "nothing shows that it is still the checkout install cloned "
+                         "there: look through it, and if you do not need it remove it yourself"})
         elif _holds_work(checkout):
             kept.append({"path": str(checkout), "why": "it holds work that is not at its source"})
             code = 1
@@ -351,15 +359,13 @@ def run(args) -> int:
     if args.uninstall:
         return _uninstall(args, plan, made, checkout, channel)
     _launcher_is_free(made)
-    source = _source(args.source, checkout)
+    source = _source(args.source, made, checkout)
     was = sha = branch = None
     with steps.step(args, "checkout"):
         if not checkout.exists():
             if not plan.dry:
-                branch = _clone(source, checkout, channel)
+                branch = _clone(made, source, checkout, channel)
                 sha = gitio.head_sha(checkout)
-                made.add(checkout, "checkout", channel, source)
-                made.save()
             plan.add("clone", f"{source} into {checkout}" + (f" at {sha[:8]} on {branch}" if sha else ""))
         else:
             branch, was = _branch(checkout, channel), gitio.head_sha(checkout)
