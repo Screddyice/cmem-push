@@ -89,7 +89,7 @@ are the defaults:
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
