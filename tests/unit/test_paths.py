@@ -474,3 +474,13 @@ def test_a_group_that_is_not_a_list_is_refused_not_read_as_nothing(group, entrie
     with pytest.raises(CmemError, match=f"paths.{group}") as caught:
         paths.groups(["LICENSE"], **{group: entries})
     assert caught.value.exit_code == 2
+
+
+@pytest.mark.parametrize("names", ["LICENSE", b"LICENSE", None, [None], ["a.py", 7]])
+def test_changed_files_that_are_not_a_list_of_names_are_refused_not_read_letter_by_letter(names):
+    """One name passed as text would match no rule, and the gate would let the change through."""
+    for gate in (lambda: paths.forbidden_gate(names, forbidden=["LICENSE"]), lambda: paths.groups(names),
+                 lambda: paths.readme_gate(names),
+                 lambda: paths.protected_gate(names, [{"glob": "LICENSE", "owners": ["ada"]}], "bob", False)):
+        with pytest.raises(TypeError, match="list of file names"):
+            gate()
