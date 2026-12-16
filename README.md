@@ -268,7 +268,10 @@ code.
 | 3 | The review could not run: no reviewer answered, every reviewer was skipped, JEV could not be reached or gave no number, or the head could not be fetched. No status is set. |
 
 - A head that already has a `cmem-push/review` status is not reviewed again; the command exits with
-  what that status says. A new commit is a new head and gets a new review.
+  what that status says. Only a status set by an account `stage` would trust counts: an admin of the
+  repo or a login in `review.trusted_reviewers`. One set by anyone else is passed over, the head is
+  reviewed, and the report names whose status was not counted. A new commit is a new head and gets a
+  new review.
 - A change that was blocked is not asked about again until it changes. When the newest verdict on the
   same lines (see the hash below), on this head or an earlier one, was a blocking finding, the new
   head gets the same failure, with the open finding listed and no reviewer, proof or scorer asked. It
@@ -280,8 +283,8 @@ code.
   anything is posted. A later run on this machine that finds no status on the same head tells that
   verdict again and asks no reviewer and no scorer: an hourly run in advisory mode or with
   `--no-publish` costs one review per head, and a verdict that could not be posted is posted by the
-  next run. A pass under today's `review.threshold` is not reused, and `--force` reviews the head
-  again. `--json` has `repeat_of`.
+  next run. A pass under today's `review.threshold` (held against the same number `review` compares,
+  see `review.calibration`) is not reused, and `--force` reviews the head again. `--json` has `repeat_of`.
 - `--all` reviews every open PR into the base branch, lowest number first, with one set of model
   facts for the whole run: a model found signed out for one PR is not asked again for the next.
   Drafts are skipped. A PR that cannot be reviewed (its head cannot be fetched, nobody answered)

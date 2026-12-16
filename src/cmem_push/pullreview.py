@@ -3,7 +3,8 @@
     result = review_pull(args, cfg, run, "7", Options(publish=True))
 
 The diff is made here from the PR's merge base to its head. A head that already has a cmem-push/review
-status is left alone unless forced, and a head that changes the same lines as one that already passed
+status from an account `stage` would trust (an admin, or a login in review.trusted_reviewers) is left
+alone unless forced; one set by anyone else is not counted, and the head is reviewed, and a head that changes the same lines as one that already passed
 takes that pass without a new review; one that repeats a change with an open blocking finding fails the
 same way. A verdict this machine reached and could not post is posted, not asked for again. Whatever
 cannot be read, fetched or asked raises a CmemError that says so: a review that did not run is exit 3
@@ -13,7 +14,7 @@ import re
 from dataclasses import dataclass
 
 from . import (CmemError, briefing, calibration, carrying, changes, context, gh, gitio, handoff, history, judging, jury,
-               lessons, parking, paths, pieces, proving, records, remembered, routing, steps, verdicts)
+               lessons, parking, paths, pieces, proving, records, remembered, routing, staging, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
@@ -49,8 +50,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             raise CmemError(f"PR #{number} is {str(state).lower()}, so there is nothing to review", exit_code=2)
         labelled, lifted = parking.labelled(pr), False
         if not opts.force or opts.every:
-            had = next((s for s in gh.statuses(slug, sha) if s["context"] == verdicts.CONTEXT and s["state"] in VERDICTS),
-                       None)
+            had = _verdict(slug, cfg, sha, result)
             if opts.force and had and (not verdicts.blocked(had) or history.settled(slug, number, sha)):
                 had = None
             parked = bool(had) and had["state"] != "success" and parking.was(had["description"])
@@ -172,6 +172,25 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             step.fail(result.parked and f"parked: {result.parked}" or result.reason)
     _publish(args, cfg, run, result, opts, hosted=not result.parked, labelled=labelled)
     return result
+
+
+def _verdict(slug, cfg, sha, result) -> dict | None:
+    """The newest cmem-push/review verdict on the head that `stage` would trust, or None. A newer one set by
+    anyone else is passed over and named in the notes: stage would never land on it, so it is no review."""
+    trust, passed = staging.Trust(slug, cfg.review.trusted_reviewers), []
+    for status in gh.statuses(slug, sha):  # newest first
+        if status["context"] != verdicts.CONTEXT or status["state"] not in VERDICTS:
+            continue
+        if trust(status["creator"]):
+            return status
+        who = status["creator"] or "an unknown account"
+        if who not in passed:
+            passed.append(who)
+    if passed:
+        result.notes.append(f"A {verdicts.CONTEXT} status on this head set by {', '.join(passed)} was not counted: "
+                            "`stage` trusts only an admin of the repo or a login in review.trusted_reviewers, so "
+                            "this head was reviewed.")
+    return None
 
 
 def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:

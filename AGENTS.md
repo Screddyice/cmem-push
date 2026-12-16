@@ -122,7 +122,9 @@ Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outc
 
 ### `review`: adversarial review with a merge score
 
-1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`.
+1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`. Only a status whose
+   creator `stage` would trust counts (an admin, or a login in `review.trusted_reviewers`); a head with
+   only an untrusted one is reviewed, and the note names whose status was not counted.
 2. Route: one JEV `choice` picks the reviewer from the jury's available reviewers by their
    strengths. The author's own model family is never the reviewer. An unsure JEV answer
    (confidence under 0.80 or top-two gap under 0.20) keeps the jury's default order.
