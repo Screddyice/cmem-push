@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Fake lesson source for tests: an MCP server over stdio that answers one search tool and calls nothing.
+
+It is started as `lessons_mcp <name>`. State file (JSON, path in CMEM_PUSH_FAKE_LESSONS_STATE):
+    {"<name>": {"text": "what the tool answers", "mode": "ok"}}
+Modes: "ok"; "is_error" answers with isError; "rpc_error" answers with a JSON-RPC error; "garbage"
+prints a line that is not JSON; "silent" prints nothing; "exit" exits 1 before reading; "hang" sleeps
+for "seconds" (default 30). Every tools/call is appended to <state file>.log as {"source", "name",
+"arguments"}.
+"""
+import json
+import os
+import sys
+import time
+
+path = os.environ["CMEM_PUSH_FAKE_LESSONS_STATE"]
+name = sys.argv[1]
+with open(path, encoding="utf-8") as fh:
+    state = json.load(fh).get(name, {})
+mode = state.get("mode", "ok")
+if mode == "exit":
+    sys.stderr.write("lesson source failed to start\n")
+    sys.exit(1)
+if mode == "hang":
+    time.sleep(state.get("seconds", 30))
+for line in sys.stdin:
+    message = json.loads(line)
+    reply = {"jsonrpc": "2.0", "id": message.get("id")}
+    if message.get("method") == "initialize":
+        reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+    elif message.get("method") == "tools/call":
+        with open(path + ".log", "a", encoding="utf-8") as log:
+            log.write(json.dumps({"source": name, **message["params"]}) + "\n")
+        if mode == "silent":
+            continue
+        if mode == "garbage":
+            print("this line is not JSON", flush=True)
+            continue
+        if mode == "rpc_error":
+            reply["error"] = {"code": -32000, "message": "internal error"}
+        else:
+            reply["result"] = {"isError": mode == "is_error",
+                               "content": [{"type": "text", "text": state.get("text", "")}]}
+    else:
+        continue
+    print(json.dumps(reply), flush=True)
