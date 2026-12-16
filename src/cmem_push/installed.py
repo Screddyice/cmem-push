@@ -1,7 +1,7 @@
 """What install put on this machine, and where each agent looks for skills.
 
 CMEM_PUSH_HOME/install.json lists the checkout install cloned, every link it made and the launcher it
-wrote. Install replaces or removes a path only when it is in that list and still is what was put
+wrote, and the files of each hourly schedule. Install replaces or removes a path only when it is in that list and still is what was put
 there, so nothing a person made is ever touched.
 """
 import hashlib
@@ -73,7 +73,8 @@ def digest(path: Path) -> str:
 
 
 class Made:
-    """The list of what install created: path -> {"kind", "channel", "target"} (a launcher also has "sha256")."""
+    """The list of what install created: path -> {"kind", "channel", "target"}. A launcher and a schedule
+    file also have "sha256"; the target of a schedule file is the repo it is for."""
 
     def __init__(self):
         self.path, self.entries = config.home() / FILE, {}
@@ -90,14 +91,14 @@ class Made:
 
     def ours(self, path: Path) -> bool:
         """True when install made this and it still is what install made: a link that points where it
-        was pointed, a launcher with the text that was written, a checkout folder that was cloned."""
+        was pointed, a launcher or schedule file with the text that was written, a checkout folder that was cloned."""
         entry = self.entries.get(str(path)) or {}
         kind = entry.get("kind")
         if kind == "link":
             return path.is_symlink() and os.readlink(path) == entry.get("target")
         if path.is_symlink():
             return False
-        if kind == "launcher":
+        if kind in ("launcher", "schedule"):
             return path.is_file() and digest(path) == entry.get("sha256")
         return kind == "checkout" and path.is_dir()
 

@@ -6,15 +6,20 @@ fast-forward, so work someone left in it is never lost. Every skill in the check
 into each agent config folder on the machine, and a `cmem-push` launcher is written to a folder on
 the PATH. A file or link install did not make stays as it is. --uninstall takes away what install
 made for the channel and nothing else; the ledger stays.
+
+--schedule and --unschedule are separate from all that: they turn the hourly review of one repo on and
+off for this user (see schedule.py and hourly.py). A plain install never does.
 """
+import atexit
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
-from .. import CmemError, assets, cli, config, gitio, installed, ledger, steps
+from .. import CmemError, assets, cli, config, gitio, hourly, installed, ledger, modes, schedule, steps
 
-NEEDS_REPO = False  # it installs the tool itself; --repo is not used
+NEEDS_REPO = False  # it installs the tool itself; only --schedule and --unschedule use --repo
 CHANNELS = tuple(name for name in config.CHANNELS if name != "dev")  # dev is a checkout you run in place
 PACKAGE = Path("src") / "cmem_push"
 DONE = {"clone": "cloned", "update": "updated", "migrate": "migrated", "link": "linked", "unlink": "removed",
@@ -23,10 +28,14 @@ DONE = {"clone": "cloned", "update": "updated", "migrate": "migrated", "link": "
 
 def register(subparsers):
     parser = subparsers.add_parser("install", help="install or update one channel of cmem-push for this user")
-    parser.add_argument("--channel", choices=CHANNELS, default="production", help="default: production")
+    parser.add_argument("--channel", choices=CHANNELS, help="default: production")
     parser.add_argument("--dry-run", action="store_true", help="say what would change and change nothing")
-    parser.add_argument("--uninstall", action="store_true",
-                        help="remove what install made for the channel; the ledger is kept")
+    other = parser.add_mutually_exclusive_group()
+    other.add_argument("--uninstall", action="store_true",
+                       help="remove what install made for the channel; the ledger is kept")
+    other.add_argument("--schedule", action="store_true",
+                       help="review the open pull requests of --repo every hour on this machine")
+    other.add_argument("--unschedule", action="store_true", help="turn the hourly review of --repo off")
     parser.add_argument("--source", default="", help="git URL or path to install from (default: where this "
                                                      "channel or this code came from)")
     parser.set_defaults(func=run)
@@ -224,8 +233,26 @@ def _holds_work(checkout: Path) -> bool:
                 or gitio.git(checkout, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes") != "0")
 
 
+def _remove_checkout(checkout: Path) -> None:
+    """Remove the channel's checkout. When this very code runs from it (the installed launcher), that
+    waits until the command has ended: the run is recorded with the migrations in that folder, so
+    removing it first would lose the row."""
+    def late():
+        try:
+            shutil.rmtree(checkout)
+        except OSError as exc:
+            print(f"cmem-push install: could not remove {checkout}: {exc}", file=sys.stderr)
+    if assets.ROOT.resolve() == checkout.resolve():
+        atexit.register(late)
+    else:
+        shutil.rmtree(checkout)
+
+
 def _uninstall(args, plan: Plan, made: installed.Made, checkout: Path, channel: str) -> int:
     kept, code = [], 0
+    for slug in sorted({made.entries[str(path)]["target"] for path in made.of(channel, "schedule")}):
+        for path in schedule.off(made, slug, plan.dry).changed:  # first: it would go on running a checkout that is gone
+            plan.add("remove", f"{path}: the hourly review of {slug} is off", path=path)
     for path in made.of(channel, "launcher") + made.of(channel, "link"):
         if not (path.is_symlink() or path.exists()):
             made.drop(path)  # someone already removed it
@@ -246,7 +273,7 @@ def _uninstall(args, plan: Plan, made: installed.Made, checkout: Path, channel: 
             code = 1
         else:
             if not plan.dry:
-                shutil.rmtree(checkout)
+                _remove_checkout(checkout)
                 made.drop(checkout)
             plan.add("remove", str(checkout), path=str(checkout))
     else:
@@ -262,9 +289,44 @@ def _uninstall(args, plan: Plan, made: installed.Made, checkout: Path, channel: 
     return code
 
 
+def _schedule(args, plan: Plan, made: installed.Made) -> int:
+    """--schedule and --unschedule, for the repo --repo names."""
+    if args.channel or args.source:
+        raise CmemError("--schedule and --unschedule take --repo only: the schedule runs the copy of cmem-push it is "
+                        "set up with", exit_code=2)
+    if not args.slug:
+        known = sorted({e["target"] for e in made.entries.values() if e.get("kind") == "schedule"})
+        raise CmemError("run this in a repo with a GitHub origin, or name one with --repo"
+                        + (f". There are schedules for: {', '.join(known)}" if known else ""), exit_code=2)
+    slug, log = args.slug, str(hourly.log_file(args.slug))
+    with steps.step(args, "schedule"):
+        if args.schedule:
+            schedule.places(slug)  # a system without a timer is said before anything is asked of GitHub
+            modes.require_full(slug, config.actor(), "an hourly review")  # without it every run would end blocked
+            state = schedule.on(made, args.repo, slug, plan.dry)
+        else:
+            state = schedule.off(made, slug, plan.dry)
+    for path in state.changed:
+        plan.add("write" if args.schedule else "remove", path, path=path)
+    if args.schedule:
+        now = ("already on" if not state.changed else "not on yet" if not state.on
+               else "on, with other settings" if plan.dry else "on, and the first run is within the hour")
+        lines = [*plan.lines, f"the hourly review of {slug} is {now}"]
+        lines += [f"\n{path}:\n{text}" for path, text in state.files.items()] if plan.dry else []
+        lines += [f"it runs the {config.channel()} channel from {schedule.SOURCE}", f"log: {log}", *state.notes]
+    else:
+        lines = [*plan.lines, f"the hourly review of {slug} is " + ("still on" if state.on else "off")]
+    args.detail.update(channel=config.channel(), schedule="on" if args.schedule else "off", dry_run=plan.dry)
+    cli.emit(args, {"dry_run": plan.dry, "actions": plan.actions, "notes": state.notes, "schedule": {
+        "on": state.on, "repo": slug, "label": hourly.label(slug), "files": state.files, "log": log}}, "\n".join(lines))
+    return 0
+
+
 def run(args) -> int:
-    channel, plan = args.channel, Plan(args.dry_run)
+    channel, plan = args.channel or "production", Plan(args.dry_run)
     made = installed.Made()  # read first: without the list of what install made, nothing may be changed
+    if args.schedule or args.unschedule:
+        return _schedule(args, plan, made)
     checkout = config.home() / "channels" / channel
     database = config.home() / channel / "ledger.db"
     if args.uninstall:

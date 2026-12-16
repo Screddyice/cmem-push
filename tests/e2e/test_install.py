@@ -62,8 +62,13 @@ def test_the_installed_launcher_runs_the_channel_and_uninstall_takes_it_away(run
     with sqlite3.connect(home / "staging" / "ledger.db") as db:  # the launcher's runs go to its own channel's ledger
         assert db.execute("SELECT command, outcome FROM runs").fetchall() == [("install", "ok")]
 
-    code, out, err = run_cli("install", "--channel", "staging", "--uninstall", "--json")
-    assert code == 0 and json.loads(out)["kept"] == [] and "ledger was kept" in err
+    # Uninstall the way a person would: with the installed launcher, so the code removes its own checkout.
+    gone = subprocess.run([str(launcher), "install", "--channel", "staging", "--uninstall", "--json"], cwd=trap,
+                          env=env, capture_output=True, text=True, timeout=60)
+    assert gone.returncode == 0, gone.stderr
+    assert json.loads(gone.stdout)["kept"] == [] and "ledger was kept" in gone.stderr
+    assert "could not record" not in gone.stderr, "the run that removes the checkout is still written to the ledger"
     assert not launcher.exists() and not (home / "channels" / "staging").exists()
     assert not (sandbox / ".claude" / "skills" / "cmem-pr").is_symlink()
-    assert (home / "staging" / "ledger.db").is_file()
+    with sqlite3.connect(home / "staging" / "ledger.db") as db:
+        assert db.execute("SELECT command, outcome FROM runs").fetchall() == [("install", "ok")] * 2
