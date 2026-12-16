@@ -461,3 +461,11 @@ def test_a_command_of_only_spaces_is_not_a_command(git_repo):
     (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": "   "}}))
     assert config.load(git_repo.path).commands["test"] == "make test"
+
+
+@pytest.mark.parametrize("value", [5, None, ["pytest"], {"run": "pytest"}, True])
+def test_a_command_the_tool_does_not_know_must_still_be_text(git_repo, value):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"typecheck": value}}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "commands.typecheck" in str(caught.value)
