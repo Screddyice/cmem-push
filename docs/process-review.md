@@ -87,7 +87,7 @@ for Cursor's 5 of 10 is 24% to 76%.
 - A reviewer raises a blocking finding on half to two thirds of clean changes, and each one costs
   a proof. Before `commands.proof`, one proof here was a full run of the suite: the tool's review
   of its own pull request #76 took 28 minutes for one finding.
-- The first promotion's combined review is cut into 101 pieces, reviewed one after another.
+- The first promotion's combined review is cut into 102 pieces, reviewed one after another.
 - Long steps print nothing until they end. A review can sit silent for half an hour.
 - Reviewer cost is not measured anywhere. Only JEV spend and seconds are.
 
@@ -112,7 +112,8 @@ for Cursor's 5 of 10 is 24% to 76%.
 Before the first promotion, `promote` asked for a combined review of everything `staging` held
 (`preflight --review`). The data is in [`evals/first-combined-review`](../evals/first-combined-review).
 
-- **The run.** 2,396,058 bytes of diff in 101 pieces, read one after another by one reviewer in
+- **The run.** 2,444,095 bytes of diff across 381 files, cut into 102 pieces and read one after
+  another by one reviewer in
   2 hours 47 minutes. It raised 93 blocking and 250 minor findings and failed.
 - **The proof.** A second model was asked for a failing test for each blocking finding. It wrote one
   for 12, and each failed, so those 12 were confirmed. For 81 it wrote none, so they were disputed
@@ -127,8 +128,8 @@ Before the first promotion, `promote` asked for a combined review of everything 
 
 What it showed about the pipeline itself:
 
-- **The gate could not settle.** The combined review kept nothing about the 89 pieces that passed.
-  Each rerun would read all 101 again and, since a reviewer does not answer the same way twice,
+- **The gate could not settle.** The combined review kept nothing about the pieces that passed
+  (at least 90 of the 102, since 12 findings were confirmed). Each rerun would read all 102 again and, since a reviewer does not answer the same way twice,
   raise new findings in code that had passed. It now carries passed pieces, as a pull request
   review does (#87).
 - **A proof could confirm without a test running.** A test file that could not be loaded, or a

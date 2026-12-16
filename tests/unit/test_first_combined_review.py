@@ -1,6 +1,7 @@
 """The first combined review of this repo (evals/first-combined-review): the numbers quoted from it are
 recomputed here, so docs/process-review.md and the data's own README cannot drift from the data."""
 import csv
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -35,8 +36,13 @@ def test_thirteen_of_the_93_pointed_at_something_to_change():
 def test_the_documents_quote_these_numbers():
     review = " ".join((ROOT / "docs" / "process-review.md").read_text(encoding="utf-8").split())
     readme = " ".join((HERE / "README.md").read_text(encoding="utf-8").split())
-    for text in ("93 blocking and 250 minor findings", "101 pieces", "2 hours 47 minutes"):
+    run = json.loads((HERE / "run.json").read_text(encoding="utf-8"))
+    assert (run["blocking"], run["outcome"]) == (len(ROWS), "fail")
+    hours, minutes = divmod(run["seconds"] // 60, 60)
+    for text in (f"{run['blocking']} blocking and {run['minor']} minor findings", f"{run['diff_bytes']:,} bytes",
+                 f"{run['files']} files", f"{run['pieces']} pieces", f"{hours} hours {minutes} minutes"):
         assert text in review and text in readme, text
+    assert f"at least {run['pieces'] - len(CONFIRMED)} of the {run['pieces']}" in review
     for text in ("All 12 findings confirmed by a failing test were real or partly real",
                  "13 of the 93 blocking findings pointed at something to change"):
         assert text in review and text in readme, text

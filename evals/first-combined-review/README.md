@@ -2,9 +2,12 @@
 
 `blocking.csv` holds one row for each blocking finding the first combined review raised
 (`cmem-push preflight --review`, 16 December 2026, staging `8b8d835` against production `22320ec`).
-`tests/unit/test_first_combined_review.py` recomputes every number quoted from it.
+`run.json` holds the run's own figures: the two commits, the size of the diff as the tool cut it, the
+time from the ledger, and the counts of findings. `tests/unit/test_first_combined_review.py` recomputes
+every number quoted from the rows and checks the quoted figures against `run.json`.
 
-The run: 2,396,058 bytes of diff in 101 pieces, read one after another by one reviewer in
+The run: 2,444,095 bytes of diff across 381 files, cut into 102 pieces and read one after another by
+one reviewer in
 2 hours 47 minutes. It raised 93 blocking and 250 minor findings and failed.
 
 | Column | Meaning |
