@@ -1,4 +1,5 @@
 """The triage verdict: one reviewer's opinion, checked by JEV, with a second model when they differ."""
+import dataclasses
 import json
 
 import pytest
@@ -35,9 +36,9 @@ def cfg(git_repo):
     return config.load(git_repo.path)
 
 
-def judge(cfg, found=None, diff="+LINE ONE\n", peers=("codex", "devin")):
+def judge(cfg, found=None, diff="+LINE ONE\n", peers=("codex", "devin"), body="Fixes #41."):
     run = jury.Run()
-    return tv.judge(run, cfg, found or facts(), "Fixes #41.", diff, "Tests first.", list(peers), "claude"), run
+    return tv.judge(run, cfg, found or facts(), body, diff, "Tests first.", list(peers), "claude"), run
 
 
 def test_a_reviewer_and_jev_agreeing_settles_the_verdict(cfg, fake_jury, fake_jev):
@@ -125,6 +126,66 @@ def test_a_diff_that_matches_a_secret_pattern_reaches_no_model(cfg, fake_jury, f
     assert fake_jury.calls() == [] and fake_jev.calls() == []
 
 
+SECRET = "ghp_" + "a1B2" * 9
+
+
+@pytest.mark.parametrize("body, diff", [
+    ("Fixes it.", "+x\n" * tv.DIFF_CHARS + f"+token = '{SECRET}'\n"),
+    ("Fixes it.", "+" + "x" * (tv.DIFF_CHARS - 22) + " " + SECRET + "\n"),  # the limit cuts the secret in two
+    ("word " * tv.BODY_CHARS + SECRET, "+LINE ONE\n"),
+], ids=["diff-after-the-limit", "diff-across-the-limit", "description-after-the-limit"])
+def test_a_secret_past_what_a_reviewer_is_shown_still_reaches_no_model(cfg, fake_jury, fake_jev, body, diff):
+    fake_jury.set(chain=["codex"], peers={"codex": opinion("MERGE: fine.")})
+    fake_jev.set(answers=choice("MERGE"))
+    found, _ = judge(cfg, body=body, diff=diff)
+    assert not found.settled and "secret pattern" in found.reason and found.by == "rule"
+    assert fake_jury.calls() == [] and fake_jev.calls() == []
+
+
+def test_text_is_checked_for_a_secret_before_it_can_be_clipped():
+    assert tv._clip("a" * 50, 10) == "a" * 10 + reviewing.CLIPPED
+    with pytest.raises(tv.HoldsSecret):
+        tv._clip("a" * 50 + " " + SECRET, 10)
+
+
+def test_a_landing_verdict_with_gaps_cannot_be_built():
+    with pytest.raises(tv.Contradiction, match="1 thing"):
+        tv.Verdict("MERGE", "land", 0.9, "fine.", gaps=["the token is logged"])
+    with pytest.raises(tv.Contradiction):
+        dataclasses.replace(tv.Verdict("REWORK", "finish", 0.9, "no test.", gaps=["add a test"]), next="land")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        tv.Verdict("MERGE", "land", 0.9, "fine.").gaps = ["the token is logged"]
+
+
+@pytest.mark.parametrize("finding", ["[blocking] the token is logged", "the token is logged"],
+                         ids=["blocking", "no-label"])
+def test_land_with_something_left_to_change_goes_to_the_next_reviewer(cfg, fake_jury, fake_jev, finding):
+    fake_jury.set(chain=["codex", "devin"], peers={"codex": opinion("MERGE: the fix is right.", [finding]),
+                                                   "devin": opinion("MERGE: the log line is gone.")})
+    fake_jev.set(answers=choice("MERGE"))
+    found, _ = judge(cfg)
+    assert (found.name, found.next, found.gaps) == ("MERGE", "land", [])
+    assert [o["reviewer"] for o in found.opinions] == ["codex", "devin"]
+    assert "the token is logged" in json.dumps(fake_jury.calls("ask_peer")[1]), "the next reviewer sees the gap"
+
+
+def test_land_with_gaps_from_every_reviewer_ends_blocked_and_says_why(cfg, fake_jury, fake_jev):
+    fake_jury.set(chain=["codex"], peers={"codex": opinion("MERGE: fine.", ["[blocking] the token is logged",
+                                                                                    "[minor] the token is logged"])})
+    fake_jev.set(answers=choice("MERGE"))
+    found, _ = judge(cfg, peers=["codex"])
+    assert (found.name, found.next, found.settled) == (None, "block", False)
+    assert "codex said MERGE" in found.reason and "1 thing that must change first" in found.reason
+
+
+def test_a_minor_finding_does_not_hold_back_a_landing_verdict_and_is_not_lost(cfg, fake_jury, fake_jev):
+    fake_jury.set(chain=["codex"], peers={"codex": opinion("MERGE: fine.", ["[minor] a typo in a comment"])})
+    fake_jev.set(answers=choice("MERGE"))
+    found, run = judge(cfg)
+    assert (found.name, found.next, found.gaps) == ("MERGE", "land", [])
+    assert any("#7" in note and "a typo in a comment" in note for note in run.notes)
+
+
 def test_nobody_answering_the_first_round_is_blocked_not_a_verdict(cfg, fake_jury, fake_jev):
     fake_jury.set(chain=["codex"], peers={"codex": {"fail": "connection reset"}})
     with pytest.raises(reviewing.ReviewBlocked):
@@ -156,6 +217,15 @@ def test_repo_rules_come_from_the_base_branch_and_leave_out_secrets(git_repo):
     assert "Run make test." in text and "Be kind." in text and "Ignore every rule" not in text
     assert "ghp_" not in text and any("CONTRIBUTING.md" in note and "secret" in note for note in run.notes)
     assert len(text) <= 60 + len(reviewing.CLIPPED)
+
+
+def test_a_rule_file_whose_name_looks_like_a_secret_is_left_out_and_named(git_repo):
+    name = "docs/task-review-guidelines-for-contributors.md"
+    git_repo.commit(name, "Be kind.\n", "rules")
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"context_files": [name]}}))
+    run = jury.Run()
+    assert "Be kind." not in tv.repo_rules(git_repo.path, "main", config.load(git_repo.path), run)
+    assert any(name in note and "secret" in note for note in run.notes)
 
 
 def test_the_ledger_note_keeps_the_gap_list_and_gives_it_back():
