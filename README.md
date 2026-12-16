@@ -1134,9 +1134,9 @@ printed one per line: caught, seen but not stopped, missed, false alarm, or the 
   miss.
 - A reviewer that timed out or gave no usable reply gets a result with the error. An error is never
   a pass.
-- When JEV does not answer, `eval` stores nothing for that reviewer answer. Three in a row end the
-  run. Either way the command exits 3, because the measurement is not complete, and `--resume` asks
-  those again.
+- When JEV does not answer, or answers without a usable number, `eval` stores nothing for that
+  reviewer answer. Three in a row end the run. Either way the command exits 3, because the
+  measurement is not complete, and `--resume` asks those again.
 - When an answer may not go to JEV at all, because it matches the secret pattern or is too long for
   JEV to read whole, `eval` stores it as that reviewer's error. Live `review` could not use such an
   answer either, and asking again would not change it.
@@ -1171,8 +1171,8 @@ pairs that have no result yet: the ones JEV could not judge, the ones a stopped 
 the reviewers that were skipped last time. A pair that already has a result is not asked again, even
 when that result is a timeout, because the timeout is part of the measurement. The reviewers are the
 ones the run started with unless `--reviewers` names others. Pass the same `--cases` and `--limit` as
-the first time; a different number of cases is refused with exit 2. The cost of every sitting is added
-up on the run.
+the first time; a different number of cases, or a selection that leaves out a case the run already has
+a result for, is refused with exit 2. The cost of every sitting is added up on the run.
 
 `eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet:
 it replays the `triage` command, so it comes after that command.
