@@ -1,0 +1,8 @@
+# Reddy Review, the owner's QA bot, is meant to stay off here: this repo's own pipeline reviews, fixes
+# and merges, and two systems moving the same branches sent every review back to the start (2026-12-15).
+# EXCLUDE_REPOS in the bot's service is the real switch. These two are the backstop if it is missing.
+[qa]
+enabled = false
+
+[merge]
+enabled = false
