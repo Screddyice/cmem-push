@@ -138,15 +138,17 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ### `pr`: open the PR fast, with proof
 
-1. Resolve repo, branch and base (`staging` when `origin/staging` exists, else the default branch).
-2. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
-   test pass. Run the configured `lint`, `test` and `e2e` commands there.
-3. Red-first proof: run the changed tests against the base code. At least one must fail there and
-   pass on the branch. Production code changed with no test change fails the gate unless
-   `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
-4. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded;
+1. Resolve repo, branch and base (`--base`, else the base of the branch's open PR, else `base` from the
+   config, else `staging` when `origin/staging` exists, else the default branch), and fetch the base.
+2. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded;
    over it the change is split, and only `--no-split` or `--check` makes size a failure),
-   secret patterns, debug residue, and `README.md` touched.
+   secret patterns, debug residue, and `README.md` touched. Any other failed gate ends the
+   run before step 3.
+3. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
+   test pass. Run the configured `lint`, `typecheck`, `test` and `e2e` commands there.
+4. Red-first proof: run the changed tests against the base code. At least one must fail there and
+   pass on the branch. Production code changed with no test change fails the gate, before step 3 runs,
+   unless `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
 5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
    test output. If a PR already exists, update it. `--title`, `--what` and `--why` replace the text
    taken from the commits; `--base` names another base.
@@ -166,7 +168,7 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
    `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
 4. Score: one JEV yes/no question, "is this safe to merge into staging?", answered from the PR text,
    check results and all findings so far. The probability of yes is the merge score.
-5. Decide: a confirmed blocking finding fails (see "Nothing waits"). A score of 0.80 or more passes. With
+5. Decide: a blocking finding that is not disputed fails (see "Nothing waits"). A score of 0.80 or more passes. With
    `review.calibration` set (`[raw score, probability]` points, raw scores strictly rising, probabilities
    not falling, all from 0 to 1), the raw score is first turned into the probability of the highest point
    at or under it (0 under the first point), and that is what is compared; the comment, the status
@@ -751,8 +753,8 @@ of six pieces had still not passed.
   contract says a blocking finding blocks, it means one that is not disputed. About half the
   blocking labels on the core PR were wrong. In the ledger a confirmed finding stays `open` with its
   test's path in `note`; a disputed one is `dismissed` with a note that starts `disputed:`.
-- A confirmed finding is fixed. On our own branch `resolve` takes the confirmed findings with
-  their failing tests as its gap list, fixes, runs the gates and pushes. On a contributor's branch
+- A finding that blocks is fixed. On our own branch `resolve` takes the open blocking findings, with
+  the failing tests of the confirmed ones, as its gap list, fixes, runs the gates and pushes. On a contributor's branch
   the findings and tests are posted and `resolve` works on our own branch that carries their
   commits.
 - Only what changed is reviewed again. A pass belongs to the lines the PR adds and removes, with
@@ -768,7 +770,7 @@ of six pieces had still not passed.
   for the next `review --all`, which reviews every open PR that has no status on its head. CI never
   calls a model: that run happens every hour only on a machine where `install --schedule` was run.
   Exit 3 for this run; no status is set.
-- Unsure. A score under the threshold with nothing confirmed gets another round from a different
+- Unsure. A score under the threshold with no finding that blocks gets another round from a different
   model, up to `review.max_rounds`.
 - Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
   `review.max_rounds` without a pass, the PR is parked: a failure status, the label `parked`, one
