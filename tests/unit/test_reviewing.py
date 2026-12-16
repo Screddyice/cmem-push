@@ -247,3 +247,10 @@ def test_evidence_with_a_secret_is_blocked_and_not_sent(fake_jev):
 def test_the_default_instructions_tell_the_reviewer_the_rule_the_jury_enforces():
     assert "Any finding, even a minor one, means changes_requested" in " ".join(reviewing.INSTRUCTIONS.split())
     assert "[blocking]" in reviewing.INSTRUCTIONS and "[minor]" in reviewing.INSTRUCTIONS
+
+
+@pytest.mark.parametrize("room", [0, 1, 20, 60, 100, 400])
+def test_cut_parts_never_take_more_room_than_there_is(room):
+    """With very little room the cut marks alone used to go over, and the review was then blocked as too long."""
+    parts = reviewing._fit(["p" * 5000, "c" * 5000, "s" * 5000], room)
+    assert sum(map(len, parts)) <= room

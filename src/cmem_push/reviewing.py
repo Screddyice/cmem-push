@@ -149,7 +149,7 @@ def _fit(parts: list[str], room: int) -> list[str]:
     while low < high:
         cap = (low + high + 1) // 2
         low, high = (cap, high) if sum(min(len(part), cap) for part in parts) <= room else (low, cap - 1)
-    return [part if len(part) <= low else part[:max(low - len(CLIPPED), 0)] + CLIPPED for part in parts]
+    return [part if len(part) <= low else (part[:max(low - len(CLIPPED), 0)] + CLIPPED)[:low] for part in parts]
 
 
 def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float:
