@@ -211,3 +211,21 @@ def test_a_build_file_that_is_not_utf8_is_a_config_error_not_a_guess(git_repo):
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert "Makefile" in str(caught.value) and "UTF-8" in str(caught.value)
+
+
+@pytest.mark.parametrize("data, named", [({"commands": {"items": "npm run items"}}, "commands.items"),
+                                         ({"keys": 1}, '"keys"')])
+def test_a_key_that_would_read_back_as_a_dictionary_method_is_refused(git_repo, data, named):
+    """cfg.commands.items would hand back the dictionary's own items method, not the command."""
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(data))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert named in str(caught.value)
+
+
+@pytest.mark.parametrize("name", [".cmem-push.json", "Makefile"])
+def test_a_link_that_points_nowhere_is_a_config_error_not_an_absent_file(git_repo, name):
+    (git_repo.path / name).symlink_to(git_repo.path / "gone")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert name in str(caught.value)
