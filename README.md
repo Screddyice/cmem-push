@@ -25,16 +25,20 @@ Mem's own release skill.
 
 Nothing about Claude Mem is hardcoded. Its settings are a recipe (`recipes/claude-mem/`), and the
 same commands work in any repo. Without write access to a repo the commands run in advisory mode:
-they judge and report but change nothing.
+they judge and report but change nothing. `stage`, `promote`, `resolve --push` and `triage --apply`
+are there to change something, so they stop with exit code 3 instead.
 
 The pipeline measures itself. `eval` runs the reviewers against 24 changes with known answers,
 `bench` shows where each run spends its time and which steps never catch anything, and `policy`
 turns both into a recommended reviewer order and pass mark. It recommends; it never changes the
 settings itself.
 
-Review runs without anyone watching it. A change that is too big is split into a stack of small
-PRs. A blocking finding has to be proven with a failing test before it blocks, and a proven one is
-fixed and reviewed again. When no reviewer answers, the next hourly run tries again. A PR that
+Review runs without anyone watching it, every hour once you
+[turn the schedule on](#review-every-hour). A change of ours that is too big is split into a stack of
+small PRs; a contributor's is reviewed in pieces. Another model tries to prove each blocking finding
+with a failing test. A finding it disputes does not block. One it proves blocks, and so does one whose
+proof could not be made. On our own branches the hourly run tries to fix what blocks, and the PR is
+reviewed again. When no reviewer answers, the next hourly run tries again. A PR that
 runs out of tries is parked with a note on what is open, and the rest of the queue carries on.
 
 ## Install
@@ -157,7 +161,8 @@ every step passed.
    run before any test. Size is the exception: a change over the limit goes on, and after step 4
    it is split into a stack of pull requests (see [Splitting a big change](#splitting-a-big-change)).
 3. Check the commit out into a clean folder and run `lint`, `typecheck`, `test` and `e2e` there.
-4. Run the red-first proof: the tests the change touches must fail on the base code.
+4. Run the red-first proof: the tests the change touches must fail on the base code. When production
+   code changed and no test did, the run stops before step 3, unless `--no-tests-reason` says why.
 5. Push the commit that was checked, then open the pull request, or update the one that is open.
 
 The description is written from the run: what changes and why (from your commits, or `--title`,
@@ -559,7 +564,7 @@ Only files the model added are run: anything it changed in an existing file is u
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
 PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
 the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
-holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and no finding that blocks, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
