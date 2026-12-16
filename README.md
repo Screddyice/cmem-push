@@ -2458,8 +2458,8 @@ raise its own limit.
 Python 3.11 or newer, with no packages at runtime. To develop, install `pytest`, the pinned `typescript`
 and Node.
 
-The decision whether a commit or pull request may move on, and whether a triage opinion settles the
-verdict, is written in TypeScript (`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
+The decision whether a commit or pull request may move on, whether a triage opinion settles the
+verdict, and which confirmed findings hold a release (no command asks that one yet), is written in TypeScript (`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
 types can make such a state impossible to write: a refusal without a reason does not compile, and neither
 does a status that counts without a check of who set it, or a verdict that lands a pull request and lists what
 must change first. `tests/types/wrong.mts` holds one such line for
