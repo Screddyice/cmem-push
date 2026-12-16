@@ -135,10 +135,14 @@ class _Run:
                 landing.merge(slug, facts, cfg.merge.method, cfg.merge.subject)
             except gh.GhError as refused:
                 said = _said(refused)
-                if not landing.landed_commit(slug, number):  # merged all the same: only the answer was lost
+                # It may have merged all the same, with only the answer lost. A read-back that fails too is
+                # held like any other landing that could not be read back, so the next run looks again.
+                commit, lost, checked = self._read_back(facts)
+                if not commit and not lost:
                     step.skip(said)
                     return [f"GitHub refused the merge: {said}"]
-            commit, lost, checked = self._read_back(facts)
+            else:
+                commit, lost, checked = self._read_back(facts)
             if not commit and not lost:
                 step.skip("not merged yet")
                 return ["GitHub took the merge but has not done it yet (a merge queue or auto-merge)"]

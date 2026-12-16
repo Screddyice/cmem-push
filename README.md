@@ -256,7 +256,8 @@ code.
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
   push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
-  on the same change counts, so a later failure is never passed over for an older pass. `--force` reviews the head anyway. `--json` has `carried_from`.
+  on the same change (by when its status was set) counts, so a later failure is never passed over
+  for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
   ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
@@ -412,11 +413,11 @@ test has to fail under a name that is not among the failures without it, twice i
 is `unproven`, so a blocking finding there is never dropped on a guess. `commands.setup`, when the repo
 sets it, runs in the work tree first. A link the model adds is not followed.
 
-Only files the model added are run: anything it changed in an existing file is undone first, so
-its own fix cannot make its test pass. A proof runs the PR's own code, so for a head on a fork it
-is not made: the finding stays `unproven` and blocks, and the report says so. Set
-`CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that holds no credentials
-worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
+Only files the model added are run: anything it changed in an existing file is undone first, even
+when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
+PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
+the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
@@ -499,7 +500,10 @@ incident and goes on. While the cause is still there the run lands nothing and e
 A merge that could not be read back (GitHub stopped answering right after it) is held the same way,
 because nobody has seen yet whether the credit is right. That run exits 3 and says nothing on the
 pull request, and the next run settles it. When `gh` reports an error on a merge GitHub did do, the
-pull request counts as landed.
+pull request counts as landed. When `gh` reports an error on a merge and the read-back after it fails
+too, nobody knows whether it merged, so it is held the same way: an incident, exit 3, and the next
+run looks again. If that pull request in fact never merged, the incident stays open until an admin
+closes it.
 
 When the cause will not go away (the commit stays as it is and the people involved accept it), an
 admin closes the incident and says why: `cmem-push stage --close-incident 7 --why "..."`. The reason
@@ -1462,7 +1466,8 @@ empty entries. Keys `cmem-push` does not know are kept as they are, except a nam
 dictionary already uses (`items`, `keys`, `get` and the like), which is refused. A config or build
 file that is a link pointing nowhere is an error, not a missing file.
 
-These environment variables change where things live:
+Every environment setting the tool reads is named in `.env.example` (names only), and a test keeps
+that file complete. These environment variables change where things live:
 
 | Variable | Default | Purpose |
 |---|---|---|
