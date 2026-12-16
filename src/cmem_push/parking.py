@@ -24,7 +24,7 @@ def heads(slug, number, sha) -> list[str]:
     """The heads of this pull request reviewed since it was last parked, oldest first, with sha last."""
     parked = [row for row in records.pr_actions(slug, "blocked")
               if row["pr"] == int(number) and str(row["note"]).startswith(PREFIX)]
-    rows, cut = records.reviews(slug, number), 0
+    rows, cut = [row for row in records.reviews(slug, number) if not row["error"]], 0  # nobody answered: no review
     if parked:  # the ledger's clock ticks in seconds: in the parking's own second, only the parked head came before
         when, head = parked[-1]["created_at"], parked[-1]["sha"]
         cut = max((row["id"] for row in rows if row["created_at"] < when

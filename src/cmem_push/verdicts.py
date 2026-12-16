@@ -50,6 +50,7 @@ class Result:
     base: str = ""
     mode: str = "full"
     published: bool = False
+    commented: bool = False     # advisory mode: the report was posted as one comment, with no status
     already: bool = False       # this head had a status, so nothing was reviewed
     repeat_of: str = ""         # the head whose verdict is told again here, so nothing was reviewed
     again: dict = field(default_factory=dict)  # what remembered.py kept of that verdict
@@ -62,7 +63,7 @@ class Result:
     threads: int = 0
     pieces: int = 0             # how many pieces the diff was reviewed in; 0 when it went whole
     reused: list = field(default_factory=list)   # the pieces kept from an earlier head, by number
-    piece_passes: dict = field(default_factory=dict)  # piece digest -> score, for a later head to keep
+    piece_passes: dict = field(default_factory=dict)  # piece digest -> score (0: it did not pass), for a later head
     earlier: list = field(default_factory=list)  # history.earlier(): findings of earlier reviews
     notes: list = field(default_factory=list)
     records: dict = field(default_factory=dict)  # ledger ids written for this pull request

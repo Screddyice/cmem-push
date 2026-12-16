@@ -95,3 +95,26 @@ def test_a_closed_pr_and_a_pr_that_changes_nothing_are_usage_errors(run_cli, sce
     code, data, err = review(run_cli, scene)
     assert code == 2 and "PR #7 changes nothing against staging" in data["error"], err
     assert fake_jury.calls() == [] and scene.statuses() == []
+
+
+def test_a_file_no_pull_request_may_change_fails_the_pr_before_any_model_is_asked(run_cli, scene, fake_jury, fake_jev):
+    (scene.repo.path / ".cmem-push.json").write_text(json.dumps({"paths": {
+        "forbidden": [{"glob": "CHANGELOG.md", "why": "the release writes it"},
+                      {"glob": "secrets/**", "why": "keys"}], "generated": ["dist/"]}}))
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers=SAFE)
+    scene.repo.commit("secrets/a.txt", "one\ntwo\nthree\n")
+    scene.repo.git("push", "-q", "origin", "HEAD:refs/heads/staging")
+    scene.repo.git("mv", "secrets/a.txt", "a.txt")  # moving one away changes it too
+    scene.repo.commit("dist/app.js", "built\n")
+    scene.head("CHANGELOG.md", "mine\n")
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["rounds"]) == (1, "fail", []), err
+    assert data["reason"] == ("no model was asked: forbidden path (paths.forbidden): CHANGELOG.md matches CHANGELOG.md: the "
+                              "release writes it; forbidden path (paths.forbidden): secrets/a.txt matches secrets/**: keys")
+    assert fake_jury.calls() == [] and fake_jev.calls() == []
+    status, = scene.statuses()
+    assert status["state"] == "failure" and "(paths.forbidden): CHANGELOG.md" in status["description"]
+    assert len(scene.comments()) == 1, "and no hosted review is asked for"
+    code, data, err = review(run_cli, scene, "--force")
+    assert (code, fake_jury.calls()) == (1, []), "--force does not get round it"

@@ -1,5 +1,6 @@
 """End to end: `cmem-push review` on a pull request too big for one reviewer."""
 import json
+import types
 
 from cmem_push import judging, ledger, pullreview, records, reviewing, verdicts
 from fakes.model_fakes import APPROVE, fake_jev, fake_jury  # noqa: F401
@@ -68,7 +69,8 @@ def test_a_disputed_finding_is_dismissed_in_the_ledger_with_the_reason_and_shown
     result = verdicts.Result(7, "", "a" * 40, "T", outcome="pass", reason="ok", base="staging")
     run = reviewing.Run()
     result.rounds = [judging.Round(1, [judging.Part(review, 0.9, [item, kept], 1, 3)])]
-    pullreview._recorder("acme/widget", result, run)(result.rounds[0])
+    args = types.SimpleNamespace(slug="acme/widget", detail={})
+    pullreview._recorder(args, result, run)(result.rounds[0])
     found = records.reviews("acme/widget", 7)[0]["findings"]
     assert [(f["id"], f["outcome"], f["note"]) for f in found] == [
         (item.id, "dismissed", "disputed: devin did not find it in piece 3, where src/gamma.py is"), (kept.id, "open", "")]

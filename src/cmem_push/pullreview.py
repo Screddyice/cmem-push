@@ -12,8 +12,8 @@ and never sets a status.
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, lessons,
-               parking, paths, pieces, proving, records, remembered, routing, steps, verdicts)
+from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, jury,
+               lessons, parking, paths, pieces, proving, records, remembered, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
@@ -71,7 +71,8 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
     with steps.step(args, opts.label + "diff"):
         start = _fetch(repo, pr)
         diff = paths.diff(repo, start, sha)
-        names = list(dict.fromkeys(item.path for item in paths.split_diff(diff)))
+        files = paths.split_diff(diff)
+        names = list(dict.fromkeys(item.path for item in files))
         result.diff_hash = changes.digest(diff)
         if not names:
             raise CmemError(f"PR #{number} changes nothing against {base}, so there is nothing to review", exit_code=2)
@@ -82,6 +83,11 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             result.reason = (f"the diff matches a secret pattern ({where}), so it was sent to no reviewer and "
                              "no scorer")
             _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)  # nobody else reads it either
+            return result
+        barred = paths.forbidden_gate(dict.fromkeys([*names, *(item.old_path for item in files)]), cfg.paths.forbidden)
+        if barred:  # a moved file is changed under its old name too
+            result.outcome, result.reason = "fail", "no model was asked: " + "; ".join(barred)
+            _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)
             return result
     mine = None if opts.force and not opts.every else remembered.last(slug, number, result.diff_hash)
     if mine and mine["blocking"] and history.settled(slug, number, mine["repeat_of"] or mine["sha"]):
@@ -156,8 +162,8 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
         result.routed_by = route.routed_by
     with steps.step(args, opts.label + "review") as step:
         with proving.Prover(run, cfg, repo, slug, number, sha, fork=bool(pr.get("isCrossRepository"))) as proof:
-            outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run),
-                                    proof.prove)
+            outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(args, result, run),
+                                    proof.prove, _misses(args, result))
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
         result.pieces, result.reused, result.piece_passes = outcome.pieces, outcome.reused, outcome.passes
         result.heads = parking.heads(slug, number, sha)
@@ -186,7 +192,7 @@ def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:
     elif opts.comment and not kept["posted"]:  # the same report is not posted twice
         with steps.step(args, opts.label + "comment"):
             gh.pr_comment(args.slug, result.number, body)
-        kept["posted"] = True
+        kept["posted"] = result.commented = True
 
 
 def _earlier(repo, slug, cfg, run, result, start, mine, labelled) -> tuple:
@@ -210,7 +216,7 @@ def _stands(mine, cfg) -> bool:
     return not (mine["parked"] and mine["posted"])
 
 
-def _recorder(slug, result, run):
+def _recorder(args, result, run):
     """Write each round to the ledger as it ends: one reviews row per review, one findings row per finding."""
     spent = [run.jev_cost]
 
@@ -218,7 +224,7 @@ def _recorder(slug, result, run):
         cost, spent[0] = (run.jev_cost - spent[0]) / max(len(current.parts), 1), run.jev_cost
         for part in current.parts:
             review = part.review
-            row = records.add_review(slug, result.number, result.sha, review.reviewer, current.number, review.model or "",
+            row = records.add_review(args.slug, result.number, result.sha, review.reviewer, current.number, review.model or "",
                                      result.routed_by, review.seconds, review.verdict, score=part.score, cost=cost,
                                      findings=[])
             ids = records.add_findings(row, [(item.severity, item.text) for item in part.items])
@@ -229,7 +235,18 @@ def _recorder(slug, result, run):
                 elif item.state:  # confirmed: open, with where its failing test is kept. unproven: open, with why
                     records.set_finding_outcome(ident, "open", item.test or f"{item.state}: {item.why}")
             result.records.setdefault("reviews", []).append(row)
+            args.detail.setdefault("reviews", []).append(row)
     return on_round
+
+
+def _misses(args, result):
+    """Write one reviews row, with an error and no findings, for each reviewer asked that gave no review."""
+    def on_miss(number, asked) -> None:
+        why = f"timed out: {asked['reason']}" if asked["outcome"] == jury.TIMED_OUT else asked["reason"] or "no answer"
+        row = records.add_review(args.slug, result.number, result.sha, asked["peer"], number, asked["model"] or "",
+                                 result.routed_by, asked["seconds"], error=why, findings=[])
+        args.detail.setdefault("reviews", []).append(row)
+    return on_miss
 
 
 def _sent(repo, cfg, start, sha, diff, result) -> str:

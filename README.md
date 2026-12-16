@@ -206,7 +206,10 @@ code.
   `bench` reads: `scheduled` (started by `CMEM_PUSH_SCHEDULED=1` or a GitHub schedule), `dry_run`
   (`--no-publish`), `nothing_to_do` (no review, split or posting was left to do), `skipped`,
   `timed_out`, `notes`, `jev_calls`, `jev_cost`, the bytes a reviewer was sent of each PR
-  (`diff_sizes`, and `diff_bytes` when it was one PR) and what came of each PR (`pulls`).
+  (`diff_sizes`, and `diff_bytes` when it was one PR) and what came of each PR (`pulls`). A reviewer
+  that was asked and gave no review has its own `reviews` row with an `error`, which starts
+  `timed out:` when it ran out of time, also when the whole review ended with no answer. Such a row
+  is listed in `reviews` with the others and never counts as a review of that head.
 - `--json` prints the outcome, score, rounds, findings with their ledger ids, the rule files used,
   lessons, and the models skipped or timed out.
 - Advisory mode (the actor has read or triage permission only): the review still runs, scores and
@@ -214,6 +217,10 @@ code.
   status. A permission that cannot be read is exit 3.
 - A diff that matches the secret pattern is sent to no reviewer and no scorer. The PR fails with
   the file and line named, and the hosted review is not asked for.
+- A PR that touches a file in `paths.forbidden`, under its old name or its new one, fails before any
+  model is asked. The report names the file, the rule and the reason the repo gave.
+  This answer and the one for a secret are worked out afresh each time, so they end when the rule or the
+  text is gone, and in advisory mode the report is posted once.
 - A contributor's head that is not in the checkout is fetched from the PR's branch, then from
   `pull/<number>/head`. A head that cannot be fetched is exit 3.
 - A new head is checked against what earlier reviews found (`src/cmem_push/history.py`). Each
@@ -376,8 +383,11 @@ them one at a time.
   file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
   not block.
 - A later round asks a different reviewer only about the pieces that did not pass.
+- A reviewer that gave no answer on one piece is asked last about the next, so a slow one costs its time
+  limit once and not once per piece.
 - Only what changed is reviewed again. A piece that passed is remembered by the same kind of
-  hash of its own lines, in the run row of the ledger (`pulls[].pieces`). On a new head, a piece
+  hash of its own lines, in the run row of the ledger (`pulls[].pieces`). A piece that did not pass
+  is kept there as 0, which forgets an older pass. On a new head, a piece
   with the same hash is kept with its score and not sent again, so a fix to one file sends one
   piece back, not all of them. The comment says which pieces were kept, and `--json` has `reused`.
   The memory is this machine's own ledger: a runner that starts with an empty one reviews every
@@ -396,7 +406,12 @@ the head with `commands.test` and a time limit of 15 minutes.
 |---|---|---|
 | `confirmed` | The new test fails, and the head's tests pass without it | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
-| `unproven` | No test command, no router, a timeout, or a head whose tests already fail | The finding blocks, as it would without a proof, and the report says why no proof was made |
+| `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+
+A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
+test has to fail under a name that is not among the failures without it, twice in a row. Anything less
+is `unproven`, so a blocking finding there is never dropped on a guess. `commands.setup`, when the repo
+sets it, runs in the work tree first. A link the model adds is not followed.
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
