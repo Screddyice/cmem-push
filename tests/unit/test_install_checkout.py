@@ -101,6 +101,33 @@ def test_a_source_that_is_not_this_tool_is_refused_and_its_clone_removed(git_rep
     assert not (home() / "staging" / "ledger.db").exists()
 
 
+def test_a_channel_branch_that_does_not_hold_the_tool_is_refused_and_its_clone_removed(tool_repo, capsys):
+    """The default branch has the tool, but the branch this channel follows does not (an old or empty staging)."""
+    tool_repo.git("checkout", "-q", "--orphan", "bare")
+    tool_repo.git("rm", "-q", "-r", "-f", ".")
+    tool_repo.commit("README.md", "nothing here yet\n", "an empty staging")
+    tool_repo.git("push", "-q", "-f", "origin", "HEAD:staging")
+    tool_repo.git("checkout", "-q", "main")
+    code, out = install(capsys, "--channel", "staging", "--source", tool_repo.url)
+    assert code == 2 and "staging" in out["error"] and "not a cmem-push checkout" in out["error"]
+    assert not (home() / "channels" / "staging").exists() and not (home() / "install.json").exists()
+    assert not (home() / "staging" / "ledger.db").exists()
+
+
+def test_an_update_that_would_take_the_tool_away_is_refused_and_the_checkout_stays(tool_repo, capsys):
+    _, first = install(capsys, "--channel", "staging", "--source", tool_repo.url)
+    tool_repo.git("fetch", "-q", "origin")
+    tool_repo.git("checkout", "-q", "--detach", "origin/staging")
+    tool_repo.git("rm", "-q", "src/cmem_push/__main__.py")
+    tool_repo.git("commit", "-q", "-m", "the tool moved away")
+    tool_repo.git("push", "-q", "origin", "HEAD:staging")
+    tool_repo.git("checkout", "-q", "main")
+    checkout = home() / "channels" / "staging"
+    code, out = install(capsys, "--channel", "staging")
+    assert code == 2 and "not a cmem-push checkout" in out["error"] and first["sha"][:8] in out["error"]
+    assert git(checkout, "rev-parse", "HEAD") == first["sha"] and (checkout / "src/cmem_push/__main__.py").is_file()
+
+
 def test_a_different_source_for_a_channel_that_is_installed_is_refused(tool_repo, capsys, tmp_path):
     install(capsys, "--channel", "staging", "--source", tool_repo.url)
     code, out = install(capsys, "--channel", "staging", "--source", tool_repo.origin)

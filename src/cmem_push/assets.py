@@ -15,3 +15,12 @@ def checkout() -> Path:
         if exc.exit_code != 2:  # git itself is missing or failed: blocked, not "no checkout"
             raise
     raise CmemError(f"this copy of cmem-push ({ROOT}) is not a git checkout of the tool", exit_code=2)
+
+
+def folder(name: str) -> Path:
+    """A folder that ships beside the code: skills, templates, recipes. A copy without it is blocked, exit 3."""
+    path = ROOT / name
+    if not path.is_dir():
+        raise CmemError(f"this copy of cmem-push has no {name} folder ({path}): install it again with "
+                        "`cmem-push install`")
+    return path
