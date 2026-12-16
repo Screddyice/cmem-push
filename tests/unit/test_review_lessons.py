@@ -77,6 +77,29 @@ def test_a_source_that_is_down_is_named_and_the_other_is_still_used(sources, sta
     assert found.to_dict()["down"] == found.down
 
 
+@pytest.mark.parametrize("result", [
+    {}, {"content": None}, {"content": []}, {"content": 5}, {"content": "[7] a lesson in the wrong place"},
+    {"content": [{"type": "image", "data": "aGk=", "mimeType": "image/png"}]},
+    {"content": [{"type": "text", "text": None}]}, {"content": [{"type": "text", "text": 7}]},
+    {"structuredContent": {"results": [{"id": 7, "lesson": "kept out of content"}]}},
+])
+def test_an_answer_that_holds_no_text_names_the_source_never_none_found(sources, result):
+    sources(corpus={"result": result}, mem={"text": "[9] still here"})
+    found = lessons.find("Title", ["a.py"])
+    assert [item["id"] for item in found.items] == ["claude-mem:9"]
+    assert found.down == ["corpus: answered with no text"]
+
+
+@pytest.mark.parametrize("text", [
+    json.dumps({"results": [{"id": 7, "note": "a key this code does not read"}]}), json.dumps([{"id": 7, "text": None}]),
+    "[7]\n[8] ",
+])
+def test_entries_with_no_lesson_text_to_read_name_the_source_never_none_found(sources, text):
+    sources(corpus={"text": text}, mem={"text": json.dumps({"results": []})})  # an empty list is a source that found nothing
+    found = lessons.find("Title", ["a.py"])
+    assert found.items == [] and found.down == ["corpus: answered with entries that hold no lesson text"]
+
+
 def test_a_source_that_is_not_set_up_or_cannot_start_is_named_never_none_found(sandbox, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_LESSONS_MEM", str(sandbox / "no-such-launcher"))
     found = lessons.find("Title", ["a.py"])
