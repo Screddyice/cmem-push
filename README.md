@@ -577,7 +577,78 @@ bare origin, and really merges there, so a test sees what a merge leaves behind.
 
 ### preflight
 
-_Not built yet._
+`cmem-push preflight` will check staging against production before a promotion and answer three
+questions: is the schema right, will the data migrate, and what could fail. It is being built in
+parts, and the command itself is not there yet. What exists so far:
+
+**Database files.** Every sqlite check reads a database through `engines/dbfile.py`.
+
+- A real database is only ever opened read-only. A copy of it is made with sqlite's backup API, which
+  also reads the rows still waiting in the write-ahead log. A plain file copy can miss them. A copy
+  never replaces a file that is already there.
+- Two databases are compared by what they are made of, not by their `CREATE` text: columns with their
+  type, default and keys, foreign keys, unique constraints, indexes, triggers and views. A table that
+  was changed with `ALTER TABLE` equals a freshly created one when it really is the same.
+- A missing or different table, column, key, index, trigger or view blocks. Columns in a different
+  order, or a `CREATE TABLE` text that differs while the columns and keys read the same (a changed
+  `CHECK`), is a warning.
+- Rows are counted per table, each table gets a content hash that ignores row order, and sqlite's
+  `integrity_check` and `foreign_key_check` are turned into plain sentences.
+
+**The migration set.** `engines/migrations.py` reads the migration files of a git ref: the `.sql`
+files directly in `database.migrations`. It reads git's own copy, so a file you have not committed
+changes nothing. Comparing production's set with the candidate's gives the pending migrations and
+blocks on three things:
+
+- a migration production already ran is missing from the candidate;
+- a migration production already ran was edited (put the change in a new migration);
+- a new migration sorts before one production already ran, so a tool that runs them in order would
+  skip it.
+
+Migrations run in the order of the number their name starts with (`9_a.sql` before `10_b.sql`), and
+names without a number run by name. When that order and plain name order disagree you get a warning
+to pad the numbers. A folder that is not there at a ref is told apart from a folder with no
+migrations, and a ref git does not know is an error (exit 3), never an empty set.
+
+**The sqlite rehearsal.** `engines/sqlite.py` tries the upgrade on scratch files before production
+gets it:
+
+1. A is production's database: its migrations run on an empty file, then the seed data is added.
+2. B is a copy of A. Foreign keys are switched on and the pending migrations run on it.
+3. C is built fresh from all of the candidate's migrations.
+
+It then blocks when:
+
+- a pending migration fails on the rows A holds (a unique index over duplicates, a `NOT NULL` column
+  with no default, a broken foreign key), or leaves a transaction open;
+- B does not match C;
+- a table has fewer rows in B than in A, or is gone. Name the table in `database.data_checks` when
+  that is meant;
+- `integrity_check` or `foreign_key_check` finds something in B that was not already in A. A problem
+  A already had is a warning, because promoting does not make it worse.
+
+A migration may not `ATTACH` another database file, so the SQL under rehearsal cannot reach outside
+the scratch folder. With no seed the migrations still run, but on empty tables: you get a warning and
+"will the data migrate?" is answered "not known". When production's own migrations or the seed
+cannot run, the rehearsal could not start and the result is exit 3, not a failed gate.
+
+**Real databases (sqlite).** When the rehearsal is given the production database, A is a copy of it
+instead of a seeded build, so the migrations meet the rows they will really meet. The copy is taken
+once, read-only, with the backup API, and the real file is never written to. A database URL is read
+as a file: a plain path, or `sqlite:` or `file:` in front of one (`sqlite:///var/data/app.db` is
+`/var/data/app.db`). A relative path is inside the repo. A URL for another kind of database is a
+config error (exit 2), and the URL itself is never printed.
+
+Two live checks come with it:
+
+- Production's live schema against what production's migrations build.
+- Staging's live schema against what the candidate's migrations build.
+
+Something the migrations define that the live database lacks, or has differently, blocks. Something
+only the live database has, such as the table a migration tool keeps its own records in, is a
+warning. Drift that production already had is reported once and is not blamed on the upgrade. A hand-made
+index that makes a new `CREATE INDEX IF NOT EXISTS` do nothing is caught, because the upgraded copy
+then differs from a fresh build. A live database that cannot be read is exit 3.
 
 ### promote
 
