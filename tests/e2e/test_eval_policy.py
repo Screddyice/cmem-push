@@ -45,7 +45,8 @@ def test_policy_recommends_an_order_a_pass_mark_and_a_size_limit_with_the_eviden
     assert reviewers["detail"]["grok"]["status"] == "not enough data" and reviewers["detail"]["devin"]["caught"] == 14
     marks = answer["threshold"]
     assert (marks["enough"], marks["defects"], marks["clean"]) == (True, 36, 18), "every reviewer's answers count"
-    assert marks["cuts"][0]["unsafe"] == 8 and marks["cuts"][5]["unsafe"] == 0 and marks["recommended"] == 0.75
+    assert marks["cuts"][0]["cut"] == 0.05 and marks["cuts"][9]["unsafe"] == 8 and marks["cuts"][14]["unsafe"] == 0
+    assert marks["recommended"] == 0.75
     assert marks["configured"]["cut"] == 0.8 and marks["configured"]["meets"] is True
     limit = answer["size_limit"]
     assert limit["recommended"] == 20000 and limit["stopped_at"]["up_to"] == 35000
@@ -68,6 +69,8 @@ def test_with_too_little_data_every_answer_says_so_with_the_count_it_has_and_nee
     assert code == 0, err
     assert answer["reviewers"] == {**answer["reviewers"], "enough": False, "order": None, "ranked": 0, "needed": 2}
     assert answer["threshold"]["recommended"] is None and answer["size_limit"]["recommended"] is None
+    assert answer["calibration"]["recommended"] is None and answer["calibration"]["cases"] == 15
+    assert "not enough data: 15 scored answers, 16 needed, so no review.calibration is recommended" in err
     for part in ("reviewer order: not enough data: 0 of the 2 ranked reviewers an order needs",
                  "devin", "not enough data: 15 of 16 cases",
                  "pass mark: not enough data: 10 blocking-defect answers and 5 clean answers, 16 of each needed",
@@ -79,6 +82,7 @@ def test_with_too_little_data_every_answer_says_so_with_the_count_it_has_and_nee
 def test_an_empty_ledger_and_a_cut_nobody_meets(policy):
     code, answer, err = policy()
     assert code == 0 and answer["reviewers"]["detail"] == {} and "no reviewer has been measured" in err
+    assert "calibration: not enough data: no review eval run is recorded" in err
     rows = answers("devin", caught=8, alarms=8) + answers("codex", caught=8, alarms=8)
     for row in rows:
         row["score"] = 0.99 if row["label"] == "defect" else 0.1
@@ -128,3 +132,23 @@ def test_no_later_round_and_no_resolution_are_not_enough_data(policy):
     assert code == 0 and answer["solvers"]["best"] is None and answer["rounds"]["2"]["verdict"] == "not enough data"
     assert "round 2: not enough data: 1 of 16 heads" in err
     assert "solvers: not enough data: no resolution with a solver is recorded" in err
+
+
+def test_policy_recommends_a_calibration_from_the_newest_eval_run_with_the_counts_behind_it(policy):
+    old = answers("devin", caught=0)
+    for row in old:
+        row["score"] = 0.95  # an older run that would say every high score is unsafe is not read
+    seed(old)
+    rows = answers("devin", caught=16, alarms=0) + answers("codex", caught=16, alarms=0, prefix="more")
+    seed(rows)
+    code, answer, err = policy("--json")
+    assert code == 0, err
+    found = answer["calibration"]
+    assert (found["cases"], found["enough"], found["configured"]) == (48, True, [])
+    at_05, = (row for row in found["rows"] if row["cut"] == 0.05)
+    assert (at_05["cases"], at_05["safe"]) == (48, 16) and found["rows"][-1]["share"] is None
+    assert found["recommended"] == [[0.05, 0.34], [0.35, 0.94]]
+    for part in ("calibration (eval run 2, 48 scored answers", "0.95     0      0     -, no case",
+                 'ready to paste: "calibration": [[0.05, 0.34], [0.35, 0.94]]',
+                 "configured review.calibration: none, so the raw score is what is compared"):
+        assert part in err, part

@@ -6,6 +6,8 @@ It reads the eval results, the live reviews and the review runs in the ledger. I
 config, never merges and never closes anything. With too little data an answer is "not enough
 data" with the count it has and the count it needs.
 """
+import json
+
 from .. import benchreview, cli, evalstats, ledger, policy, policymarks, records
 
 READ = 1_000_000  # more review runs than a ledger holds
@@ -26,16 +28,20 @@ def run(args) -> int:
     points = settings["review"]["calibration"]
     marks = policymarks.thresholds(settings["policy"], evalstats.latest(records.eval_results(suite="review")),
                                    settings["review"]["threshold"], points)
+    runs = records.eval_runs(suite="review")
+    calibrated = {**policymarks.calibration(settings["policy"], records.eval_results(run_id=runs[-1]["id"]) if runs else []),
+                  "eval_run": runs[-1]["id"] if runs else None, "configured": points}
     sizes = benchreview.by_size(records.reviews(repo), ledger.recent_runs(READ, command="review", repo=repo))
     limit = {**policymarks.size_limit(settings["policy"], sizes["sizes"]),
              "configured": {key: settings["limits"][key] for key in ("diff_bytes", "piece_bytes")}}
     mark = settings["review"]["threshold"]
     later = policymarks.rounds(settings["policy"], benchreview.round_payoff(records.reviews(repo), mark, points))
     solvers = policymarks.solvers(settings["policy"], records.resolutions())
-    data = {"repo": repo, "changes": "nothing", "reviewers": reviewers, "threshold": marks, "size_limit": limit,
+    data = {"repo": repo, "changes": "nothing", "reviewers": reviewers, "threshold": marks, "calibration": calibrated,
+            "size_limit": limit,
             "rounds": later, "solvers": solvers}
     lines = [f"{repo}: what the measurements recommend. Nothing is changed.", "", *_order(reviewers), "",
-             *_marks(marks, settings["policy"]), "", *_limit(limit), "", *_rounds(later, mark), "", *_solvers(solvers)]
+             *_marks(marks, settings["policy"]), "", *_calibration(calibrated), "", *_limit(limit), "", *_rounds(later, mark), "", *_solvers(solvers)]
     cli.emit(args, data, "\n".join(lines))
     return 0
 
@@ -78,6 +84,27 @@ def _marks(marks: dict, settings: dict) -> list[str]:
     lines.append(f"  configured pass mark {now['cut']:.2f}: unsafe passes {_of(now['unsafe'], marks['defects'])}, clean "
                  f"blocked {_of(now['clean_blocked'], marks['clean'])}" + ("" if now["meets"] else "; over a limit"))
     return lines
+
+
+def _calibration(found: dict) -> list[str]:
+    now = ("  configured review.calibration: " + json.dumps(found["configured"]) if found["configured"] else
+           "  configured review.calibration: none, so the raw score is what is compared")
+    if found["eval_run"] is None:
+        return ["calibration: not enough data: no review eval run is recorded; run `cmem-push eval review`", now]
+    lines = [f"calibration (eval run {found['eval_run']}, {found['cases']} scored answers; a case is safe when it is "
+             "clean or a minor defect)", "  raw cut  cases  safe  share safe, (safe + 1) / (cases + 2)"]
+    lines += [f"  {row['cut']:.2f}     {row['cases']:<5}  {row['safe']:<4}  "
+              + ("-, no case" if row["share"] is None else f"{row['share']:.2f}") for row in found["rows"]]
+    if not found["enough"]:
+        lines.append(f"  not enough data: {found['cases']} scored answers, {found['needed']} needed, so no "
+                     "review.calibration is recommended")
+    elif found["recommended"] is None:
+        lines.append("  no cut has a case, so no review.calibration is recommended")
+    else:
+        lines += ["  ready to paste: " + json.dumps({"calibration": found["recommended"]})[1:-1],
+                  "  each point is no higher than any share at a higher cut, rounded down, so none says more than "
+                  "its rows show"]
+    return lines + [now]
 
 
 def _limit(limit: dict) -> list[str]:

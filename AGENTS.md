@@ -750,11 +750,18 @@ never merges and never closes anything.
    (hits + 1) / (cases + 2). A reviewer needs `policy.min_cases` (16) scored cases to be ranked,
    and one whose error rate is over `policy.max_error_rate` (0.30) is not ranked at all.
 2. Threshold. An unsafe pass is a `blocking` defect case that would have merged: a score at or
-   over the cut and no blocking finding. For each cut from 0.50 to 0.95 it prints the unsafe-pass
+   over the cut and no blocking finding. For each cut from 0.05 to 0.95 (the measured separation sits
+   below 0.50) it prints the unsafe-pass
    share and the share of clean cases that would have been blocked. It recommends the lowest cut
    whose unsafe-pass share is at or under `policy.max_unsafe_pass` (0.10) and whose clean-blocked
    share is at or under `policy.max_clean_blocked` (0.25), beside what the configured threshold
    does on the same data. When no cut meets both it says so and recommends none.
+   Calibration. From the newest review eval run's scored cases, for each raw cut from 0.05 to 0.95 in
+   steps of 0.05: the cases at or over the cut, how many are safe (labelled clean, or a defect of
+   severity minor), and the smoothed share (safe + 1) / (cases + 2), never a share for a cut with no
+   case. It prints a ready-to-paste `review.calibration` from the rows where the share changes, each
+   point capped by the shares at higher cuts so the list never rises past what was measured, and with
+   fewer than `policy.min_cases` cases it says so and recommends none.
 3. Extra rounds and solvers: whether rounds two and three pay for themselves, and which model's
    resolutions verify most often.
 

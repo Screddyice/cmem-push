@@ -1448,6 +1448,15 @@ pass mark
   recommended pass mark: 0.75, the lowest cut with unsafe passes at or under 10% and clean cases blocked at or under 25%
   configured pass mark 0.80: unsafe passes 0/36 (0%), clean blocked 4/18 (22%)
 
+calibration (eval run 2, 48 scored answers; a case is safe when it is clean or a minor defect)
+  raw cut  cases  safe  share safe, (safe + 1) / (cases + 2)
+  0.05     48     16    0.34
+  0.35     16     16    0.94
+  0.95     0      0     -, no case
+  ready to paste: "calibration": [[0.05, 0.34], [0.35, 0.94]]
+  each point is no higher than any share at a higher cut, rounded down, so none says more than its rows show
+  configured review.calibration: none, so the raw score is what is compared
+
 recommended size limit: 20,000 bytes, the largest size at which at least 90% of the asks were answered
   stopped at up to 35,000 bytes: 10 of 14 asks answered (71%)
   configured: limits.diff_bytes 35,000, limits.piece_bytes 28,000
@@ -1461,13 +1470,21 @@ solvers: swe-2 verifies most often
   opus      not enough data: 1 of 16 attempts (1 verified)
 ```
 
-- Pass mark. The table covers every cut from 0.50 to 0.95 on the newest eval answers of all
-  reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
+- Pass mark. The table covers every cut from 0.05 to 0.95 (the measured separation between defects
+  and correct changes sits under 0.50) on the newest eval answers of all reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
   cut and no blocking finding. A clean case is blocked by a blocking finding or by a score under the
   cut. The recommendation is the lowest cut whose unsafe-pass share is at or under
   `policy.max_unsafe_pass` (0.10) and whose clean-blocked share is at or under
   `policy.max_clean_blocked` (0.25). When no cut meets both, it says so and recommends none. It needs
-  `policy.min_cases` (16) scored answers of each kind.
+  `policy.min_cases` (16) scored answers of each kind. With `review.calibration` set, the configured
+  pass mark is held against the probability, as `review` holds it.
+- Calibration. From the scored answers of the newest `review` eval run, for every raw cut from 0.05
+  to 0.95: how many cases scored at or over it, how many of those were safe to merge (labelled clean,
+  or a defect of severity minor), and the smoothed share (safe + 1) / (cases + 2). A cut with no case
+  shows no share. The ready-to-paste `review.calibration` is built from the rows where the share
+  changes, each point lowered to the smallest share at any higher cut and rounded down, so no point
+  says more than its rows show and the list always passes the config check. With fewer than
+  `policy.min_cases` (16) scored answers it prints the table and says no calibration is recommended.
 - Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
   in which at least 9 asks in 10 were answered. If even the largest diffs were answered, it says no
