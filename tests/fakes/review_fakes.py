@@ -6,14 +6,18 @@ scene
     The work tree is on the branch feat/retry, cut from origin/staging, and CMEM_PUSH_ACTOR is octo, an
     admin. scene.head(name, content) commits a file, pushes the branch and makes that commit the head
     of PR 7 for the fake gh, with its statuses and check runs; call it again for a new head. scene.at()
-    does the same for the commit that is checked out.
+    does the same for the commit that is checked out. scene.pull(view) adds one more pull request: a call
+    about one that was not added, or a status on a commit that does not exist, fails.
     scene.statuses() are the statuses the command set, scene.comments() the comment bodies it posted.
 """
+import re
+
 import pytest
 
 CHECKS = {"total_count": 1, "check_runs": [{"name": "ci", "status": "completed", "conclusion": "success"}]}
 NO_THREADS = {"data": {"repository": {"pullRequest": {"reviewThreads": {
     "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
+NO_EVENTS = {"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": []}}}}}
 
 
 class Scene:
@@ -23,11 +27,9 @@ class Scene:
         self.repo, self.gh, self.sha = repo, gh, None
         repo.git("checkout", "-q", "-b", self.branch, f"origin/{self.base}")
         gh.rule(r"^api repos/acme/widget/collaborators/octo/permission", {"permission": "admin"})
-        gh.rule(r"^api repos/acme/widget/statuses/[0-9a-f]{40} --method POST", {})
-        gh.rule(r"^pr comment ", "")
-        gh.rule(r"^api repos/acme/widget/commits/[0-9a-f]{40}/statuses", [])  # a commit with no status, or not known
-        gh.rule(r"(?s)^api graphql .*timelineItems", {"data": {"repository": {"pullRequest": {"timelineItems": {
-            "nodes": []}}}}})
+        # The work tree, not origin: some tests leave the head out of origin on purpose.
+        gh.rule(r"^api repos/acme/widget/statuses/[0-9a-f]{40} --method POST", {}, commits=repo.path)
+        gh.rule(r"^api repos/acme/widget/commits/[0-9a-f]{40}/statuses", [])  # as GitHub: also for a commit it does not know
 
     def head(self, name="app.py", content="print('a')\n", **more):
         self.repo.commit(name, content, f"change {name}")
@@ -42,11 +44,18 @@ class Scene:
                 "url": f"https://example.test/{self.slug}/pull/{self.number}", "isDraft": False,
                 "author": {"login": "octo"}, "baseRefName": self.base, "headRefName": self.branch,
                 "headRefOid": self.sha, "labels": [], "isCrossRepository": False, **pr}
-        self.gh.rule(r"^pr view ", view, first=True)
-        self.gh.rule(rf"^api repos/acme/widget/commits/{self.sha}/statuses", list(statuses), first=True)
-        self.gh.rule(rf"^api repos/acme/widget/commits/{self.sha}/check-runs", checks, first=True)
-        self.gh.rule(r"(?s)^api graphql .*reviewThreads", threads, first=True)
+        self.pull(view, statuses, checks, threads)
         return self.sha
+
+    def pull(self, view, statuses=(), checks=CHECKS, threads=NO_THREADS):
+        """The fake gh's answers about one pull request, asked for by its number or its branch."""
+        number, sha, rule = view["number"], view["headRefOid"], self.gh.rule
+        rule(rf"^pr view ({number}|{re.escape(view['headRefName'])}) --repo {self.slug} ", view, first=True)
+        rule(rf"^api repos/{self.slug}/commits/{sha}/statuses", list(statuses), first=True)
+        rule(rf"^api repos/{self.slug}/commits/{sha}/check-runs", checks, first=True)
+        rule(rf"(?s)^api graphql .*reviewThreads.* number={number}( |$)", threads, first=True)
+        rule(rf"(?s)^api graphql .*timelineItems.* number={number}( |$)", NO_EVENTS)  # not first: a test's own answer stays
+        rule(rf"^pr comment {number} --repo {self.slug} ", "")
 
     def statuses(self):
         found = []

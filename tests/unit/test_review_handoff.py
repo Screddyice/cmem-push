@@ -161,12 +161,11 @@ def part(scene, number, base):
     repo.git("checkout", "-q", "-b", branch, base)
     sha = repo.commit(f"part{number}.py", "x = 1\n")
     repo.git("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
-    scene.gh.rule(rf"^pr view {number} ", {
+    scene.pull({
         "number": number, "title": f"Fix retries (part {number - 20} of 2)", "body": "", "state": "OPEN", "url": "",
         "isDraft": number > 21, "author": {"login": "octo"}, "baseRefName": base.removeprefix("origin/"),
-        "headRefName": branch, "headRefOid": sha, "labels": [], "isCrossRepository": False}, first=True)
-    scene.gh.rule(rf"^api repos/acme/widget/commits/{sha}/statuses", [], first=True)
-    scene.gh.rule(rf"^api repos/acme/widget/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []}, first=True)
+        "headRefName": branch, "headRefOid": sha, "labels": [], "isCrossRepository": False},
+        checks={"total_count": 0, "check_runs": []})
     return sha
 
 

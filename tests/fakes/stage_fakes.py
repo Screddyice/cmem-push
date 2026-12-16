@@ -3,7 +3,8 @@
     from fakes.stage_fakes import hub  # noqa: F401
 
 hub points CMEM_PUSH_GH at tests/fakes/stage_hub and gives it a state file. It builds on git_repo:
-hub.repo is that repo, and the fake reads heads from its bare origin and really merges there.
+hub.repo is that repo, and the fake reads heads from its bare origin and really merges there. A repo,
+commit, pull request or issue it does not have is refused, as GitHub does.
 
 hub.open(number, files=None, base="staging", head=None, author="octo", review=("success", "boss"),
          checks=GREEN, **over) -> sha
@@ -37,8 +38,8 @@ RED = [{"name": "tests", "status": "completed", "conclusion": "failure"}]
 class Hub:
     def __init__(self, path: Path, repo):
         self.path, self.repo = path, repo
-        self._write({"origin": str(repo.origin), "user": "ci", "permissions": {"boss": "admin", "ci": "write"},
-                     "prs": {}, "checks": {}, "statuses": {}, "default_checks": GREEN})
+        self._write({"origin": str(repo.origin), "slug": repo.slug, "user": "ci",
+                     "permissions": {"boss": "admin", "ci": "write"}, "prs": {}, "checks": {}, "statuses": {}, "default_checks": GREEN})
 
     def state(self) -> dict:
         return json.loads(self.path.read_text())

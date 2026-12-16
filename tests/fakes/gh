@@ -3,11 +3,14 @@
 
 State file (JSON, path in CMEM_PUSH_FAKE_GH_STATE):
     {"rules": [{"match": "<regex searched in the argv joined by spaces>",
-                "stdout": "<text, or any JSON value>", "stderr": "", "code": 0, "times": 2}]}
+                "stdout": "<text, or any JSON value>", "stderr": "", "code": 0, "times": 2,
+                "commits": "<path of a git repo>"}]}
 
 The first rule that matches and is still live answers the call. A rule with "times": N answers
 only its first N matches; after that the next matching rule answers, so one call can answer
-differently later. Every call is appended to a JSONL log (CMEM_PUSH_FAKE_GH_LOG, default
+differently later. A rule with "commits" answers only for a commit that repo has; for any other it
+refuses as GitHub does, so a call about the wrong commit does not read as one with nothing on it.
+Every call is appended to a JSONL log (CMEM_PUSH_FAKE_GH_LOG, default
 <state file>.log) as {"argv", "joined", "stdin", "rule", "code"}. A call no rule matches exits 1
 with "fake gh: no rule matches" on stderr.
 """
@@ -15,7 +18,15 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
+
+
+def unknown_commit(joined, repo) -> str:
+    """What GitHub says when the call names a commit that repo does not have, or ""."""
+    sha = re.search(r"/(?:commits|statuses)/([0-9a-f]+)", joined)[1]
+    known = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
+    return f"gh: No commit found for SHA: {sha} (HTTP 422)\n" if known.returncode else ""
 
 
 def main() -> int:
@@ -41,6 +52,9 @@ def main() -> int:
         fh.seek(0)
         json.dump(state, fh, indent=1)
         fh.truncate()
+        refused = unknown_commit(joined, rule["commits"]) if rule.get("commits") else ""
+        if refused:
+            rule = {"stderr": refused, "code": 1}
         code = rule.get("code", 0) if hit is not None else 1
         log_path = os.environ.get("CMEM_PUSH_FAKE_GH_LOG") or state_path + ".log"
         with open(log_path, "a", encoding="utf-8") as log:

@@ -11,7 +11,9 @@ and fake gh answers that describe them.
         pr_world.publish()                                                 # writes the gh rules
 
 pr() branches from origin/<base>, pushes the head as refs/pull/<n>/head and as the branch pr-<n>,
-and returns the PR as gh would describe it. publish() may be called again after a change. The
+and returns the PR as gh would describe it. A commit the origin has and nobody set checks for has no
+checks yet; one it does not have is refused, as GitHub does.
+publish() may be called again after a change. The
 signed-in account is "maint", an admin, unless publish(permission=...) says otherwise.
 """
 import json
@@ -78,10 +80,11 @@ class PrWorld:
             self._checks.setdefault(pr["headRefOid"], [{"name": "test", "status": "completed", "conclusion": "success"}])
         for sha, runs in self._checks.items():
             rules.append((rf"^api repos/{slug}/commits/{sha}/check-runs", {"total_count": len(runs), "check_runs": runs}))
-        rules.append((rf"^api repos/{slug}/commits/[0-9a-f]+/check-runs", {"total_count": 0, "check_runs": []}))
         state = json.loads(gh.state.read_text())
         state["rules"] += [{"match": match, "stdout": out, "stderr": "", "code": 0, "times": None, "world": True}
                            for match, out in rules]
+        state["rules"].append({"match": rf"^api repos/{slug}/commits/[0-9a-f]+/check-runs", "world": True,
+                               "stdout": {"total_count": 0, "check_runs": []}, "commits": str(self.repo.origin)})
         gh.state.write_text(json.dumps(state))
 
 
