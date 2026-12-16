@@ -263,8 +263,8 @@ class Size:
 def _git(repo, *args, input: bytes = b"") -> bytes:
     """git with bytes out, so a diff is measured as it is: no newline or encoding changes."""
     try:
-        done = subprocess.run(["git", "-c", "core.quotePath=true", *args], cwd=repo, input=input,
-                              capture_output=True)
+        done = subprocess.run(["git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", *args],
+                              cwd=repo, input=input, capture_output=True)
     except OSError as exc:
         raise gitio.GitError(f"cannot run git: {exc}") from None
     if done.returncode:

@@ -352,6 +352,36 @@ def test_measure_counts_what_a_reviewer_reads_and_says_what_it_left_out(change):
     assert size.to_dict()["files"] == 3
 
 
+@pytest.fixture
+def hunks(git_repo):
+    """One file changed in three places: two near enough to share a hunk, one far enough for its own."""
+    lines = [f"line {n}\n" if n % 7 else "\n" for n in range(60)]
+    base = git_repo.commit("src/long.py", "".join(lines))
+    for at in (5, 10, 40):
+        lines[at] = f"changed {at}\n"
+    return git_repo, base, git_repo.commit("src/long.py", "".join(lines))
+
+
+def test_measure_of_a_file_with_several_hunks_is_the_plain_unified_3_diff(hunks):
+    repo, base, head = hunks
+    text = paths.diff(repo.path, base, head)
+    assert len(paths.split_diff(text)[0].hunks) == 2  # the pinned flags fuse and split hunks as plain git does
+    assert paths.measure(repo.path, base, head).bytes == _wc(repo.path, base, head) == len(text.encode())
+    assert [number for _, number, _ in paths.added_lines(text)] == [6, 11, 41]
+
+
+def test_the_diff_is_the_same_whatever_the_persons_git_config_says(hunks, change, sandbox):
+    before = [paths.diff(repo.path, base, head) for repo, base, head in (hunks, change)]
+    sizes = [paths.measure(repo.path, base, head) for repo, base, head in (hunks, change)]
+    with (sandbox / ".gitconfig").open("a") as config:
+        config.write("[diff]\n\tinterHunkContext = 9\n\tcontext = 1\n\tnoprefix = true\n\talgorithm = patience\n"
+                     "\trenames = false\n\tmnemonicPrefix = true\n\tsuppressBlankEmpty = true\n"
+                     "\texternal = /usr/bin/false\n\trelative = true\n\tindentHeuristic = false\n"
+                     "[color]\n\tui = always\n\tdiff = always\n[core]\n\tquotePath = false\n")
+    assert [paths.diff(repo.path, base, head) for repo, base, head in (hunks, change)] == before
+    assert [paths.measure(repo.path, base, head) for repo, base, head in (hunks, change)] == sizes
+
+
 def test_measure_of_no_change_is_zero(change):
     repo, _, head = change
     assert paths.measure(repo.path, head, head) == paths.Size(bytes=0, files=0)
