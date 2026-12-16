@@ -1,16 +1,42 @@
 """What stage reads about an open pull request, and the reasons it may not land yet."""
 import os
+import re
 import time
 
-from . import gh, records
+from . import gh, opening, records
 
-REVIEW, STAGING, PREFLIGHT, INTEGRATION = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
-                                                                           "integration"))
+REVIEW, STAGING, PREFLIGHT, INTEGRATION, SIZE = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
+                                                                                 "integration", "size"))
+CI_CONTEXTS = (STAGING, PREFLIGHT, SIZE)  # what CI sets; stage.ci_account is trusted for these and nothing else
 HOLD, PARKED = "hold", "parked"
 _PARKED_NOTE = "parked: "  # review puts this in front of the reason, in its ledger note and in its status
-PR_FIELDS = "number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository"
+PR_FIELDS = ("number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository,"
+             "body")
+OWN_FIELDS = "isDraft,headRefName,isCrossRepository,body"  # what split_draft reads
+STAYS_DRAFT = "stays a draft: stage marks it ready for review only when nothing else holds it"
+_PART = re.compile(r".-part-([1-9][0-9]*)$")  # how `pr --split` names a part's branch: <branch>-part-<k>
 GREEN = ("success", "neutral", "skipped")  # check-run conclusions that are not a failure
 ASKS, WAIT = 3, 3.0  # how often an unknown "mergeable" is asked again, and the seconds between two asks
+
+
+def split_draft(pr) -> bool:
+    """Whether this pull request (gh's fields, OWN_FIELDS at least) is a draft only because `pr --split`
+    opened it as a later part of a stack, so stage may mark it ready once it is otherwise ready.
+
+    `pr --split` names a part's branch <branch>-part-<k>, opens it from this repo with its own
+    description block, and makes every part after the first a draft. A fork's branch is never one of
+    ours, a part 1 is a draft only when a person asked for one, and a draft a person opened has no
+    description block of ours: all of those stay drafts."""
+    part = _PART.search(pr.get("headRefName") or "")
+    return bool(pr.get("isDraft") and not pr.get("isCrossRepository") and part and int(part[1]) >= 2
+                and opening.START in (pr.get("body") or ""))
+
+
+def owned(pr) -> bool:
+    """Whether this pull request (OWN_FIELDS at least) is on a branch this tool may finish on its own: a
+    branch of this repo that is not a draft a person is still working on. A later part of our own split
+    is a draft and still counts. `resolve --all --own` and the hourly run both choose with this."""
+    return not pr.get("isCrossRepository") and (not pr.get("isDraft") or split_draft(pr))
 
 
 def scheduled() -> bool:
@@ -19,18 +45,25 @@ def scheduled() -> bool:
 
 
 class Trust:
-    """Whether a status set by this account counts: an admin on the repo, or a login listed in
-    review.trusted_reviewers. Anyone with write access can post a status, so the name alone proves nothing.
+    """Whether a status of this context set by this account counts: an admin on the repo, or a login listed
+    in review.trusted_reviewers. Anyone with write access can post a status, so the name alone proves nothing.
     Calling it gives True, False, or None when GitHub would not say (it refuses the question to an
-    account without push access, which is who runs a dry run on someone else's repo)."""
+    account without push access, which is who runs a dry run on someone else's repo).
 
-    def __init__(self, slug, listed=()):
+    ci_account (stage.ci_account) is the account CI runs as. Its statuses count for CI_CONTEXTS and never
+    for any other context, whatever else is true of it: a workflow anyone with write access can run must
+    not be able to pass a review. "" trusts nobody extra. login is the creator GitHub reports."""
+
+    def __init__(self, slug, listed=(), ci_account=""):
         self.slug, self.known = slug, {str(login).lower(): True for login in listed}
+        self.ci = str(ci_account or "").strip().lower()
 
-    def __call__(self, login):
-        key = str(login or "").lower()
+    def __call__(self, login, context=None):
+        key = str(login or "").strip().lower()
         if not key:
             return False
+        if self.ci and key == self.ci:
+            return context in CI_CONTEXTS
         if key not in self.known:
             try:
                 self.known[key] = gh.permission(self.slug, login) == "admin"
@@ -76,7 +109,7 @@ def verdict(statuses, context, trust) -> dict:
     for status in statuses:
         if status["context"] != context:
             continue
-        trusted = trust(status["creator"])
+        trusted = trust(status["creator"], context)
         if trusted:
             return {**found, "state": status["state"], "creator": status["creator"],
                     "description": status["description"]}
@@ -98,15 +131,15 @@ def pr_of(slug, sha: str) -> int | None:
 
 def look(slug, pr, trust, sleep=time.sleep) -> dict:
     """One open PR (an entry of gh.pr_list with PR_FIELDS) with what stage needs to decide about it.
-    A draft is not asked about any further: checks and review stay None."""
+    A draft is not asked about any further, checks and review staying None, unless it is ours."""
     with gh._shape("an open pull request"):
         facts = {"number": pr["number"], "title": pr["title"], "url": pr.get("url") or "",
                  "author": (pr.get("author") or {}).get("login") or "", "draft": bool(pr["isDraft"]),
                  "labels": [label["name"] for label in pr["labels"]], "base": pr["baseRefName"],
                  "head": pr["headRefName"], "sha": pr["headRefOid"], "fork": bool(pr.get("isCrossRepository")),
                  "mergeable": pr["mergeable"], "checks": None, "review": None,
-                 "preflight": None}
-    if facts["draft"]:
+                 "preflight": None, "ours": split_draft(pr)}
+    if facts["draft"] and not facts["ours"]:
         return facts
     statuses = gh.statuses(slug, facts["sha"])
     facts["review"], facts["preflight"] = verdict(statuses, REVIEW, trust), verdict(statuses, PREFLIGHT, trust)
@@ -174,8 +207,9 @@ def _status_reasons(found: dict, context: str, sha: str) -> list[str]:
 
 
 def why_not(facts: dict, base: str) -> list[str]:
-    """Every reason this PR cannot land on base now, in plain words. An empty list means it is ready."""
-    if facts["draft"]:
+    """Every reason this PR cannot land on base now, in plain words. An empty list means it is ready.
+    A draft of ours with no other reason is ready: stage marks it ready for review just before it lands."""
+    if facts["draft"] and not facts.get("ours"):
         return ["is a draft"]
     labels, sha, reasons = {label.lower() for label in facts["labels"]}, facts["sha"][:8], []
     if HOLD in labels:
@@ -188,7 +222,8 @@ def why_not(facts: dict, base: str) -> list[str]:
         reasons.append(f"conflicts with {base}: left for resolve")
     elif facts["mergeable"] != "MERGEABLE":
         reasons.append(f"GitHub has not said whether it can be merged (asked {ASKS} more times)")
-    return reasons + check_reasons(facts["checks"], sha) + _status_reasons(facts["review"], REVIEW, sha)
+    reasons += check_reasons(facts["checks"], sha) + _status_reasons(facts["review"], REVIEW, sha)
+    return reasons + [STAYS_DRAFT] if facts["draft"] and reasons else reasons
 
 
 def check_reasons(found: dict, sha: str) -> list[str]:

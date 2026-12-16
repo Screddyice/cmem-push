@@ -33,16 +33,19 @@ def test_it_writes_what_it_detected_and_the_three_workflows(git_repo, capsys):
     assert files(git_repo) == written and set(out["written"]) == written and out["kept"] == []
     saved = json.loads((git_repo.path / ".cmem-push.json").read_text())
     assert saved == out["config"] == {"production": "main",
-                                      "commands": {"lint": "ruff check .", "test": "python3 -m pytest -q"}}
+                                      "commands": {"lint": "ruff check .", "test": "python3 -m pytest -q"},
+                                      "stage": {"ci_account": "github-actions[bot]"}}, "the workflows' own statuses count"
     assert out["not_found"] == ["e2e"], "a command that was not found is not written as an empty one"
     loaded = config.load(git_repo.path)  # the file it wrote is one the tool accepts
     assert loaded.base == "staging" and loaded.commands.test == "python3 -m pytest -q"
+    assert loaded.stage.ci_account == "github-actions[bot]"
     assert git_repo.git("log", "--oneline").count("\n") == 1, "init never commits"
 
 
 def test_the_base_is_left_to_detection_so_adding_staging_later_needs_no_edit(git_repo, capsys):
     code, out = init(capsys, git_repo, "--no-workflows")
     assert code == 0 and out["config"] == {"production": "main"} and out["not_found"] == ["lint", "test", "e2e"]
+    assert "stage" not in out["config"], "no workflow writes a status, so no CI account is trusted"
     assert files(git_repo) == {".cmem-push.json"}
     assert out["branches"]["base"] == "staging" and "base" not in out["config"]
 

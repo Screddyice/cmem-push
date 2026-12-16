@@ -30,7 +30,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import CmemError, config, gh, gitio, modes, paths, records
+from . import CmemError, config, gh, gitio, modes, paths, records, staging
 
 SCHEDULED = "CMEM_PUSH_SCHEDULED"  # "1" in everything a schedule started
 QUIET = {SCHEDULED: "1", "LLMJURY_CROSS_REVIEW": "off"}
@@ -157,12 +157,13 @@ def needs(slug, cfg, pull) -> str:
 
 
 def resolve(slug, cfg, held) -> int:
-    """`resolve --push` on each pull request from a branch of this repo that needs it. A contributor's
-    branch and a draft are left alone."""
+    """`resolve --push` on each pull request that needs it and that `resolve --all --own` would take
+    (staging.owned). A contributor's branch and a person's draft are left alone. One PR at a time, so
+    each gets its own time limit and one turn per head."""
     worst, began = 0, now()
-    for pull in sorted(gh.pr_list(slug, base=cfg.base, fields="number,isDraft,isCrossRepository,headRefOid,mergeable"),
-                       key=lambda found: found["number"]):
-        if pull["isCrossRepository"] or pull["isDraft"]:
+    fields = f"number,headRefOid,mergeable,{staging.OWN_FIELDS}"
+    for pull in sorted(gh.pr_list(slug, base=cfg.base, fields=fields), key=lambda found: found["number"]):
+        if not staging.owned(pull):
             continue
         number, why = pull["number"], needs(slug, cfg, pull)
         if not why:

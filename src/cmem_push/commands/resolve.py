@@ -1,7 +1,7 @@
 """resolve: finish a PR that cannot land as it is, in a worktree of its own head. Without --push the
 result stays in that worktree and the report says what would be pushed. --push (full mode only) puts
 new commits on top of the author's and tells the PR once."""
-from .. import CmemError, cli, config, gh, gitio, jury, modes, paths, records, router, steps
+from .. import CmemError, cli, config, gh, gitio, jury, modes, paths, records, router, staging, steps
 from .. import resolve_instructions, resolve_loop, resolve_push, resolve_tree, triage_facts, triage_landed, triage_verdict
 
 FIELDS = triage_facts.FIELDS + ",headRepository"
@@ -13,6 +13,8 @@ def register(subparsers):
     parser = subparsers.add_parser("resolve", help="finish a PR that cannot land as it is, on its own branch")
     parser.add_argument("--pr", type=int, metavar="N", help="work on this PR")
     parser.add_argument("--all", action="store_true", help="work on every open PR that cannot land as it is")
+    parser.add_argument("--own", action="store_true",
+                        help="with --all: only PRs from a branch of this repo that are not a person's draft")
     parser.add_argument("--push", action="store_true", help="push the result and comment once (needs write access)")
     parser.add_argument("--instructions", action="store_true",
                         help="check the agent instruction files against each other and the repo")
@@ -87,8 +89,9 @@ def run(args) -> int:
     cfg, slug, repo = args.config, args.slug, args.repo
     if sum(map(bool, (args.pr, args.all, args.instructions))) != 1:
         raise CmemError("resolve takes --pr N, --all or --instructions, one of them", exit_code=2)
-    if args.open_pr and not args.instructions or args.push and args.instructions:
-        raise CmemError("--open-pr goes with --instructions, and --push with --pr or --all", exit_code=2)
+    if args.open_pr and not args.instructions or args.push and args.instructions or args.own and not args.all:
+        raise CmemError("--open-pr goes with --instructions, --push with --pr or --all, and --own with --all",
+                        exit_code=2)
     if args.instructions:
         with steps.step(args, "instructions"):
             data, text = resolve_instructions.run(repo, slug, cfg, args.open_pr)
@@ -116,6 +119,10 @@ def run(args) -> int:
             failed = {"pr": int(pr["number"]), "head": pr.get("headRefOid"), "state": "error"}
             if down:
                 rows.append({**failed, "reason": f"not tried: {down}"})
+                continue
+            if args.own and not staging.owned(pr):
+                rows.append({**failed, "state": "skipped", "reason": "not one of ours (a fork's branch or a "
+                             "person's draft): --own leaves it alone"})
                 continue
             try:
                 row, job = _one(repo, slug, cfg, pr, rules, always=bool(args.pr))
