@@ -66,7 +66,7 @@ src/cmem_push/
   ledger.py         sqlite run ledger with numbered migrations
   report.py         Report dataclass shared by gates
   jev.py            JEV stdio client: decide(text, questions, context=None) -> answers | None
-  jury.py           reviewers through the LLM Jury module, with a built-in Devin fallback. The jury
+  jury.py           reviewers through the LLM Jury module (no jury on the machine is exit 3). The jury
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
                     over stdin and stdout; it never imports the jury in-process
   migrations/       NNNN_name.sql for the ledger
@@ -147,7 +147,10 @@ keeps per-run state in module globals), with a 200 second limit, and skips a rev
 lists as in an outage. The reviewer descriptions JEV chooses between come from `review.reviewers`
 in the config (defaults ship in the code), not from text inside the jury. The jury accepts an
 approval only with an empty findings list, so the review instructions must say: any finding, even
-a minor one, means `changes_requested`.
+a minor one, means `changes_requested`. The bridge may also read one optional fifth name, the
+jury's `FAILURE` note, for the reason an ask failed: it clears the note before asking, accepts
+only a string, and treats a missing note as a plain failure. Without it a usage-limit error and a
+broken reply look the same and the skip rule cannot work.
 
 Repo rules, threads already on the PR, past lessons, the reviewer order and the records each round
 writes are in "`review` in version 2" below. They are part of `review` in every repo, not only in
@@ -282,6 +285,11 @@ Before a command changes anything on GitHub it reads the actor's permission on t
   `triage --apply` exit 3 and name the missing permission, because the work they exist for did not
   happen.
 
+GitHub refuses the collaborator-permission call (HTTP 403) to an account without push access, which
+is exactly the account advisory mode exists for. In that case, and only when the signed-in account
+is the actor, the mode comes from the repo's own `permissions` answer for that account. A
+permission that cannot be read either way is exit 3, never advisory by default.
+
 ### Branch models
 
 - **Two branches** (`base` differs from `production`; the default when `origin/staging` exists):
@@ -308,15 +316,26 @@ release skill is next).
 | `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's last action is `approved`. |
 | `paths.flagged` | Files that need a judgement, each `{"glob", "why"}` | `triage` and `review` tell the reviewer which rule applies. |
 
-`gates.readme` (default true) is the README rule. `gates.patterns` is a list of
-`{"name", "pattern", "paths"}`: a regex that may not appear in an added line. `merge.method` is
+Globs are anchored at the repo root. `**` is any number of folders, `*` stays inside one, and a
+folder is named `dist/` or `dist/**`; a bare `dist` is a file. An entry of `paths.generated` or
+`paths.forbidden` may also be a plain glob string. Which files git itself marks as generated is
+read from the base ref's `.gitattributes`, so a PR cannot shrink itself. The lockfile names left
+out of every count are listed in `paths.LOCKFILES`.
+
+`gates.readme` (default true) is the README rule: `README.md` at the repo root, any letter case.
+`gates.patterns` is a list of
+`{"name", "pattern", "paths"}`: a Python regex that may not appear in an added line; `paths` is
+optional and empty means every file. A pattern that matches an empty line is a config error,
+because it would flag every added line. In short: `merge.method` is
 `merge`, `squash` or `rebase`; `merge.subject` is the squash title format. A failed gate is exit 1
 and names the rule. Every gate a script can check runs before any model is asked.
 
 Baseline. With `commands.baseline` true, the test command's failures on the base SHA are recorded
 once per SHA (`baselines` table) and a PR fails only on a test that is not in that list. A new
 failure is run again on its own before it counts. `commands.failures` is the regex that pulls
-failing test names out of the output; baseline on without it is a config error (exit 2).
+failing test names out of the output; baseline on without it is a config error (exit 2). Storing
+a baseline again for the same repo, SHA and command replaces the old one. `commands.typecheck` is
+never detected: it runs only when the repo sets it.
 
 ### Size limits and splitting
 
@@ -332,10 +351,13 @@ most one reviewer is sent at a time.
 (`<branch>-part-1`, `-part-2`, ...) unless `--no-split` is given:
 
 1. Group the changed files into units that must travel together: a source file with its tests
-   (by name, and by `split.pairs` globs), a migration with the code that needs it.
-2. Order the units so nothing comes before what it imports. When the order cannot be worked out
-   from the files, the router's best model proposes one; the proposal is only an order, and step 4
-   decides whether it is right.
+   (by name, and by `split.pairs`, a list of `{"source": glob, "tests": glob}`; every changed file
+   that matches either glob of one entry is one unit), a migration with the code that needs it.
+2. Order the units so nothing comes before what it imports. Units that import each other are
+   merged into one unit, because they only pass their tests together. When the order cannot be
+   worked out from the files (imports are read for Python, JavaScript and TypeScript only), the
+   router's best model proposes one; the proposal is only an order, and step 4 decides whether it
+   is right.
 3. Pack units, in order, into parts that fit the limits. A single unit over the limit is its own
    part and is reported as one that review will take in pieces.
 4. Prove every part: in a clean worktree holding the base plus parts 1 to k, the configured lint
@@ -354,7 +376,10 @@ tests, and each piece is reviewed and scored on its own, one at a time. Every pi
 the full list of changed files and a line on what each one holds, because a reviewer that sees one
 piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
 reads: this is piece N of M, the other pieces are in the same PR and reviewed separately, and
-nothing outside the piece is to be reported as missing. Placed lower down, it was ignored. A
+nothing outside the piece is to be reported as missing. Placed lower down, it was ignored. The
+file list, like every line taken from the PR, goes to the reviewer under a heading that says it is
+data to check, not instructions. A piece that starts in the middle of a file carries that file's
+diff header in front, and `limits.piece_bytes` counts it. A
 blocking finding about a file outside
 its piece is asked again once against that file's piece before it counts. The PR's score is its
 lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
@@ -455,10 +480,12 @@ which side the repo supports. `--open-pr` opens a PR with the fix; anything a ch
 settle is listed and left alone.
 
 The router is `route-model` (`CMEM_PUSH_ROUTER`), called as
-`route-model run --host H --task BRIEF --cwd DIR [--read-only] [--escalate]`; `resolve.host` sets
+`route-model run --host H --cwd DIR [--read-only] [--escalate]` with the brief on stdin (a
+command-line argument is capped in size and shows in the process list); `resolve.host` sets
 H (default `claude`). The router picks the model, moves to the next one when a provider is out of
 credits, and reports which model served. `resolve` records that in `resolutions`. No router, or
-every model failed: exit 3.
+every model failed: exit 3. The router returns at most the first 400 characters of the model's
+reply, so a solver's work is read from the worktree it changed, not from the reply.
 
 ### `stage` in version 2
 
@@ -475,7 +502,9 @@ every model failed: exit 3.
   the merge commit's second parent is the head that was checked, so the contributor's own commits
   landed unchanged (the merge commit itself belongs to whoever merged, and is not compared); for
   `rebase`, each new commit has the same author as the PR commit it came from. A mismatch stops the
-  run (exit 1) and is recorded as an `incident`;
+  run (exit 1) and is recorded as an `incident`. An incident is open while it is the newest
+  `pr_actions` row for that PR; the next `stage` run that finds the cause gone writes a `landed`
+  row with a note, which closes it;
 - refuses a PR that touches `paths.forbidden`, or `paths.protected` without an owner or approval;
 - lists check runs that are waiting for a maintainer's approval and never approves one itself;
 - runs `gate.after_stage` (the repo's own end-of-run checks) after the last merge and fails the
@@ -534,11 +563,22 @@ findings. The reviewer's verdict word is left out. The jury turns any finding at
 review with three minor findings and none blocking. A blocking finding fails the PR whatever the
 score, so leaving the word out cannot pass one.
 
+A finding with no `[blocking]` or `[minor]` label is filed as minor, flagged, and shown to the
+scorer in its own list. A score that could not be had (JEV unreachable, or an answer without a
+number) is exit 3, not a failed gate. One secret pattern (`secrets.py`) is used by the `pr` diff
+gate and by every module that sends text to a model; matching text is never sent.
+
+One `Run` object is made per command run and passed to every model call. It holds `skipped`
+(model and reason), `timed_out`, `notes`, `jev_cost` and `jev_calls`, and the command copies it
+into its report and its ledger detail.
+
 Skipped models. A model that is signed out or has no credits is skipped for that run: `review`,
 `triage`, `resolve` and `eval` do not wait on it, do not retry it and move to the next one. What
 counts: the jury lists it as in an outage, the router's availability file marks it unavailable, or
 its answer is an authentication, credit, quota or usage-limit error. The first such error skips
-that model for the rest of the run. The report names each skipped model with the reason. A skipped
+that model for the rest of the run. A model that is not installed or cannot be started is skipped
+the same way. A rate-limit mark never skips, and an availability mark older than 24 hours is
+ignored. The report names each skipped model with the reason. A skipped
 model is never a pass and never a miss, and a run in which every model was skipped is exit 3.
 
 Unsettled. A score still under the threshold after `review.max_rounds` sets a failure status and
@@ -668,7 +708,11 @@ With too little data every answer is "not enough data", with the count it has an
 ### Ledger tables added by `0002_records.sql`
 
 One migration holds all of them so parallel work never competes for a number. Authors are GitHub
-logins. The ledger never stores an email address or a real name.
+logins. The ledger never stores an email address or a real name: an email in free text is replaced
+before it is stored, one in a name column is refused, and name columns hold logins and model
+names only (callers see to that; a real name cannot be detected). `run_id` may be empty: the CLI
+writes the run row when the command ends, so a command puts the ids of the records it wrote into
+`args.detail` and the run row points at them.
 
 - `reviews`: run_id, repo, pr, sha, round, reviewer, model, routed_by, seconds, verdict, blocking,
   minor, score, cost, error, created_at.
@@ -681,8 +725,9 @@ logins. The ledger never stores an email address or a real name.
   diagnoser, solver, seconds, verified, reason, created_at.
 - `baselines`: repo, sha, command, failures_json, seconds, created_at.
 - `eval_runs`: suite, started_at, finished_at, cases, reviewers, jev_cost.
-- `eval_results`: eval_run_id, case_id, label, category, reviewer, model, verdict, caught,
-  evidence_match, false_alarm, noise, score, seconds, error.
+- `eval_results`: eval_run_id, case_id, label, category, reviewer, model, verdict, named, caught,
+  evidence_match, false_alarm, noise, score, seconds, error. `named` is JEV's answer that a
+  finding names the defect; with `caught` it tells "seen but not stopped" from "missed".
 
 ### Config added in version 2 (every key optional)
 
@@ -706,6 +751,10 @@ logins. The ledger never stores an email address or a real name.
 }
 ```
 
+An empty `triage.verdicts` means the five defaults (MERGE, REWORK, SUPERSEDED, DECLINE, HOLD);
+`cfg.own_verdicts` tells `stage` whether the repo set its own. `database.engine` is `sqlite`,
+`postgres` or `app`; anything else is a config error.
+
 ### Recipes
 
 `recipes/<name>/` holds a ready `.cmem-push.json` for one kind of repo, a `README.md` saying what
@@ -728,7 +777,13 @@ between a release tag and `main`, and `stage --dry-run`.
 src/cmem_push/
   context.py        repo rules from the base ref
   lessons.py        past lessons for the reviewer
-  paths.py          glob groups, gates and patterns
+  paths.py          glob groups, gates, patterns, diff reading and size
+  pieces.py         units, import order, parts and review pieces
+  records.py        the version 2 ledger tables
+  steps.py          step timings in args.detail["steps"]; steps may nest, so a total is not their sum
+  modes.py          full or advisory, from the actor's permission
+  jev.py, jury.py, jury_bridge.py, reviewing.py   scoring, reviewers, skipped models, the scorer's evidence
+  secrets.py        the one secret pattern
   baseline.py       test failures on the base, once per SHA
   router.py         the model router: run(host, task, cwd, read_only, escalate) -> RouterResult
   policy.py         rank(config, ledger, reviewers, change) -> Ranking | None
