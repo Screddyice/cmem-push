@@ -161,7 +161,7 @@ How each part works:
 ```sh
 cmem-push review            # the PR of the current branch
 cmem-push review 7          # a PR by number, branch or URL
-cmem-push review 7 --force  # review a head again that already has a cmem-push/review status
+cmem-push review 7 --force  # review a head again that already has a verdict
 cmem-push review 7 --no-publish   # compute and record, set no status, post no comment
 cmem-push review --all      # every open PR into the base branch, each on its own (what the hourly run uses)
 cmem-push review --dismiss 12 "the caller applies the filter"   # mark finding 12 as dismissed
@@ -180,17 +180,33 @@ code.
 
 - A head that already has a `cmem-push/review` status is not reviewed again; the command exits with
   what that status says. A new commit is a new head and gets a new review.
+- A change that was blocked is not asked about again until it changes. When the newest verdict on the
+  same lines (see the hash below), on this head or an earlier one, was a blocking finding, the new
+  head gets the same failure, with the open finding listed and no reviewer, proof or scorer asked. It
+  is read from the status on the earlier head, set by an account `stage` would trust, or from this
+  machine's own ledger. What brings a reviewer back: any change to those lines, `--dismiss` on each
+  blocking finding, the label `parked` taken off, or `review <pr> --force` (also when the fix landed
+  in the base branch). `--all --force` asks again about everything but these.
+- A verdict is asked for once (`src/cmem_push/remembered.py`). The run row keeps each verdict before
+  anything is posted. A later run on this machine that finds no status on the same head tells that
+  verdict again and asks no reviewer and no scorer: an hourly run in advisory mode or with
+  `--no-publish` costs one review per head, and a verdict that could not be posted is posted by the
+  next run. A pass under today's `review.threshold` is not reused, and `--force` reviews the head
+  again. `--json` has `repeat_of`.
 - `--all` reviews every open PR into the base branch, lowest number first, with one set of model
   facts for the whole run: a model found signed out for one PR is not asked again for the next.
   Drafts are skipped. A PR that cannot be reviewed (its head cannot be fetched, nobody answered)
   is listed under `blocked` and stops no other PR. The run ends 3 when any PR could not be
   reviewed, else 1 when a PR reviewed in this run did not pass, else 0. A PR whose head already
-  has a verdict is listed and does not change how the run ends, so one old failure or one parked
-  PR does not fail every hourly run. `--json` has `pulls`, `skipped` and `blocked`, and each step
-  in the run row carries the PR number (`#7 review`).
+  has a verdict, posted or not, is listed and does not change how the run ends, so one old failure
+  or one parked PR does not fail every hourly run. `--json` has `pulls`, `skipped` and `blocked`,
+  and each step in the run row carries the PR number (`#7 review`).
 - Every round is written to the ledger as it ends (a `reviews` row and one `findings` row per
-  finding), so a run that is cut short keeps what it learned. The run row holds what happened to
-  each model (`run`) and the ids of the records written (`pulls`).
+  finding), so a run that is cut short keeps what it learned. The run row holds, at its top level, what
+  `bench` reads: `scheduled` (started by `CMEM_PUSH_SCHEDULED=1` or a GitHub schedule), `dry_run`
+  (`--no-publish`), `nothing_to_do` (no review, split or posting was left to do), `skipped`,
+  `timed_out`, `notes`, `jev_calls`, `jev_cost`, the bytes a reviewer was sent of each PR
+  (`diff_sizes`, and `diff_bytes` when it was one PR) and what came of each PR (`pulls`).
 - `--json` prints the outcome, score, rounds, findings with their ledger ids, the rule files used,
   lessons, and the models skipped or timed out.
 - Advisory mode (the actor has read or triage permission only): the review still runs, scores and
@@ -231,15 +247,18 @@ code.
   success status and one short comment, and no reviewer or scorer is asked. The same lines moved to
   another place in the same file also count as the same change; `--force` reviews them. The
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
-  login in `review.trusted_reviewers`. Earlier heads come from the PR's force pushes on GitHub and
-  from the ledger. `--force` reviews the head anyway. `--json` has `carried_from`.
+  login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
+  push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
+  on the same change counts, so a later failure is never passed over for an older pass. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
   ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
   failure status that starts `parked:`, the label `parked`, a `blocked` record in the ledger, and
-  the one review comment, which then says what is still open and what was tried. No hosted review
+  the one review comment, which then says what is still open, earlier heads' findings included, and
+  what was tried. No hosted review
   is asked for. A parked PR is left alone until someone removes the label or pushes a new commit:
-  either puts it back in the queue, the label comes off, and the count of heads starts again.
+  either puts it back in the queue, the label comes off, and the count of heads starts again. A new
+  commit that changes the same lines as the blocked one stays parked.
   With `--no-publish` the report says it would be parked and nothing changes.
 - Every blocking finding is put to the proof before it blocks (see **Proof** below). The comment
   shows each result, and for a confirmed finding the failing test itself, so the author has it

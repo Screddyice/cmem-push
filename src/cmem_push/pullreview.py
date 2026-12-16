@@ -4,19 +4,20 @@
 
 The diff is made here from the PR's merge base to its head. A head that already has a cmem-push/review
 status is left alone unless forced, and a head that changes the same lines as one that already passed
-takes that pass without a new review. Whatever cannot be read, fetched or asked raises
-a CmemError that says so: a review that did not run is exit 3 and never sets a status.
+takes that pass without a new review; one that repeats a change with an open blocking finding fails the
+same way. A verdict this machine reached and could not post is posted, not asked for again. Whatever
+cannot be read, fetched or asked raises a CmemError that says so: a review that did not run is exit 3
+and never sets a status.
 """
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, ledger, lessons,
-               parking, paths, pieces, proving, records, routing, steps, verdicts)
+from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, lessons,
+               parking, paths, pieces, proving, records, remembered, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
 VERDICTS = ("success", "failure", "error")  # a pending status is no verdict
-RUNS = 200  # review runs looked through for pieces that passed before
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
@@ -24,6 +25,7 @@ _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 class Options:
     publish: bool = False   # set the status and post the comment
     force: bool = False     # review a head that already has a status
+    every: bool = False     # one of a queue (--all): then even force never asks again about a blocked change
     comment: bool = False   # advisory mode: post the report as one comment
     mode: str = "full"
     why_quiet: str = ""     # why nothing is posted, for the report
@@ -45,12 +47,15 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             raise gh.GhError(f"gh gave an unexpected head for PR #{number}: {sha!r}")
         if state != "OPEN":
             raise CmemError(f"PR #{number} is {str(state).lower()}, so there is nothing to review", exit_code=2)
-        labelled = parking.labelled(pr)
-        if not opts.force:
+        labelled, lifted = parking.labelled(pr), False
+        if not opts.force or opts.every:
             had = next((s for s in gh.statuses(slug, sha) if s["context"] == verdicts.CONTEXT and s["state"] in VERDICTS),
                        None)
+            if opts.force and had and (not verdicts.blocked(had) or history.settled(slug, number, sha)):
+                had = None
             parked = bool(had) and had["state"] != "success" and parking.was(had["description"])
-            if parked and not labelled:
+            lifted = parked and not labelled
+            if lifted:
                 result.notes.append(f"The label `{parking.LABEL}` was removed, so this head is reviewed again.")
             elif had:
                 result.outcome, result.already = ("pass" if had["state"] == "success" else "fail"), True
@@ -59,8 +64,9 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                 if parked:
                     result.reason = (f"this pull request is parked ({had['description']}); remove the label "
                                      f"`{parking.LABEL}` or push a new commit to put it back in the queue")
+                remembered.keep(args, result)
                 return result
-            elif labelled:
+            elif labelled and not opts.force:
                 result.notes.append("A new commit arrived on a parked pull request, so it is back in the queue.")
     with steps.step(args, opts.label + "diff"):
         start = _fetch(repo, pr)
@@ -77,11 +83,35 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                              "no scorer")
             _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)  # nobody else reads it either
             return result
-    if not opts.force:
+    mine = None if opts.force and not opts.every else remembered.last(slug, number, result.diff_hash)
+    if mine and mine["blocking"] and history.settled(slug, number, mine["repeat_of"] or mine["sha"]):
+        mine = None  # every finding that blocked it was fixed or dismissed since
+    if mine and mine["sha"] == sha and _stands(mine, cfg) and not (opts.force and not mine["blocking"]):
+        result.outcome, result.reason, result.parked = mine["outcome"], mine["reason"], mine["parked"]
+        result.again, result.repeat_of = mine, mine["repeat_of"] or sha
+        result.earlier = history.listed(slug, number, result.repeat_of)
+        result.notes.append("This head was reviewed by an earlier run on this machine, so nobody was asked again. "
+                            "`--force` reviews it again.")
+        _publish(args, cfg, run, result, opts, hosted=not result.parked, labelled=labelled)
+        return result
+    if not opts.force or opts.every:
         with steps.step(args, opts.label + "carry") as step:
-            old = carrying.find(slug, cfg, run, number, sha, result.diff_hash)
-            if old is None:
-                step.skip("no earlier head passed with this diff")
+            old, said = _earlier(repo, slug, cfg, run, result, start, mine, labelled)
+            if opts.force and said == "pass" or lifted and said == "fail":
+                old = ""
+            if not old:
+                step.skip("no earlier head has a verdict on this same change")
+        if old and said == "fail":
+            result.outcome, result.repeat_of = "fail", old
+            result.reason = f"a blocking finding is open on this same change, reviewed on {old[:12]}"
+            result.again = mine if mine and mine["blocking"] else {
+                "sha": old, "blocking": True, "posted": False, "pieces": {}, "records": {}}
+            result.earlier = history.listed(slug, number, old)
+            result.parked = result.reason if labelled else ""  # the label stays until the change is another one
+            result.notes.append("This head changes the lines that were reviewed there, so nobody was asked again. "
+                                f"Change them, `--dismiss` the finding, or run `review {number} --force`.")
+            _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)
+            return result
         if old:
             result.outcome, result.carried_from = "pass", old
             result.reason = (f"it adds and removes the same lines as {old[:12]}, which passed, so that pass was "
@@ -97,6 +127,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             result.outcome, result.split = "fail", made.parts
             result.reason = (f"it is over the size limit, so `pr --split` made it a stack of {len(made.parts)} pull "
                              f"requests ({', '.join(f'#{n}' for n in made.parts)}): review and merge those instead")
+            remembered.keep(args, result)
             with steps.step(args, opts.label + "publish"):  # pr --split has told the pull request where it went
                 gh.set_status(slug, sha, verdicts.CONTEXT, result.state, verdicts.describe(result))
                 result.published = True
@@ -114,7 +145,8 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             file_map=lambda: pieces.file_map(names, lambda name: _start(repo, sha, name)),
             checks=_checks(slug, sha), rules=rules.text(), lessons=learned.text(), threads=threads, threads_cut=cut,
             flagged=briefing.flagged_text(paths.groups(names, flagged=list(cfg.paths.flagged))["flagged"]),
-            passed={} if opts.force else piece_passes(slug, number))
+            passed={} if opts.force else remembered.piece_passes(slug, number))
+        args.detail.setdefault("diff_sizes", {})[str(number)] = len(subject.diff.encode("utf-8", "surrogateescape"))
     with steps.step(args, opts.label + "earlier findings"):
         result.earlier = history.earlier(run, repo, slug, number, sha, diff)
     with steps.step(args, opts.label + "route"):
@@ -139,6 +171,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
 def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:
     """Post the verdict. A parked pull request gets its label and record first, so a status that says
     parked is never on a pull request without the label; one that is back in the queue loses the label."""
+    kept = remembered.keep(args, result)  # before anything is posted: a post that fails costs no second review
     if opts.why_quiet:
         result.notes.append(f"No status was set ({opts.why_quiet}).")
     body = verdicts.markdown(result, run)
@@ -149,22 +182,32 @@ def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:
             elif labelled:
                 parking.release(args.slug, result.number)
             verdicts.publish(args.slug, result, body, hosted and cfg.review.hosted)
-    elif opts.comment:
+        kept["posted"] = True
+    elif opts.comment and not kept["posted"]:  # the same report is not posted twice
         with steps.step(args, opts.label + "comment"):
             gh.pr_comment(args.slug, result.number, body)
+        kept["posted"] = True
 
 
-def piece_passes(slug, number) -> dict:
-    """Piece digest -> score for the pieces of this pull request that passed in an earlier run here. It
-    is read from this machine's own run rows, which only this tool writes; a machine without them
-    (a fresh CI runner) keeps nothing and reviews every piece."""
-    found = {}
-    for row in ledger.recent_runs(RUNS, command="review"):  # newest first, so the newest score for a piece wins
-        for pull in (row.get("detail") or {}).get("pulls") or []:
-            if pull.get("repo") == slug and pull.get("pr") == number:
-                for digest, score in (pull.get("pieces") or {}).items():
-                    found.setdefault(digest, score)
-    return found
+def _earlier(repo, slug, cfg, run, result, start, mine, labelled) -> tuple:
+    """The verdict another head got for this same change, as (that head, "pass" or "fail"), or ("", "")."""
+    blocked = (mine["repeat_of"] or mine["sha"], "fail") if mine and mine["blocking"] and (labelled or not (
+        mine["parked"] and mine["posted"])) else None  # a label taken off asks for another review
+    if blocked and not mine["posted"]:  # newer than anything GitHub has
+        return blocked
+    below = gitio.git(repo, "rev-list", "--first-parent", f"--max-count={carrying.HEADS + 1}", f"{start}..{result.sha}")
+    found = carrying.find(slug, cfg, run, result.number, result.sha, result.diff_hash, labelled, below.splitlines()[1:])
+    if found and found[1] == "fail" and history.settled(slug, result.number, found[0]):
+        return "", ""
+    return found or blocked or ("", "")
+
+
+def _stands(mine, cfg) -> bool:
+    """Is this remembered verdict on the head still the answer? A pass must meet today's threshold, and a
+    parked head is only reviewed again here because a person took its label off."""
+    if mine["outcome"] == "pass":
+        return mine["score"] is not None and mine["score"] >= cfg.review.threshold
+    return not (mine["parked"] and mine["posted"])
 
 
 def _recorder(slug, result, run):

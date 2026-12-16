@@ -66,6 +66,7 @@ def test_the_comment_says_what_is_open_what_was_tried_and_how_to_get_back_in_the
     parked = result("fail", parked="3 heads of this pull request were reviewed and none passed (review.max_heads is 3)",
                     heads=[A, B, D], rounds=[judging.Round(1, [judging.Part(review, 0.4, items)])],
                     earlier=[f"head {A[:7]}, round 1, codex: [blocking] old one (open)",
+                             f"head {B[:7]}, round 1, codex: [blocking] proven one (open: confirmed by a failing test)",
                              f"head {A[:7]}, round 1, codex: [minor] fixed one (fixed: addressed)"])
     text = verdicts.markdown(parked, reviewing.Run())
     assert text.startswith("## cmem-push review: parked\n")
@@ -74,6 +75,7 @@ def test_the_comment_says_what_is_open_what_was_tried_and_how_to_get_back_in_the
     assert "remove the label `parked` or push a new commit" in section
     assert "- [blocking] app.py:7 no tenant filter (finding 4, confirmed by a failing test)" in section
     assert f"- head {A[:7]}, round 1, codex: [blocking] old one (open)" in section
+    assert f"- head {B[:7]}, round 1, codex: [blocking] proven one (open: confirmed by a failing test)" in section
     assert "wrong sign" not in section and "typo" not in section and "fixed one" not in section
     assert f"- Heads reviewed: {A[:7]}, {B[:7]}, {D[:7]}." in section
     assert "- This head: 1 round (codex), lowest score 0.40. Proofs: 1 confirmed, 1 disputed, 0 not made." in section

@@ -1,4 +1,4 @@
-"""carrying.py: a pass belongs to the diff it was given for, and moves to a new head only from a trusted status."""
+"""carrying.py: a verdict belongs to the change it was given for, and is taken to a new head only from a trusted status."""
 import pytest
 
 from cmem_push import carrying, config, records, reviewing
@@ -35,17 +35,17 @@ def test_when_github_cannot_list_the_force_pushes_the_ledger_is_used_and_the_run
     records.add_review("acme/widget", 7, OLD, "codex", findings=[])
     run = reviewing.Run()
     assert carrying.earlier_heads("acme/widget", 7, NEW, run) == [OLD]
-    assert run.notes == ["could not read the pull request's force pushes from GitHub, so only heads in the ledger "
-                         "were checked for a pass to carry"]
+    assert run.notes == ["could not read the pull request's force pushes from GitHub, so only the commits "
+                         "below this head and heads in the ledger were checked for an earlier verdict"]
 
 
 def test_a_pass_is_carried_from_an_earlier_head_with_the_same_diff_and_a_trusted_creator(cfg, fake_gh):
     fake_gh.rule(r"^api graphql", forced(OLDER, OLD))
-    fake_gh.rule(rf"commits/{OLD}/statuses", [status(context="ci"), status("failure", f"failed: x diff:{HASH}"),
+    fake_gh.rule(rf"commits/{OLD}/statuses", [status(context="ci"), status("failure", "failed: x diff:eeeeeeeeeeeeeeee"),
                                               status(description="passed: ok diff:ffffffffffffffff")])
     fake_gh.rule(rf"commits/{OLDER}/statuses", [status()])
     fake_gh.rule(r"collaborators/octo/permission", {"permission": "admin"})
-    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH) == OLDER
+    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH) == (OLDER, "pass")
     assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, "f" * 16) is None, "a newer failure hides an older pass"
 
 
@@ -58,7 +58,7 @@ def test_only_a_status_stage_would_trust_is_carried(git_repo, fake_gh, permissio
     fake_gh.rule(r"collaborators/octo/permission", {"permission": permission})
     run = reviewing.Run()
     found = carrying.find("acme/widget", config.load(git_repo.path), run, 7, NEW, HASH)
-    assert (found == OLD) is carried
+    assert (found == (OLD, "pass")) is carried
     assert run.notes == ([] if carried else [f"a pass on {OLD[:12]} with the same diff was not carried: its status was "
                                              "set by octo, who is neither an admin nor in review.trusted_reviewers"])
 
@@ -71,3 +71,37 @@ def test_a_head_github_no_longer_has_and_a_creator_whose_permission_cannot_be_re
     fake_gh.rule(rf"commits/{OLDER}/statuses", [status()], first=True)
     fake_gh.rule(r"collaborators/octo/permission", stderr="HTTP 403", code=1)
     assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH) is None
+
+
+BLOCKED = f"failed: 1 blocking finding in round 1 diff:{HASH}"
+OUT_OF_HEADS = f"parked: 4 heads of this pull request were reviewed and none passed (review.max_heads is 4) diff:{HASH}"
+
+
+@pytest.mark.parametrize("said, labelled, found", [
+    (BLOCKED, False, (OLD, "fail")), (OUT_OF_HEADS, True, (OLD, "fail")), (OUT_OF_HEADS, False, None),
+    (f"parked: the score stayed under 0.8 after 3 rounds diff:{HASH}", True, None),
+    (f"parked: a blocking finding is open on this same change, reviewed on abc diff:{HASH}", True, (OLD, "fail")),
+    (f"failed: the diff matches a secret pattern diff:{HASH}", False, None),
+    (BLOCKED.replace(HASH, "f" * 16), False, (OLDER, "pass"))])
+def test_the_newest_verdict_on_the_same_change_counts_and_a_blocking_one_is_not_asked_again(cfg, fake_gh, said, labelled,
+                                                                                         found):
+    fake_gh.rule(r"^api graphql", forced(OLDER, OLD))
+    fake_gh.rule(rf"commits/{OLD}/statuses", [status("failure", said)])
+    fake_gh.rule(rf"commits/{OLDER}/statuses", [status()])
+    fake_gh.rule(r"collaborators/octo/permission", {"permission": "admin"})
+    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH, labelled) == found
+
+
+def test_a_failure_set_by_an_account_stage_would_not_trust_stops_no_review(cfg, fake_gh):
+    fake_gh.rule(r"^api graphql", forced(OLD))
+    fake_gh.rule(rf"commits/{OLD}/statuses", [status("failure", BLOCKED)])
+    fake_gh.rule(r"collaborators/octo/permission", {"permission": "write"})
+    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH) is None
+
+
+def test_the_commits_below_this_head_are_looked_at_first(cfg, fake_gh):
+    fake_gh.rule(r"^api graphql", forced(OLD))
+    fake_gh.rule(rf"commits/{OLD}/statuses", [status("failure", BLOCKED)])
+    fake_gh.rule(rf"commits/{OLDER}/statuses", [status()])
+    fake_gh.rule(r"collaborators/octo/permission", {"permission": "admin"})
+    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH, near=[OLDER]) == (OLDER, "pass")

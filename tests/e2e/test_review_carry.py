@@ -99,3 +99,14 @@ def test_force_reviews_the_same_diff_again_and_no_publish_carries_without_postin
     assert (code, data["carried_from"], data["published"], len(scene.statuses())) == (0, old, False, posted), err
     code, data, err = review(run_cli, scene, "--force")
     assert (code, data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, "", 2), err
+
+
+def test_an_ordinary_push_that_leaves_the_change_as_it_was_carries_the_pass_on_a_machine_with_no_ledger(
+        run_cli, scene, fake_jury, fake_jev, monkeypatch, sandbox):
+    old, status, _ = passed(run_cli, scene, fake_jury, fake_jev)
+    had(scene, old, status)
+    monkeypatch.setenv("CMEM_PUSH_HOME", str(sandbox / "fresh"))
+    scene.repo.git("commit", "-q", "--allow-empty", "-m", "run the checks again")
+    new = scene.at()
+    code, data, err = review(run_cli, scene)
+    assert (code, data["sha"], data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, new, old, 1), err
