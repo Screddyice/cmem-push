@@ -103,6 +103,53 @@ repo or an eval case id. A version pin such as `lodash@4.17.21` is not an addres
 written. A baseline's command and test names are kept scrubbed too, so compare a fresh failing name
 through `records.scrub(name)`.
 
+## Version 2 settings
+
+`.cmem-push.json` takes the settings the version 2 commands read. Every key is optional, and these
+are the defaults:
+
+```json
+{
+  "merge": {"method": "merge", "subject": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": ""},
+  "limits": {"exclude": [], "piece_bytes": 28000},
+  "split": {"pairs": []},
+  "gates": {"readme": true, "patterns": []},
+  "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
+  "gate": {"after_stage": ""},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
+  "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
+  "resolve": {"host": "claude", "max_attempts": 2},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "stage": {"retarget": true},
+  "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
+             "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
+  "bench": {"escape_days": 7},
+  "database": {"rehearse": {"setup": "", "open": "", "seed": ""}, "snapshot": "",
+               "version": {"file": "", "pattern": ""}, "watch": []}
+}
+```
+
+A value that cannot work stops the command with exit code 2 and names the key:
+
+- `merge.method` is `merge`, `squash` or `rebase`. `database.engine` is `sqlite`, `postgres` or `app`,
+  and `app` needs `database.rehearse.open`.
+- `limits.exclude` and `database.watch` are lists of globs. `paths.forbidden` and `paths.flagged` hold
+  `{"glob", "why"}`, `paths.protected` holds `{"glob", "why", "owners"}`, and `split.pairs` holds
+  `{"source", "tests"}`. An entry of `paths.generated` or `paths.forbidden` may also be a plain glob
+  string, and is kept as written.
+- `gates.patterns` holds `{"name", "pattern", "paths"}`. `pattern` is a Python regular expression that
+  must not match an empty line. `paths` may be left out, which means every file.
+- `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
+- `triage.verdicts` maps a name to `{"means", "next"}`, with `next` one of `land`, `finish`, `close`,
+  `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
+  and `HOLD`. `triage.protected_verdict` must be one of the names.
+- `database.version` needs both `file` and `pattern`, and the pattern has one group around the number.
+- `promote.tag` must produce a tag name git accepts; `""` means no tag.
+- The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
+
+Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.
+
 ## Schedules
 
 _Not built yet._

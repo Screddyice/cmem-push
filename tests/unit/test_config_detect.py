@@ -11,6 +11,12 @@ import pytest
 from cmem_push import CmemError, config
 
 
+def detected(git_repo):
+    """The three commands that are looked for in the repo, without the settings added beside them later."""
+    commands = config.load(git_repo.path).commands
+    return {name: commands[name] for name in ("lint", "test", "e2e")}
+
+
 def test_package_json_scripts_that_are_not_an_object_are_a_config_error(git_repo):
     (git_repo.path / "package.json").write_text('{"scripts": null}')
     with pytest.raises(config.ConfigError) as caught:
@@ -22,7 +28,7 @@ def test_a_broken_package_json_is_not_read_when_every_command_is_set(git_repo):
     (git_repo.path / "package.json").write_text("{broken")
     commands = {"lint": "", "test": "tox", "e2e": ""}
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
-    assert config.load(git_repo.path).commands == commands
+    assert detected(git_repo) == commands
     del commands["e2e"]
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
     with pytest.raises(config.ConfigError):
@@ -139,23 +145,23 @@ def test_pyproject_with_a_tool_that_is_not_a_table_is_a_config_error(git_repo):
 
 def test_pyproject_e2e_needs_pytest_and_the_e2e_folder(git_repo):
     (git_repo.path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
-    assert config.load(git_repo.path).commands == {"lint": "", "test": "python3 -m pytest -q", "e2e": ""}
+    assert detected(git_repo) == {"lint": "", "test": "python3 -m pytest -q", "e2e": ""}
     (git_repo.path / "tests" / "e2e").mkdir(parents=True)
     (git_repo.path / "pyproject.toml").write_text("[tool.ruff]\n")
-    assert config.load(git_repo.path).commands == {"lint": "ruff check .", "test": "", "e2e": ""}
+    assert detected(git_repo) == {"lint": "ruff check .", "test": "", "e2e": ""}
 
 
 def test_only_a_real_makefile_target_counts(git_repo):
     """A variable (test := x), a recipe line and a longer name (pretest:) are not the target `test`."""
     (git_repo.path / "Makefile").write_text(
         "test := pytest\nlint:= ruff\npretest:\n\t@echo e2e: later\nall:\n\techo test: done\n")
-    assert config.load(git_repo.path).commands == {"lint": "", "test": "", "e2e": ""}
+    assert detected(git_repo) == {"lint": "", "test": "", "e2e": ""}
 
 
 def test_the_makefile_wins_over_package_json_for_the_same_command(git_repo):
     (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
     (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest", "lint": "eslint ."}}))
-    assert config.load(git_repo.path).commands == {"lint": "npm run lint", "test": "make test", "e2e": ""}
+    assert detected(git_repo) == {"lint": "npm run lint", "test": "make test", "e2e": ""}
 
 
 def test_the_channel_is_the_one_the_code_is_installed_under(sandbox):
@@ -227,7 +233,7 @@ def test_a_makefile_that_cannot_be_read_does_not_matter_when_every_command_is_se
     commands = {"lint": "", "test": "tox", "e2e": ""}
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
     try:
-        assert config.load(git_repo.path).commands == commands
+        assert detected(git_repo) == commands
     finally:
         makefile.chmod(0o644)
 
