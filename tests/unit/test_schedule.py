@@ -1,7 +1,9 @@
 """schedule.py: the files of the hourly review, and loading them. The timer tools are fakes."""
+import configparser
 import os
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +16,7 @@ from fakes.install_fakes import only_sandbox_agents  # noqa: F401
 from fakes.timer_fakes import timers  # noqa: F401
 
 SLUG, LABEL = "acme/widget", "cmem-push.review.acme.widget"
+both = pytest.mark.parametrize("system", ("darwin", "linux"))
 
 
 def on(git_repo, dry=False):
@@ -24,8 +27,10 @@ def off(dry=False):
     return schedule.off(installed.Made(), SLUG, dry)
 
 
-def files(sandbox):
-    return [sandbox / "Library" / "LaunchAgents" / f"{LABEL}.plist"]
+def files(sandbox, system="darwin"):
+    if system == "darwin":
+        return [sandbox / "Library" / "LaunchAgents" / f"{LABEL}.plist"]
+    return [sandbox / ".config" / "systemd" / "user" / f"{LABEL}.{kind}" for kind in ("service", "timer")]
 
 
 def plist(sandbox) -> dict:
@@ -44,15 +49,34 @@ def test_it_is_one_hourly_agent_named_after_the_repo(git_repo, sandbox, timers):
     assert timers.loaded() == [LABEL] and ["bootstrap", f"gui/{os.getuid()}", str(files(sandbox)[0])] in timers.calls()
 
 
-def test_the_system_can_start_what_was_written(git_repo, tool, sandbox, timers, fake_gh, monkeypatch):
+def test_on_linux_it_is_a_user_timer_and_a_service(git_repo, sandbox, timers):
+    timers.on("linux")
+    state = on(git_repo)
+    service, timer = (path.read_text() for path in files(sandbox, "linux"))
+    assert "OnCalendar=hourly" in timer and "WantedBy=timers.target" in timer
+    assert "Type=oneshot" in service and "KillMode=mixed" in service and "SuccessExitStatus=1" in service
+    assert f"StandardOutput=append:{hourly.log_file(SLUG)}" in service
+    assert timers.loaded() == [f"{LABEL}.timer"] and ["--user", "daemon-reload"] in timers.calls()
+    assert "enable-linger" in " ".join(state.notes)
+
+
+@both
+def test_the_system_can_start_what_was_written(system, git_repo, tool, sandbox, timers, fake_gh, monkeypatch):
     """Run it the way the system does: these arguments, this environment and nothing else from the shell."""
+    timers.on(system)
     fake_gh.rule(r"^api user$", {"login": "octo"})
     fake_gh.rule(r"repos/acme/widget/collaborators/octo/permission", {"permission": "admin", "role_name": "admin"})
     fake_gh.rule(r"^pr list", [])
     monkeypatch.setattr(schedule, "SOURCE", tool.folder / "src")
     monkeypatch.setenv("CMEM_PUSH_JEV", "/odd path/100% \"jev\" $HOME\\x")
     on(git_repo)
-    cmd, env = plist(sandbox)["ProgramArguments"], plist(sandbox)["EnvironmentVariables"]
+    if system == "darwin":
+        cmd, env = plist(sandbox)["ProgramArguments"], plist(sandbox)["EnvironmentVariables"]
+    else:
+        text = files(sandbox, "linux")[0].read_text()
+        cmd = [word.replace("%%", "%").replace("$$", "$") for word in shlex.split(re.search("^ExecStart=(.*)$", text, re.M)[1])]
+        env = dict(shlex.split(line)[0].replace("%%", "%").split("=", 1) for line in re.findall("^Environment=(.*)$", text, re.M))
+        configparser.ConfigParser(strict=False, interpolation=None).read_string(text)
     assert env["CMEM_PUSH_JEV"] == "/odd path/100% \"jev\" $HOME\\x"
     ran = subprocess.run(cmd, env={**env, "HOME": str(sandbox), "CMEM_PUSH_FAKE_GH_STATE": os.environ["CMEM_PUSH_FAKE_GH_STATE"]},
                          cwd="/", capture_output=True, text=True, timeout=120)
@@ -82,30 +106,34 @@ def test_a_setting_with_a_line_break_is_refused(git_repo, sandbox, timers, monke
     assert stop.value.exit_code == 2 and "CMEM_PUSH_JEV" in str(stop.value) and timers.calls() == []
 
 
-def test_the_same_again_changes_nothing_and_a_new_setting_replaces_it(git_repo, sandbox, timers, monkeypatch):
+@both
+def test_the_same_again_changes_nothing_and_a_new_setting_replaces_it(system, git_repo, sandbox, timers, monkeypatch):
+    timers.on(system)
     on(git_repo)
     before = len(timers.calls())
     state = on(git_repo)
     assert state.on and state.changed == [] and len(timers.calls()) == before + 1, "it only looked"
     monkeypatch.setenv("CMEM_PUSH_ACTOR", "octo")
     state = on(git_repo, dry=True)
-    assert state.on and state.changed and "CMEM_PUSH_ACTOR" not in files(sandbox)[0].read_text()
+    assert state.on and state.changed and "CMEM_PUSH_ACTOR" not in files(sandbox, system)[0].read_text()
     assert on(git_repo).changed and len(timers.loaded()) == 1
-    assert "CMEM_PUSH_ACTOR" in files(sandbox)[0].read_text()
+    assert "CMEM_PUSH_ACTOR" in files(sandbox, system)[0].read_text()
 
 
-def test_a_load_that_fails_leaves_nothing_half_installed(git_repo, sandbox, timers):
-    timers.fail("bootstrap", "5: Input/output error")
+@both
+def test_a_load_that_fails_leaves_nothing_half_installed(system, git_repo, sandbox, timers):
+    timers.on(system)
+    timers.fail("bootstrap" if system == "darwin" else "enable", "5: Input/output error")
     with pytest.raises(CmemError, match="Input/output error.*is off") as stop:
         on(git_repo)
     assert stop.value.exit_code == 3 and timers.loaded() == []
-    assert not any(path.exists() for path in files(sandbox)) and installed.Made().entries == {}
+    assert not any(path.exists() for path in files(sandbox, system)) and installed.Made().entries == {}
 
 
 def test_a_system_without_a_timer_is_blocked(git_repo, timers):
     timers.on("win32")
     for change in (lambda: on(git_repo), off):
-        with pytest.raises(CmemError, match="win32.*macOS"):
+        with pytest.raises(CmemError, match="win32.*macOS.*Linux"):
             change()
     assert timers.calls() == []
 
@@ -117,12 +145,14 @@ def test_no_timer_tool_is_blocked(git_repo, sandbox, timers, monkeypatch):
     assert not files(sandbox)[0].exists()
 
 
-def test_off_stops_it_and_removes_the_files(git_repo, sandbox, timers):
+@both
+def test_off_stops_it_and_removes_the_files(system, git_repo, sandbox, timers):
+    timers.on(system)
     on(git_repo)
-    assert off(dry=True).on and files(sandbox)[0].exists() and timers.loaded()
+    assert off(dry=True).on and files(sandbox, system)[0].exists() and timers.loaded()
     state = off()
-    assert not state.on and state.changed == [str(path) for path in files(sandbox)] and timers.loaded() == []
-    assert not any(path.exists() for path in files(sandbox)) and installed.Made().entries == {}
+    assert not state.on and state.changed == [str(path) for path in files(sandbox, system)] and timers.loaded() == []
+    assert not any(path.exists() for path in files(sandbox, system)) and installed.Made().entries == {}
     assert off().changed == []
 
 
@@ -140,18 +170,20 @@ def test_a_file_this_tool_did_not_write_is_never_replaced_or_removed(how, git_re
         assert stop.value.exit_code == 3 and path.read_text() == "mine\n" and timers.loaded() == was
 
 
+@both
 @pytest.mark.parametrize("trouble", ("an answer it does not know", "no timer tool"))
-def test_when_it_cannot_tell_whether_it_is_on_nothing_is_removed(trouble, git_repo, sandbox, timers, monkeypatch):
+def test_when_it_cannot_tell_whether_it_is_on_nothing_is_removed(system, trouble, git_repo, sandbox, timers, monkeypatch):
+    timers.on(system)
     on(git_repo)
     if trouble == "no timer tool":
-        monkeypatch.setenv("CMEM_PUSH_LAUNCHCTL", "/no/such/launchctl")
+        monkeypatch.setenv("CMEM_PUSH_LAUNCHCTL" if system == "darwin" else "CMEM_PUSH_SYSTEMCTL", "/no/such/tool")
     else:
-        timers.fail("print", "Could not find domain for user")
+        timers.fail("print" if system == "darwin" else "is-active", "Failed to connect to bus")
     for change in (lambda: on(git_repo), off):
         with pytest.raises(CmemError) as stop:
             change()
-        assert stop.value.exit_code == 3 and files(sandbox)[0].exists()
-        assert str(files(sandbox)[0]) in installed.Made().entries
+        assert stop.value.exit_code == 3 and files(sandbox, system)[0].exists()
+        assert str(files(sandbox, system)[0]) in installed.Made().entries
 
 
 def test_one_that_will_not_stop_is_kept_and_said(git_repo, sandbox, timers):
@@ -165,5 +197,7 @@ def test_one_that_will_not_stop_is_kept_and_said(git_repo, sandbox, timers):
 def test_the_timer_tool_is_the_real_one_unless_it_is_named(timers, monkeypatch):
     seen = []
     monkeypatch.setattr(proc, "run", lambda cmd, **more: seen.append(cmd) or proc.Result(0, "", ""))
-    monkeypatch.delenv("CMEM_PUSH_LAUNCHCTL")
-    assert schedule.loaded(SLUG) is True and Path(seen[0][0]).name == "launchctl"
+    for name, system, binary in (("CMEM_PUSH_LAUNCHCTL", "darwin", "launchctl"), ("CMEM_PUSH_SYSTEMCTL", "linux", "systemctl")):
+        timers.on(system)
+        monkeypatch.delenv(name)
+        assert schedule.loaded(SLUG) is True and Path(seen[-1][0]).name == binary

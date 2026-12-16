@@ -115,6 +115,7 @@ access to the repo and is refused without it (exit 3).
 | System | Files | To look at it yourself |
 |---|---|---|
 | macOS | `~/Library/LaunchAgents/cmem-push.review.<owner>.<name>.plist` | `launchctl print gui/$(id -u)/cmem-push.review.<owner>.<name>` |
+| Linux | `~/.config/systemd/user/cmem-push.review.<owner>.<name>.service` and `.timer` | `systemctl --user list-timers 'cmem-push*'` |
 
 Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<owner>.<name>.log`; past
 5 MB it is moved to `.log.1`. `cmem-push status` lists the runs.
@@ -127,7 +128,8 @@ Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<ow
 - If it cannot be loaded, its files are removed again and the run exits 3.
 - A file `cmem-push` did not write, or one edited since, is left as it is and the run exits 3.
 - Turning it off also stops a run that is going.
-- `CMEM_PUSH_LAUNCHCTL` names another `launchctl`.
+- On Linux a user timer stops when you log out, unless you ran `loginctl enable-linger` once.
+- `CMEM_PUSH_LAUNCHCTL` and `CMEM_PUSH_SYSTEMCTL` name another `launchctl` or `systemctl`.
 
 ## Commands
 

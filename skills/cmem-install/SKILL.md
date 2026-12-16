@@ -37,5 +37,5 @@ and is reported as kept. `--uninstall` removes only what install made and keeps 
 - 2: a wrong flag, or a source that is not this tool. Correct `--source` and run again.
 - 3: blocked. Something of yours is in the way (a file where the launcher goes, a folder where
   the checkout goes, commits of your own in the checkout) or git failed. Nothing was
-  overwritten. Move it away, or set `CMEM_PUSH_BIN`, and run again. A schedule needs macOS
-  and write access to the repo.
+  overwritten. Move it away, or set `CMEM_PUSH_BIN`, and run again. A schedule needs macOS or
+  Linux and write access to the repo.
