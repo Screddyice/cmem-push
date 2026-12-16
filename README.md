@@ -45,7 +45,55 @@ _Not built yet._
 
 ### pr
 
-_Not built yet._
+`cmem-push pr` is not a command yet. Its parts are being built one at a time, each as a library with
+tests:
+
+- The diff gates, in `cmem_push/gates.py`: see [Diff checks and size](#diff-checks-and-size).
+- The testing environment, in `cmem_push/proof.py`. `proof.worktree(repo, sha)` checks one commit out
+  into a clean folder under `CMEM_PUSH_HOME/worktrees` and removes it afterwards. The folder holds
+  the commit and nothing else, so a file you never committed cannot make a test pass.
+  `proof.run_all(args, cfg, folder)` runs the repo's `lint`, `typecheck`, `test` and `e2e` commands
+  there, in that order, and times each one as a step. It stops at the first command that does not
+  pass. A command that is not set is recorded as skipped.
+
+  Because the folder is clean, it has no installed dependencies. Set `commands.setup` to the command
+  that installs them (for example `npm ci`); it runs first. A command that exits non-zero has
+  failed. A command that ran out of time (one hour) or could not start is blocked, which ends the
+  run with exit code 3: a check that did not run is never a pass.
+- The red-first proof, in `cmem_push/proof.py`. A test only proves a change when it fails without
+  the change. `proof.red_first(...)` checks the base commit out into a clean folder, copies in the
+  test files the change touches, and runs them there. They must fail. That the same tests pass on
+  the branch is shown by the branch's own test run.
+
+  | Result | Meaning |
+  |---|---|
+  | `proved` | The changed tests failed on the base code. |
+  | `not_red` | They passed there, so they do not show that the change does anything. The gate fails. |
+  | `no_tests` | Production code changed and no test did. The gate fails. |
+  | `waived` | You gave `--no-tests-reason "<why>"`. The reason goes into the pull request. |
+  | `not_needed` | No production code changed: only tests, documents, images, lockfiles or built output. |
+  | `blocked` | The run could not finish, or no test command is set. Exit code 3. |
+
+  A test file is a file in a `test`, `tests`, `__tests__`, `spec`, `e2e` or `testdata` folder, or one
+  named like a test (`test_x.py`, `x_test.go`, `x.test.ts`, `x.spec.ts`, `XTest.java`, `conftest.py`).
+  Settings and workflow files count as production code, because changing them changes what runs.
+
+  By default the whole test command runs on the base code. To run only the changed tests, set
+  `commands.proof` with `{files}` where the test files go, for example
+  `python3 -m pytest -q {files}`. With `commands.failures` set and a baseline, a failure counts only
+  when the base does not already have it.
+- The baseline, in `cmem_push/baseline.py`, for a repo whose base branch already has failing tests.
+  Set `commands.baseline` to `true` and `commands.failures` to a regular expression that finds a
+  failing test's name in the test output (its first group, or the whole match). The test command is
+  then run once on the base commit, in its own clean folder, and the names that fail there are kept
+  in the ledger for that commit. A change fails only on a test that is not in that list.
+
+  A new failure is run again on its own before it counts, so a flaky test does not fail a change.
+  Set `commands.rerun` to the command that runs one test, with `{test}` where the name goes (for
+  example `python3 -m pytest -q {test}`). Without it the whole test command runs once more. A base
+  run that fails without naming any test is blocked (exit 3) and nothing is recorded, because
+  nothing would show which failures were already there. The regular expression has to catch every
+  kind of failure your test runner prints: one it misses cannot be told from a pass.
 
 ### review
 
@@ -228,6 +276,31 @@ itself by marking its own files. Your personal attributes file is not read; the 
 `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, `pdm.lock`, `Gemfile.lock`, `composer.lock`,
 `go.sum`, `flake.lock`, `mix.lock`, `pubspec.lock`, `Podfile.lock`, `Package.resolved`,
 `packages.lock.json` and `gradle.lockfile`.
+
+`cmem_push/gates.py` puts those checks together for `pr`. `gates.read(cfg, repo, base, head)` reads a
+change once and `gates.run(cfg, change, author)` checks it against every gate below. Nothing stops at
+the first failure, so one run shows everything that is wrong. Every failure names its rule.
+
+| Gate | Fails when | Setting |
+|---|---|---|
+| `size` | The diff is over the byte or file limit. | `limits.diff_bytes`, `limits.files` |
+| `paths` | The change touches built output or a file no pull request may change. | `paths.generated`, `paths.forbidden` |
+| `readme` | The change does not touch the `README.md` at the repo root. | `gates.readme` |
+| `patterns` | An added line matches one of the repo's own patterns. | `gates.patterns` |
+| `secrets` | An added line looks like a key or token. The line is named, never shown. | none |
+| `debug` | An added line is debug residue. | `gates.debug` (`false` switches it off) |
+
+Debug residue is a statement left over from looking at a problem: `breakpoint()` or a `pdb` import in
+Python, `debugger;` or a focused test (`it.only(`, `describe.only(`, `fit(`) in JavaScript and
+TypeScript, `binding.pry` or `byebug` in Ruby, `dbg!(` in Rust, and a merge conflict marker in any
+file. Each rule reads only files of its own language and wants the statement itself, so a README
+that mentions `breakpoint()` passes.
+
+Three things are reported without failing the change. A file under `paths.protected` that the author
+does not own is a warning, because an owner can still approve the pull request and `stage` checks
+that. Files under `paths.flagged` are listed with the reason they need a judgement. A key or token
+in a line the change removes or leaves alone is a warning to rotate it: the change cannot take it
+out of the history, and `review` will not send that diff to a model.
 
 ## Splitting a big change
 
