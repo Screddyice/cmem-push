@@ -1,0 +1,155 @@
+import random
+
+import pytest
+
+from cmem_push import CmemError, pieces
+
+
+def test_a_source_file_travels_with_its_tests_by_name():
+    names = ["README.md", "src/app/foo.py", "src/app/util.py", "tests/e2e/test_foo.py", "tests/unit/test_foo.py",
+             "tests/unit/test_other.py", "web/bar.spec.tsx", "web/bar.ts", "web/baz.test.js", "web/baz.js",
+             "pkg/conn.go", "pkg/conn_test.go", "java/FooTest.java", "java/Foo.java", "tests/conftest.py"]
+    assert pieces.units(names) == [
+        ["README.md"], ["java/Foo.java", "java/FooTest.java"], ["pkg/conn.go", "pkg/conn_test.go"],
+        ["src/app/foo.py", "tests/e2e/test_foo.py", "tests/unit/test_foo.py"], ["src/app/util.py"],
+        ["tests/conftest.py"], ["tests/unit/test_other.py"],  # a test with no changed source is on its own
+        ["web/bar.spec.tsx", "web/bar.ts"], ["web/baz.js", "web/baz.test.js"]]
+
+
+def test_a_test_goes_with_the_source_in_the_matching_folder_and_language():
+    names = ["src/a/foo.py", "src/b/foo.py", "src/b/foo.ts", "tests/b/test_foo.py"]
+    assert pieces.units(names) == [["src/a/foo.py"], ["src/b/foo.py", "tests/b/test_foo.py"], ["src/b/foo.ts"]]
+
+
+def test_pairs_join_everything_their_globs_match_and_chain_with_name_pairs():
+    names = ["docs/guide.md", "migrations/0002_x.sql", "src/db/store.py", "src/other.py", "tests/test_store.py"]
+    assert pieces.units(names, pairs=[["migrations/**", "src/db/**"]]) == [
+        ["docs/guide.md"], ["migrations/0002_x.sql", "src/db/store.py", "tests/test_store.py"], ["src/other.py"]]
+    assert pieces.units(names, pairs=[{"source": "src/other.py", "with": ["docs/**"], "why": "docs"}])[0] == [
+        "docs/guide.md", "src/other.py"]
+    assert pieces.units(["b", "a", "b"]) == [["a"], ["b"]]
+
+
+@pytest.mark.parametrize("pairs", [["migrations/**"], [[""]], [7], "x"])
+def test_a_broken_pair_is_a_config_error(pairs):
+    with pytest.raises(CmemError) as caught:
+        pieces.units(["a.py"], pairs=pairs)
+    assert caught.value.exit_code == 2 and "split.pairs" in str(caught.value)
+
+
+def _reader(files):
+    return lambda name: files.get(name)
+
+
+def test_order_puts_a_file_after_what_it_imports():
+    files = {
+        "src/pkg/cli.py": "from . import core\nfrom pkg.util import helper\nimport os\n",
+        "src/pkg/core.py": "import pkg.util\n",
+        "src/pkg/util.py": "import json\n",
+        "tests/test_cli.py": "def test():\n    from pkg import cli\n",
+        "web/app.ts": "import { api } from './lib/api'\nimport React from 'react'\n",
+        "web/a.ts": "import type { T } from '@/zlib/types'\nexport * from \"./b\"\n",
+        "web/b.tsx": "export const b = 1\n",
+        "web/lib/api.ts": "const store = require('../store/index.js')\n",
+        "web/zlib/types.ts": "export type T = 1\n",
+        "web/store/index.ts": "export default {}\n",
+        "notes.md": "import nothing\n",
+    }
+    units = pieces.units(list(files))
+    found = pieces.order(units, _reader(files))
+    assert found["sure"] and found["notes"] == []
+    flat = [name for unit in found["units"] for name in unit]
+    assert sorted(flat) == sorted(files)
+    for early, late in [("src/pkg/util.py", "src/pkg/core.py"), ("src/pkg/core.py", "src/pkg/cli.py"),
+                        ("web/lib/api.ts", "web/app.ts"), ("web/store/index.ts", "web/lib/api.ts"),
+                        ("web/zlib/types.ts", "web/a.ts"), ("web/b.tsx", "web/a.ts")]:
+        assert flat.index(early) < flat.index(late), (early, late)
+    assert flat[0] == "notes.md"  # nothing forces a move, so path order stays
+
+
+def test_order_keeps_path_order_and_says_so_on_a_cycle():
+    files = {"a.py": "import b\n", "b.py": "import a\n", "c.py": "import a\n", "0.py": "x = 1\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["0.py"], ["a.py"], ["b.py"], ["c.py"]]
+    assert not found["sure"] and "cycle" in found["notes"][0] and "a.py" in found["notes"][0]
+    assert found["cycles"] == [["a.py", "b.py"]]
+
+
+def test_a_unit_that_only_waits_on_a_cycle_still_comes_after_it():
+    files = {"a_main.py": "import m\n", "m.py": "import z\n", "z.py": "import m\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["m.py"], ["a_main.py"], ["z.py"]] and found["cycles"] == [["m.py", "z.py"]]
+
+
+def test_order_says_so_when_it_cannot_read_the_imports():
+    def reader(name):
+        if name == "gone.py":
+            return None  # deleted in this change: nothing to read, and nothing wrong
+        if name == "locked.py":
+            raise OSError("permission denied")
+        return {"bad.py": "def broken(:\n", "ok.py": "import bad\n", "main.go": "package main\n"}[name]
+    found = pieces.order([["bad.py"], ["gone.py"], ["locked.py"], ["main.go"], ["ok.py"]], reader)
+    assert not found["sure"]
+    assert [unit[0] for unit in found["units"]] == ["bad.py", "gone.py", "locked.py", "main.go", "ok.py"]
+    text = "\n".join(found["notes"])
+    assert "bad.py" in text and "locked.py" in text and ".go" in text and "gone.py" not in text
+
+
+def test_order_does_not_guess_between_two_files_an_import_could_mean():
+    files = {"one/util.py": "", "two/util.py": "", "main.py": "import util\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert not found["sure"] and "util" in found["notes"][0]
+
+
+def test_order_of_one_unit_or_of_files_with_no_imports_is_sure():
+    assert pieces.order([["main.go", "main_test.go"]], _reader({}))["sure"]
+    assert pieces.order([["a.md"], ["b.json"]], _reader({})) == {
+        "units": [["a.md"], ["b.json"]], "sure": True, "notes": [], "cycles": []}
+
+
+def test_pack_fills_parts_in_order_and_flags_a_unit_that_is_too_big():
+    units = [["a.py", "test_a.py"], ["b.py"], ["big.py"], ["c.py"], ["package-lock.json"], ["d.py"]]
+    sizes = {"a.py": 300, "test_a.py": 300, "b.py": 300, "big.py": 5000, "c.py": 900, "d.py": 200}
+    parts = pieces.pack(units, sizes, limit_bytes=1000, limit_files=3)
+    assert [(part["files"], part["bytes"], part["count"], part["over"]) for part in parts] == [
+        (["a.py", "test_a.py", "b.py"], 900, 3, False),
+        (["big.py"], 5000, 1, True),
+        (["c.py", "package-lock.json"], 900, 1, False),  # a file left out of the size count rides along
+        (["d.py"], 200, 1, False)]
+    assert parts[0]["units"] == units[:2]
+    by_files = pieces.pack([["a"], ["b"], ["c"]], {"a": 1, "b": 1, "c": 1}, limit_bytes=1000, limit_files=2)
+    assert [part["files"] for part in by_files] == [["a", "b"], ["c"]]
+    many = pieces.pack([["a", "b", "c"]], {"a": 1, "b": 1, "c": 1}, limit_bytes=1000, limit_files=2)
+    assert many[0]["over"]
+    assert pieces.pack([], {}, 1000, 2) == []
+    with pytest.raises(CmemError):
+        pieces.pack(units, sizes, limit_bytes=0, limit_files=3)
+
+
+def _names(rng) -> list:
+    """A random change: sources in a few languages, some with a test beside or far from them."""
+    names = set()
+    for stem in rng.sample(["foo", "bar", "baz", "qux", "app", "db", "cli", "util", "core", "io"], rng.randint(1, 8)):
+        ext = rng.choice(["py", "ts", "go", "md"])
+        names.add(f"{rng.choice(['src', 'src/pkg', 'lib'])}/{stem}.{ext}")
+        if rng.random() < 0.6:
+            names.add({"py": f"tests/test_{stem}.py", "ts": f"web/{stem}.test.ts", "go": f"lib/{stem}_test.go",
+                       "md": f"docs/{stem}.txt"}[ext])
+    return sorted(names)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_units_and_pack_put_every_file_of_a_random_change_in_exactly_one_place(seed):
+    rng = random.Random(seed)
+    names = _names(rng)
+    units = pieces.units(names, pairs=[["src/pkg/**", "docs/**"]] if seed % 3 == 0 else [])
+    assert sorted(name for unit in units for name in unit) == names
+    sizes = {name: rng.randint(1, 3000) for name in names if rng.random() < 0.9}
+    limit, limit_files = rng.choice([300, 900, 2500, 10 ** 6]), rng.randint(1, 6)
+    parts = pieces.pack(units, sizes, limit, limit_files)
+    assert [name for part in parts for name in part["files"]] == [name for unit in units for name in unit]
+    for part in parts:
+        assert part["bytes"] == sum(sizes.get(name, 0) for name in part["files"])
+        assert part["over"] == (part["bytes"] > limit or part["count"] > limit_files)
+        assert not part["over"] or len(part["units"]) == 1
+    assert pieces.order(units, lambda name: "")["units"] == units
