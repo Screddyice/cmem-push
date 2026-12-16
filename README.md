@@ -106,9 +106,10 @@ A value that cannot work stops the command with exit code 2 and names the key:
 
 - `merge.method` is `merge`, `squash` or `rebase`. `database.engine` is `sqlite`, `postgres` or `app`,
   and `app` needs `database.rehearse.open`.
-- `paths.generated`, `limits.exclude` and `database.watch` are lists of globs. `paths.forbidden` and
-  `paths.flagged` hold `{"glob", "why"}`, `paths.protected` holds `{"glob", "why", "owners"}`, and
-  `split.pairs` holds `{"source", "tests"}`.
+- `limits.exclude` and `database.watch` are lists of globs. `paths.forbidden` and `paths.flagged` hold
+  `{"glob", "why"}`, `paths.protected` holds `{"glob", "why", "owners"}`, and `split.pairs` holds
+  `{"source", "tests"}`. An entry of `paths.generated` or `paths.forbidden` may also be a plain glob
+  string, and is kept as written.
 - `gates.patterns` holds `{"name", "pattern", "paths"}`. `pattern` is a Python regular expression that
   must not match an empty line. `paths` may be left out, which means every file.
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.

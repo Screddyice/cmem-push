@@ -84,6 +84,13 @@ def test_only_lint_test_and_e2e_are_detected(git_repo):
     commands = config.load(git_repo.path).commands
     assert (commands.test, commands.typecheck, commands.baseline, commands.failures) == ("make test", "", False, "")
 
+def test_a_generated_or_forbidden_entry_may_be_a_plain_glob(git_repo):
+    """The contract: "An entry of paths.generated or paths.forbidden may also be a plain glob string"."""
+    cfg = load(git_repo, {"paths": {"generated": ["dist/**", {"glob": "build/**", "why": "built by CI"}],
+                                    "forbidden": ["docs/CHANGELOG.md", {"glob": "LICENSE", "why": "legal"}]}})
+    assert cfg.paths.generated[0] == "dist/**" and cfg.paths.generated[1].glob == "build/**"
+    assert cfg.paths.forbidden[0] == "docs/CHANGELOG.md" and cfg.paths.forbidden[1].why == "legal"
+
 
 PATTERN = {"name": "n", "pattern": "x"}
 
@@ -107,8 +114,11 @@ PATTERN = {"name": "n", "pattern": "x"}
     ({"gates": {"patterns": [{**PATTERN, "paths": "src"}]}}, '"gates.patterns[0].paths" must be a list'),
     ({"gates": {"patterns": [{**PATTERN, "paths": [""]}]}}, '"gates.patterns[0].paths" must be a list of names'),
     ({"gates": {"patterns": {"name": "n"}}}, '"gates.patterns" must be a list'),
-    ({"paths": {"generated": [{"glob": "dist"}]}}, '"paths.generated" must be a list of names'),
-    ({"paths": {"forbidden": ["docs/CHANGELOG.md"]}}, '"paths.forbidden[0]" must be an object'),
+    ({"paths": {"generated": [{"why": "built"}]}}, '"paths.generated[0].glob" must be a string'),
+    ({"paths": {"generated": ["dist/**", ""]}}, '"paths.generated[1]" must not be empty'),
+    ({"paths": {"forbidden": [7]}}, '"paths.forbidden[0]" must be a glob or an object'),
+    ({"paths": {"forbidden": ["  "]}}, '"paths.forbidden[0]" must not be empty'),
+    ({"paths": {"flagged": ["src/**"]}}, '"paths.flagged[0]" must be an object'),
     ({"paths": {"forbidden": [{"glob": "x"}]}}, '"paths.forbidden[0].why" must be a string'),
     ({"paths": {"flagged": [{"glob": "", "why": "w"}]}}, '"paths.flagged[0].glob" must not be empty'),
     ({"paths": {"protected": [{"glob": "x", "why": "w"}]}}, '"paths.protected[0].owners" must be a list'),
