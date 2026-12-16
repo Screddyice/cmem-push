@@ -16,7 +16,8 @@ DIFF = "".join(file_diff(name) for name in NAMES)
 
 @pytest.fixture
 def cfg(git_repo):
-    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}}')
+    (git_repo.path / ".cmem-push.json").write_text(  # one lane: the scores are handed out in piece order
+        '{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}, "review": {"lanes": 1}}')
     return config.load(git_repo.path)
 
 
@@ -82,7 +83,8 @@ def test_two_pieces_with_the_same_change_are_remembered_only_when_both_passed(gi
     hunk = "".join(f"+repeated {'x' * 60}\n" for _ in range(20))
     diff = ("diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n--- a/app.py\n+++ b/app.py\n"
             f"@@ -1,0 +2,20 @@\n{hunk}@@ -90,0 +111,20 @@\n{hunk}")
-    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 2000, "piece_bytes": 1700}}')
+    (git_repo.path / ".cmem-push.json").write_text(
+        '{"limits": {"diff_bytes": 2000, "piece_bytes": 1700}, "review": {"lanes": 1}}')
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
     scores(0.9, 0.4)
     outcome = judging.judge(reviewing.Run(), config.load(git_repo.path), ["codex"],
@@ -107,6 +109,31 @@ def test_combined_passes_and_pull_request_passes_are_never_read_as_each_other(sa
     assert remembered.combined_passes("acme/widget") == {"b" * 16: 0.9, "c" * 16: 0.0}
     assert remembered.piece_passes("acme/widget", 7) == {"a" * 16: 0.9}
     assert remembered.piece_passes("acme/widget", "integration") == {}
+
+
+def kept_run(command, repo, detail):
+    ledger.record_run(command, repo, "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "ok", detail)
+
+
+def test_runs_of_other_repos_on_this_machine_push_nothing_of_this_one_out_of_reach(sandbox, monkeypatch):
+    monkeypatch.setattr(remembered, "RUNS", 3)
+    kept_run("review", "acme/widget", {"pulls": [{"repo": "acme/widget", "pr": 7, "sha": "a" * 40, "diff_hash": "d" * 16,
+                                                  "reviewed": True, "blocking": True, "pieces": {"b" * 16: 0.9}}]})
+    kept_run("preflight", "acme/widget", {"piece_passes": {"c" * 16: 0.9}})
+    for _ in range(4):
+        kept_run("review", "acme/other", {"pulls": [{"repo": "acme/other", "pr": 7, "pieces": {}}]})
+        kept_run("preflight", "acme/other", {"piece_passes": {}})
+    assert remembered.last("acme/widget", 7, "d" * 16)["blocking"], "or the blocked change gets a fresh review"
+    assert remembered.piece_passes("acme/widget", 7) == {"b" * 16: 0.9}
+    assert remembered.combined_passes("acme/widget") == {"c" * 16: 0.9}
+
+
+def test_ten_days_of_hourly_runs_of_the_same_repo_push_no_verdict_out_of_reach(sandbox):
+    kept_run("review", "acme/widget", {"pulls": [{"repo": "acme/widget", "pr": 7, "sha": "a" * 40, "diff_hash": "d" * 16,
+                                                  "reviewed": True, "blocking": True}]})
+    for _ in range(240):
+        kept_run("review", "acme/widget", {"pulls": [{"repo": "acme/widget", "pr": 8}]})
+    assert remembered.last("acme/widget", 7, "d" * 16)["blocking"]
 
 
 def uneven(grow=None, by=0):

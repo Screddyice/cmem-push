@@ -211,6 +211,16 @@ def test_any_other_failure_is_failed(fake_jury, entry):
     assert isinstance(failure, jury.Failure) and failure.kind == "failed" and failure.reason
 
 
+@pytest.mark.parametrize("findings", ["[blocking] it breaks", {"[minor] a": 1}, [1, 2], [None]])
+def test_a_reviewer_whose_findings_are_not_a_list_of_text_failed_so_the_next_one_is_asked(fake_jury, findings):
+    """A text read letter by letter would be one finding per character."""
+    fake_jury.set(peers={"devin": {"shape": {**CHANGES, "findings": findings}}})
+    run = jury.Run()
+    failure = jury.ask("devin", "i", "c", "claude", run)
+    assert isinstance(failure, jury.Failure) and failure.kind == "failed" and "shape" in failure.reason
+    assert run.skipped == {} and run.timed_out == []
+
+
 def test_each_ask_is_its_own_process_and_the_jury_is_never_imported_here(fake_jury):
     fake_jury.set(peers={"devin": APPROVE, "codex": APPROVE})
     jury.ask("devin", "i", "c", "claude", jury.Run())
@@ -268,6 +278,21 @@ def test_a_bridge_answer_in_a_shape_this_code_does_not_know_blocks_the_run(fake_
     with blocked("unknown shape") as stop:
         jury.ask("devin", "i", "c", "claude", run)
     assert stop.value.exit_code == 3 and run.skipped == {} and run.timed_out == []
+
+
+@pytest.mark.parametrize("wrong", [
+    {"findings": "[blocking] it breaks"}, {"findings": {"[minor] a": 1}}, {"findings": [1]}, {"findings": [" "]},
+    {"findings": []}, {"verdict": "approve"}, {"verdict": "lgtm"}, {"summary": None},
+])
+def test_a_review_the_bridge_should_have_refused_blocks_the_run(monkeypatch, wrong):
+    # The bridge turns a reviewer's malformed review into a failure. One it passes on as good is a broken
+    # bridge, so the run stops, as it does for a failure without a kind.
+    said = {"ok": True, "peer": "devin", "model": None, "seconds": 1, "time_limit": "caller", **CHANGES}
+    monkeypatch.setattr(jury, "_bridge", lambda request, timeout: said)
+    assert jury.ask("devin", "i", "c", "claude", jury.Run()).findings == CHANGES["findings"]
+    monkeypatch.setattr(jury, "_bridge", lambda request, timeout: {**said, **wrong})
+    with blocked("unknown shape"):
+        jury.ask("devin", "i", "c", "claude", jury.Run())
 
 
 @pytest.mark.parametrize("listed", [

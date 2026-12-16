@@ -168,16 +168,20 @@ def ask(jury, author, peer, instructions, content, limit=None):
         note = getattr(jury, "FAILURE", None)  # read again: the jury may have put a new note in its place
         reason = note.get("reason") if isinstance(note, dict) else None
         return dict(answer, kind="no_answer", reason=reason if isinstance(reason, str) else "")
+    if not shaped(result):
+        return dict(answer, kind="bad_answer", reason="the jury returned an answer in a shape this bridge does not know")
+    return dict(answer, ok=True, verdict=result["verdict"], summary=result["summary"], findings=list(result["findings"]))
+
+
+def shaped(result):
+    """Whether this is a review in the known shape. jury.py asks the same of what the bridge printed."""
     try:
         verdict, summary, findings = result["verdict"], result["summary"], result["findings"]
-        shaped = (verdict in VERDICTS and isinstance(summary, str) and isinstance(findings, (list, tuple))
-                  and all(isinstance(finding, str) and finding.strip() for finding in findings)
-                  and bool(findings) == (verdict == "changes_requested"))
+        return (verdict in VERDICTS and isinstance(summary, str) and isinstance(findings, (list, tuple))
+                and all(isinstance(finding, str) and finding.strip() for finding in findings)
+                and bool(findings) == (verdict == "changes_requested"))
     except (KeyError, TypeError):
-        shaped = False
-    if not shaped:
-        return dict(answer, kind="bad_answer", reason="the jury returned an answer in a shape this bridge does not know")
-    return dict(answer, ok=True, verdict=verdict, summary=summary, findings=list(findings))
+        return False
 
 
 if __name__ == "__main__":

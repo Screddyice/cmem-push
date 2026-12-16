@@ -25,6 +25,7 @@ class Scene:
         gh.rule(r"^api repos/acme/widget/collaborators/octo/permission", {"permission": "admin"})
         gh.rule(r"^api repos/acme/widget/statuses/[0-9a-f]{40} --method POST", {})
         gh.rule(r"^pr comment ", "")
+        gh.rule(r"^api repos/acme/widget/commits/[0-9a-f]{40}/statuses", [])  # a commit with no status, or not known
         gh.rule(r"(?s)^api graphql .*timelineItems", {"data": {"repository": {"pullRequest": {"timelineItems": {
             "nodes": []}}}}})
 

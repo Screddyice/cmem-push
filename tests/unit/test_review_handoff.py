@@ -92,6 +92,21 @@ def test_the_checked_out_branch_is_split_where_it_is_and_a_local_branch_elsewher
     assert len(ran) == 1 and scene.repo.git("branch", "--list", "feat/retry") != ""
 
 
+def test_a_checked_out_branch_that_moved_while_the_review_ran_is_not_split_where_it_is(scene, pr_command, splitter):
+    """args holds the branch and commit the run started on: the folder can be somewhere else by now."""
+    pr_command(True)
+    ran = splitter()
+    sha = scene.head()
+    args = args_for(scene, branch="feat/retry")
+    scene.repo.commit("local.py", "not pushed\n")
+    made = handoff.split(args, {**OURS, "headRefOid": sha})
+    assert made.parts == [] and made.why == "the local branch feat/retry is not at the pull request's head" and ran == []
+    scene.repo.git("reset", "-q", "--hard", sha)
+    scene.repo.git("checkout", "-q", "--detach", "origin/staging")  # now the folder is on something else
+    assert handoff.split(args, {**OURS, "headRefOid": sha}).parts == [21, 22]
+    assert (ran[0]["branch"], ran[0]["head"]) == ("feat/retry", sha) and ran[0]["tree"] != str(scene.repo.path)
+
+
 def test_a_branch_another_work_tree_has_checked_out_at_the_head_is_still_split(scene, pr_command, splitter, tmp_path):
     pr_command(True)
     ran = splitter()

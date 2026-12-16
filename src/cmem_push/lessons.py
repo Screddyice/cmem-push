@@ -111,16 +111,22 @@ def _ask(variable: str, tool: str, arguments: dict, timeout) -> str:
         result = reply.get("result")
         if "error" in reply or not isinstance(result, dict):
             raise _Down("refused the call")
-        said = "".join(part.get("text", "") for part in result.get("content") or [] if isinstance(part, dict))
+        content = result.get("content")
+        texts = [part["text"] for part in (content if isinstance(content, list) else [])
+                 if isinstance(part, dict) and isinstance(part.get("text"), str)]
+        said = "".join(texts)
         if result.get("isError"):
             raise _Down(f"answered with an error: {' '.join(said.split())[:120]}")
+        if not texts:  # an empty text is a source that found nothing; no text at all is not an answer
+            raise _Down("answered with no text")
         return said
     raise _Down(f"gave no answer (exit {done.code})")
 
 
 def _parse(text: str) -> list[tuple]:
     """(id, text) for each lesson in a source's answer: a JSON list (bare, or under a key such as
-    "results") or plain lines. An entry with no id of its own gets its place in the answer."""
+    "results") or plain lines. An entry with no id of its own gets its place in the answer. Entries of
+    which none holds text are an answer this code cannot read, not a source that found nothing: _Down."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -144,4 +150,6 @@ def _parse(text: str) -> list[tuple]:
         body = " ".join(body.split())
         if body:
             out.append((ident, body if len(body) <= TEXT_CHARS else body[:TEXT_CHARS - 3] + "..."))
+    if rows and not out:
+        raise _Down("answered with entries that hold no lesson text")
     return out

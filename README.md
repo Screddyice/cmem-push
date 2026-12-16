@@ -25,16 +25,20 @@ Mem's own release skill.
 
 Nothing about Claude Mem is hardcoded. Its settings are a recipe (`recipes/claude-mem/`), and the
 same commands work in any repo. Without write access to a repo the commands run in advisory mode:
-they judge and report but change nothing.
+they judge and report but change nothing. `stage`, `promote`, `resolve --push` and `triage --apply`
+are there to change something, so they stop with exit code 3 instead.
 
 The pipeline measures itself. `eval` runs the reviewers against 24 changes with known answers,
 `bench` shows where each run spends its time and which steps never catch anything, and `policy`
 turns both into a recommended reviewer order and pass mark. It recommends; it never changes the
 settings itself.
 
-Review runs without anyone watching it. A change that is too big is split into a stack of small
-PRs. A blocking finding has to be proven with a failing test before it blocks, and a proven one is
-fixed and reviewed again. When no reviewer answers, the next hourly run tries again. A PR that
+Review runs without anyone watching it, every hour once you
+[turn the schedule on](#review-every-hour). A change of ours that is too big is split into a stack of
+small PRs; a contributor's is reviewed in pieces. Another model tries to prove each blocking finding
+with a failing test. A finding it disputes does not block. One it proves blocks, and so does one whose
+proof could not be made. On our own branches the hourly run tries to fix what blocks, and the PR is
+reviewed again. When no reviewer answers, the next hourly run tries again. A PR that
 runs out of tries is parked with a note on what is open, and the rest of the queue carries on.
 
 ## Install
@@ -71,11 +75,14 @@ agent config folder that exists on the machine:
 
 An agent that is not on the machine gets no folder. A folder that was linked once stays up to date
 on later runs, also from a shell that does not set its variable. The links follow the channel
-installed last, and a skill that leaves the channel loses its link.
+installed last, and a skill that leaves the channel loses its link. Two agent folders that are one
+place through a link get one set of links, whichever of the two names a run finds.
 
 Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
-`CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
-Python that ran `install`. It follows the channel installed last, and it tells Python not to write
+`CMEM_PUSH_BIN` names. If that is an agent's `skills` folder, the launcher takes the place of the
+`cmem-push` skill link there, and the run lists that path as kept.
+
+The launcher is a short shell script that runs the channel's code with the Python that ran `install`. It follows the channel installed last, and it tells Python not to write
 its cache files, so running the tool never adds a file to its own checkout. If the folder is not on
 your `PATH`, the run says so; it never edits a shell profile.
 
@@ -157,7 +164,8 @@ every step passed.
    run before any test. Size is the exception: a change over the limit goes on, and after step 4
    it is split into a stack of pull requests (see [Splitting a big change](#splitting-a-big-change)).
 3. Check the commit out into a clean folder and run `lint`, `typecheck`, `test` and `e2e` there.
-4. Run the red-first proof: the tests the change touches must fail on the base code.
+4. Run the red-first proof: the tests the change touches must fail on the base code. When production
+   code changed and no test did, the run stops before step 3, unless `--no-tests-reason` says why.
 5. Push the commit that was checked, then open the pull request, or update the one that is open.
 
 The description is written from the run: what changes and why (from your commits, or `--title`,
@@ -293,7 +301,8 @@ code.
   blocking finding, the label `parked` taken off, or `review <pr> --force` (also when the fix landed
   in the base branch). `--all --force` asks again about everything but these.
 - A verdict is asked for once (`src/cmem_push/remembered.py`). The run row keeps each verdict before
-  anything is posted. A later run on this machine that finds no status on the same head tells that
+  anything is posted, and this repo's last 10,000 runs are looked through, however many runs other
+  repos had. A later run on this machine that finds no status on the same head tells that
   verdict again and asks no reviewer and no scorer: an hourly run in advisory mode or with
   `--no-publish` costs one review per head, and a verdict that could not be posted is posted by the
   next run. A pass under today's `review.threshold` (held against the same number `review` compares,
@@ -345,8 +354,9 @@ code.
   tree of the PR's branch (also when another work tree has that branch checked out), sets a
   failure status on the big PR that names the stack, and reviews each part right away, drafts
   included. The run ends with what the parts got. When there is no stack (this build has no `pr`
-  command, the split failed, a local branch of that name is at another commit, a branch name git
-  would read as an option), the report says why in plain words and the PR is reviewed here.
+  command, the split failed, a local branch of that name is at another commit, also when it moved
+  while the review ran, a branch name git would read as an option), the report says why in plain
+  words and the PR is reviewed here.
 - A contributor's PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer
   answered on whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
   row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
@@ -363,7 +373,9 @@ code.
   another place in the same file also count as the same change; `--force` reviews them. The
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
-  push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
+  push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger: up to 100 of each of
+  the first two, with a note in the report when there are more, and all of the ledger's. A list or
+  a status that cannot be read there is exit 3, since it may hold the one that blocked the change. The newest verdict
   on the same change (by when its status was set) counts, so a later failure is never passed over
   for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
@@ -431,8 +443,8 @@ found.items, found.down, found.left_out, found.text()
   are taken out of it, and a title or path that matches the secret pattern is not sent at all.
 - A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
   out before a reviewer sees it, and `left_out` counts those.
-- A source that is not set up, cannot start, answers with an error or takes more than 20 seconds
-  is named in `down` with the reason. That never stops a review, and it is never reported as "no
+- A source that is not set up, cannot start, answers with an error or with no text to read, or takes
+  more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
   lessons found".
 
 **What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the
@@ -498,7 +510,7 @@ before the PR is parked. Both must be whole numbers of 1 or more.
 
 **Pieces.** A diff over `limits.diff_bytes`, or one no reviewer answered on, is cut into pieces of
 at most `limits.piece_bytes` (`pieces.cut`, a source file with its tests) and `judging.py` takes
-them one at a time.
+up to `review.lanes` (4) of them at the same time.
 
 - Each piece leads with its scope note (piece N of M, the others are reviewed separately, report
   nothing outside the piece as missing) and carries the list of every changed file with a line on
@@ -509,8 +521,14 @@ them one at a time.
   file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
   not block.
 - A later round asks a different reviewer only about the pieces that did not pass.
-- A reviewer that gave no answer on one piece is asked last about the next, so a slow one costs its time
-  limit once and not once per piece.
+- A reviewer that gave no answer on one piece is asked last by the pieces that start after that, so a
+  slow one costs its time limit once per lane and not once per piece.
+- While every reviewer answers, the same answers give the same outcome with any number of lanes. After
+  a reviewer gives no answer, timing decides which pieces had already started and so who is asked first
+  about the rest. That can change the outcome. Each proof gets its own work tree. No reviewer or no score in one lane still stops
+  the review with exit 3 and no status; the lanes in flight finish first, and no new piece starts.
+  Ctrl-C stops the commands every lane runs. A lane's progress lines name the piece and the finding
+  (`piece 3, finding 1: proving blocking finding 1 of 1`). `review.lanes` 1 is one piece at a time.
 - Only what changed is reviewed again. A piece that passed is remembered by the same kind of
   hash of its own lines, in the run row of the ledger (`pulls[].pieces`). A piece that did not pass
   is kept there as 0, which forgets an older pass. On a new head, a piece
@@ -519,7 +537,8 @@ them one at a time.
   The memory is this machine's own ledger: a runner that starts with an empty one reviews every
   piece. When every piece passed before, all are reviewed, because a verdict needs a review.
   `--force` keeps nothing.
-- When nobody answers on a piece either, the diff is cut once more, to half the size. Nobody
+- When nobody answers on a piece either, the diff is cut once more, to half the size, also when that
+  gives as many pieces as before. Only when it gives the very same pieces is nobody asked again. Nobody
   answering on those is exit 3 with no status. A model that is signed out or out of credits is
   never asked again with less: that is a skip, not a size problem.
 
@@ -552,14 +571,16 @@ test it is. Set `commands.proof` to have only the new test run.
 
 A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
 test has to fail under a name that is not among the failures without it, twice in a row. Anything less
-is `unproven`, so a blocking finding there is never dropped on a guess. `commands.setup`, when the repo
-sets it, runs in the work tree first. A link the model adds is not followed.
+is `unproven`, so a blocking finding there is never dropped on a guess. A run that does not finish in
+the time limit is neither a pass nor a failure: the finding is `unproven` and the report says which run
+did not finish. `commands.setup`, when the repo sets it, runs in the work tree first. A link the model
+adds is not followed.
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
 PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
 the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
-holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and no finding that blocks, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
@@ -723,7 +744,8 @@ the like) gets no such pass: a failing trial run is a skip that names the flag, 
 stopped before the tests after that failure ran. A command that could not run (not found, or over 30 minutes) is never a pass:
 that pull request is skipped, the rest of the queue goes on, and the run ends with exit 3. The
 whole test command is run, because there is no general way to run only a pull request's own tests.
-A dry run tries no merge.
+A dry run tries no merge. In CI the runner needs whatever these commands need: this repo's
+`to-staging.yml` installs pytest, and the copy `init` writes has a comment where your install step goes.
 
 Restacking. A squash or a rebase writes new commits for what landed, so the pull request stacked on
 it no longer sits on the base and a plain merge would conflict on every line both touched. `stage`
@@ -794,7 +816,7 @@ its own review. It needs models, so run it on your machine; CI never runs it.
 - The report names the pull requests, the files more than one of them changed (see
   `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
   `--to` do not go with `--review` (exit 2).
-- A big diff is reviewed in pieces. The run remembers which pieces passed, even when the review
+- A big diff is reviewed in pieces, up to `review.lanes` at a time. The run remembers which pieces passed, even when the review
   fails, so the next `preflight --review` only asks about pieces that are new or changed. A piece
   that had a blocking finding is asked again, and a run that stopped with exit 3 remembers nothing.
   The report says how many pieces were asked and how many were carried from an earlier run, so a
@@ -1208,7 +1230,9 @@ each other or the repo, such as two files naming two test commands.
   supports, or that no check could settle it.
 - `--open-pr` (write permission needed) rewrites the losing rule with the supported command or
   path, pushes `cmem-push/instructions-<base sha>` and opens one PR into the base branch. What no
-  check could settle is listed in the PR and left alone.
+  check could settle is listed in the PR and left alone. The rewrites are made in a fresh checkout,
+  so nothing else the model changed, added or committed gets into the PR. A command or path that its
+  own quoted rule does not spell out is never written into the other file.
 - Each run is one `resolutions` row of kind `instructions`. Exit 3 when no model could be used or
   the model wrote no list.
 
@@ -1706,7 +1730,8 @@ are the defaults:
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
+             "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
@@ -1732,6 +1757,9 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
 - `commands.proof`, when set, must hold `{files}`, the place for the test files it runs. It is used by
   the red-first proof of `pr` and by the proof of a blocking finding in `review`.
+- `review.lanes`, 1 or more, is how many pieces of a big diff are reviewed and proven at once. Proofs
+  then run your test command in several work trees at once: a suite that cannot run twice side by side
+  (a fixed port, one shared database) wants 1.
 - `triage.verdicts` maps a name to `{"means", "next"}`, with `next` one of `land`, `finish`, `close`,
   `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
   and `HOLD`. `triage.protected_verdict` must be one of the names.
@@ -1822,7 +1850,17 @@ GitHub evicted after 7 days unused) the run goes on and warns that the ledger st
 log and its summary, so nobody reads its result as "no earlier failures". When the restore step
 itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
 earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
-every later run restores. Run the workflow again.
+every later run restores. The restore step can also report a failed download as "not found", so a run
+that found nothing asks GitHub whether a ledger is saved, and stops the same way when there is one or
+GitHub does not answer. Re-run the failed job.
+
+GitHub's save step only warns when its upload fails. So each run then looks its own saved ledger up,
+and ends red when it is not there, also when `stage` or `promote` itself went well: the next run would
+start from an older ledger. What the command did still stands, and its own step shows how it went.
+
+After a red run of either workflow, re-run the failed job instead of waiting for the next hour. GitHub
+lists the run as a failing check on the commit `main` is at. When `staging` is at that same commit,
+`stage` reads it as staging being red and lands nothing until the re-run is green or `staging` moves.
 
 The two workflows share one concurrency group, `cmem-push-ledger`, so they never run at the same
 time in one repo. Without it, both could restore the same ledger, and whichever saved last would drop
@@ -1835,7 +1873,8 @@ cached folder, so the backup lives in the Actions cache and can be evicted with 
 elsewhere if the backup matters.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
-merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
+merges a pull request, `ci.yml` does not run on the new staging commit, and `promote` refuses a commit
+that has no checks. To get that run, add a
 repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
 commit statuses. The workflows use it when it is set and the workflow token when it is not.
 All three templates also fetch cmem-push itself with it, so the tool's repo can be private;
@@ -1959,7 +1998,8 @@ origin by an earlier, longer split is named in a warning so you can close it.
 
 Each part carries its own piece of your `README.md` change, because the `readme` gate holds for every
 pull request. `cmem_push/readme.py` cuts the change into paragraphs (and into list items and table
-rows when there are fewer paragraphs than parts) and gives each to the part whose files it names. The
+rows when there are fewer paragraphs than parts) and gives each to the part whose files it names. A
+table's header, its line of dashes and its first row always go to one part together. The
 last part ends with exactly your README. Nothing is written for you: when there is too little to go
 round, the parts left without one are named in a warning, and so is any part that fails another diff
 gate on its own, because `pr --check` will fail on it.
@@ -2118,7 +2158,7 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Four of its settings need a
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Five of its settings need a
 word:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
@@ -2133,6 +2173,9 @@ word:
 - `commands.failures` is `^FAILED (.+?)(?: - .*)?$`, the test name in each `FAILED` line pytest
   prints. A proof confirms a finding only when a test fails by name, so a model's test file pytest
   cannot collect (an `ERROR` line) leaves the finding `unproven`.
+- `review.lanes` is 6. The combined review of this repo cut 2.4 MB into 102 pieces and took 2 hours
+  47 minutes one piece at a time. A proof here runs only the test files it added (`commands.proof`), in
+  its own work tree, so proofs can run side by side.
 - `commands.test` is `python3 -m pytest -q`, the whole suite with the end-to-end tests, and
   `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
   stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
@@ -2203,7 +2246,9 @@ echo '{"op": "reviewers", "author": "claude"}' |
   listing. A fault inside the jury while one reviewer is asked is `no_answer` from that reviewer
   (exit 0), and nobody is asked when the outage list cannot be read. Every exit prints one JSON line.
 - A review counts only in the known shape: `approve` with no findings, or `changes_requested`
-  with findings that each say something. Anything else is `bad_answer`.
+  with findings that each say something. Anything else is `bad_answer`, and the next reviewer is
+  asked. `jury.py` checks the same shape again: a malformed review the bridge passed on as good is a
+  broken bridge, so the run stops (exit 3).
 
 Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
 `tests/fakes/model_fakes.py`.

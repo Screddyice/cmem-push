@@ -23,11 +23,12 @@ None of the three is a pass. A jury that cannot be run at all raises JuryError (
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import CmemError, config, proc
+from . import CmemError, config, jury_bridge, proc
 from .secrets import has_secret
 
 ASK_SECONDS = 200        # one reviewer, one answer
@@ -61,6 +62,9 @@ class JuryError(CmemError):
     """The jury could not be run at all. Blocked (exit 3), never a pass."""
 
 
+BOOKS = threading.RLock()  # the lanes of one review share its Run: every change to one, and a read of skipped, holds it
+
+
 @dataclass
 class Run:
     """What one command run has learned about its models. The caller makes one and passes it on."""
@@ -71,16 +75,23 @@ class Run:
     jev_calls: int = 0
 
     def skip(self, peer: str, reason: str) -> None:
-        self.skipped.setdefault(peer, reason)  # the first reason is the one reported
+        with BOOKS:
+            self.skipped.setdefault(peer, reason)  # the first reason is the one reported
+
+    def note(self, text: str) -> None:
+        """A note the report should say once."""
+        with BOOKS:
+            if text not in self.notes:
+                self.notes.append(text)
 
     def count_jev(self, cost: float | None) -> None:
         """One more JEV call. A cost JEV did not report (None) is unknown, not free: the report says so."""
-        self.jev_calls += 1
-        note = "JEV reported no cost for at least one call; jev_cost leaves those calls out"
-        if cost is not None:
-            self.jev_cost += cost
-        elif note not in self.notes:
-            self.notes.append(note)
+        with BOOKS:
+            self.jev_calls += 1
+            if cost is not None:
+                self.jev_cost += cost
+            else:
+                self.note("JEV reported no cost for at least one call; jev_cost leaves those calls out")
 
 
 @dataclass(frozen=True)
@@ -152,7 +163,8 @@ def ask(peer: str, instructions: str, content: str, author: str, run: Run,
     if isinstance(result, Failure) and result.kind == SKIPPED:
         run.skip(peer, result.reason)
     elif isinstance(result, Failure) and result.kind == TIMED_OUT:
-        run.timed_out.append(peer)
+        with BOOKS:
+            run.timed_out.append(peer)
     return result
 
 
@@ -162,11 +174,13 @@ def _ask(peer: str, instructions: str, content: str, author: str, timeout: float
                     "content": content, "limit": timeout}, timeout + min(GRACE_SECONDS, timeout / 10))
     if said is None:
         return Failure(peer, None, TIMED_OUT, f"no answer in {timeout}s", round(time.monotonic() - started, 1))
-    if said.get("time_limit") == "jury" and JURY_LIMIT_NOTE not in run.notes:
-        run.notes.append(JURY_LIMIT_NOTE)
+    if said.get("time_limit") == "jury":
+        run.note(JURY_LIMIT_NOTE)
     try:
         model, seconds = said["model"], float(said["seconds"])
         if said["ok"] is True:
+            if not jury_bridge.shaped(said):  # the bridge refuses a reviewer's malformed review, so this one is broken
+                raise ValueError("not a review")
             return Answer(peer, model, said["verdict"], said["summary"], list(said["findings"]), seconds)
         reason = str(said["reason"] or "") or "no usable reply, and the jury gave no reason"
         kind = SKIPPED if said["kind"] == "outage" else classify(reason)

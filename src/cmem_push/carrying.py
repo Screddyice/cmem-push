@@ -9,48 +9,60 @@ that repeats a change with an open blocking finding fails the same way, with nob
 only from a status whose creator `stage` would trust: an admin of the repo, or a login in
 review.trusted_reviewers. Anyone with write access can post a status, so the creator is checked, not
 just the hash.
-"""
-from . import gh, parking, records, verdicts
 
-HEADS = 10  # earlier heads looked at, newest first, besides the commits right below this head
-_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+A verdict that is missed costs more than a review: a blocked change would get a fresh chance to pass. So a
+head is left out only past HEADS, which the run says, and a list or status that cannot be read stops the review.
+"""
+from . import gh, parking, records, staging, verdicts
+
+# The most commits below this head, and the most force pushes (GitHub lists 100 at a time), that are looked
+# at. Each is one read from GitHub, about 0.3 seconds. Heads in the ledger were reviewed here: all are read.
+HEADS = 100
+_QUERY = """query($owner: String!, $name: String!, $number: Int!, $heads: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    timelineItems(last: 50, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
-      nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } }"""
+    timelineItems(last: $heads, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+      pageInfo { hasPreviousPage } nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } } } } } }"""
 
 
 def earlier_heads(slug, number, sha, run) -> list[str]:
     """Heads this pull request had before sha, newest first: what a force push replaced, then what the
-    ledger holds reviews for. GitHub not answering leaves the ledger's, and the run says so."""
+    ledger holds reviews for. GitHub not answering stops the review: the head it did not name may be blocked."""
     owner, _, name = str(slug).partition("/")
-    pushed = []
+    found = gh.api("graphql", "POST", {"query": _QUERY, "owner": owner, "name": name, "number": int(number),
+                                       "heads": HEADS})
     try:
-        found = gh.api("graphql", "POST", {"query": _QUERY, "owner": owner, "name": name, "number": int(number)})
-        nodes = found["data"]["repository"]["pullRequest"]["timelineItems"]["nodes"]
-        pushed = [node["beforeCommit"]["oid"] for node in nodes if node and node.get("beforeCommit")]
-    except (gh.GhError, KeyError, TypeError, AttributeError):
-        run.notes.append("could not read the pull request's force pushes from GitHub, so only the commits below this "
-                         "head and heads in the ledger were checked for an earlier verdict")
+        items = found["data"]["repository"]["pullRequest"]["timelineItems"]
+        pushed = [node["beforeCommit"]["oid"] for node in items["nodes"] if node and node.get("beforeCommit")]
+        if (items.get("pageInfo") or {}).get("hasPreviousPage"):
+            run.notes.append(f"only the newest {HEADS} force pushes of this pull request were checked for an earlier "
+                             "verdict, not the ones before those")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise gh.GhError(f"gh gave an unexpected answer for the force pushes: {type(exc).__name__} {exc}") from None
     reviewed = [row["sha"] for row in records.reviews(slug, number) if not row["error"]]
-    heads = dict.fromkeys(head for head in [*reversed(pushed), *reversed(reviewed)] if head != sha)
-    return list(heads)[:HEADS]
+    return list(dict.fromkeys(head for head in [*reversed(pushed), *reversed(reviewed)] if head != sha))
 
 
 def find(slug, cfg, run, number, sha, diff_hash, labelled=False, near=()) -> tuple | None:
     """The newest trusted verdict another head got for this same change: (that head, "pass" or "fail"). None
     when there is none, when that review ended with neither a pass nor a blocking finding, and when a
     person took the label `parked` off since: then it is reviewed. near is the commits right below sha,
-    newest first: the heads before an ordinary push, which GitHub lists nowhere."""
+    newest first and at most HEADS of them: the heads before an ordinary push, which GitHub lists nowhere."""
+    trust = staging.Trust(slug, cfg.review.trusted_reviewers)  # asks GitHub about an account once
+    if len(near) >= HEADS:
+        run.notes.append(f"only the {HEADS} commits right below this head were checked for an earlier verdict, not any "
+                         "below those")
     newest = None  # (head, status) of the trusted verdict set last; heads in the order looked at break a tie
     for old in dict.fromkeys([*near, *earlier_heads(slug, number, sha, run)]):
         try:
             statuses = gh.statuses(slug, old)
-        except gh.GhError:
-            continue  # GitHub no longer has that commit
+        except gh.GhError as refused:
+            if "HTTP 404" in refused.stderr or "HTTP 422" in refused.stderr:
+                continue  # GitHub no longer has that commit
+            raise  # it may hold a blocking finding: not read is not the same as no verdict
         last = next((s for s in statuses if s["context"] == verdicts.CONTEXT), None)  # newest first
         if not last or verdicts.read_hash(last["description"]) != diff_hash:
             continue
-        if _trusted(slug, cfg, last["creator"]):
+        if trust(last["creator"]):
             if newest is None or (last.get("created_at") or "") > (newest[1].get("created_at") or ""):
                 newest = old, last
             continue
@@ -65,14 +77,3 @@ def find(slug, cfg, run, number, sha, diff_hash, labelled=False, near=()) -> tup
         return old, "pass"
     lifted = parking.was(last["description"]) and not labelled
     return (old, "fail") if verdicts.blocked(last) and not lifted else None
-
-
-def _trusted(slug, cfg, creator) -> bool:
-    if not creator:
-        return False
-    if creator in list(cfg.review.trusted_reviewers):
-        return True
-    try:
-        return gh.permission(slug, creator) == "admin"
-    except gh.GhError:
-        return False  # a permission that cannot be read is not trust

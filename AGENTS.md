@@ -138,15 +138,17 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ### `pr`: open the PR fast, with proof
 
-1. Resolve repo, branch and base (`staging` when `origin/staging` exists, else the default branch).
-2. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
-   test pass. Run the configured `lint`, `test` and `e2e` commands there.
-3. Red-first proof: run the changed tests against the base code. At least one must fail there and
-   pass on the branch. Production code changed with no test change fails the gate unless
-   `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
-4. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded;
+1. Resolve repo, branch and base (`--base`, else the base of the branch's open PR, else `base` from the
+   config, else `staging` when `origin/staging` exists, else the default branch), and fetch the base.
+2. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded;
    over it the change is split, and only `--no-split` or `--check` makes size a failure),
-   secret patterns, debug residue, and `README.md` touched.
+   secret patterns, debug residue, and `README.md` touched. Any other failed gate ends the
+   run before step 3.
+3. Testing environment: a clean `git worktree` of the commit, so untracked local files cannot make a
+   test pass. Run the configured `lint`, `typecheck`, `test` and `e2e` commands there.
+4. Red-first proof: run the changed tests against the base code. At least one must fail there and
+   pass on the branch. Production code changed with no test change fails the gate, before step 3 runs,
+   unless `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
 5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
    test output. If a PR already exists, update it. `--title`, `--what` and `--why` replace the text
    taken from the commits; `--base` names another base.
@@ -166,7 +168,7 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
    `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
 4. Score: one JEV yes/no question, "is this safe to merge into staging?", answered from the PR text,
    check results and all findings so far. The probability of yes is the merge score.
-5. Decide: a confirmed blocking finding fails (see "Nothing waits"). A score of 0.80 or more passes. With
+5. Decide: a blocking finding that is not disputed fails (see "Nothing waits"). A score of 0.80 or more passes. With
    `review.calibration` set (`[raw score, probability]` points, raw scores strictly rising, probabilities
    not falling, all from 0 to 1), the raw score is first turned into the probability of the highest point
    at or under it (0 under the first point), and that is what is compared; the comment, the status
@@ -337,7 +339,9 @@ Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions 
 (`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with
 `if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
 warns that the ledger started empty. A restore that errors stops the job before the command runs, and
-that run saves nothing, so an empty ledger never replaces the good one.
+that run saves nothing, so an empty ledger never replaces the good one. The cache actions report some
+errors as a plain miss or a warning, so neither is taken at its word: a miss counts only when GitHub
+lists no saved ledger, and after the save the run looks its own copy up and ends red without it.
 Both workflows use one concurrency group, `cmem-push-ledger`, with `cancel-in-progress: false`, so
 they never run at once and neither saves over the other's rows; the second waits. A configured sqlite
 production database is backed up under `CMEM_PUSH_HOME` before a promotion migrates it (`backup.py`),
@@ -501,7 +505,7 @@ branch is not ours to restack. It happens when the diff is over `limits.diff_byt
 reviewer answered on the whole diff: a reviewer that times out is followed by the next one in the
 order, and the diff is cut only when none of them answered (a timeout is not a skip: the model is
 there, the input may be too big). The diff is cut into pieces of at most `limits.piece_bytes`, a
-source file with its tests, and each piece is reviewed and scored on its own, one at a time. When
+source file with its tests, and each piece is reviewed and scored on its own. When
 nobody answers on a piece either, the pieces are cut once more, to half that size. Every piece is sent with
 the full list of changed files and a line on what each one holds, because a reviewer that sees one
 piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
@@ -514,6 +518,16 @@ blocking finding about a file outside
 its piece is asked again once against that file's piece before it counts. The PR's score is its
 lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
 reviewed in pieces and how many.
+
+Up to `review.lanes` pieces are in flight at once (`judging._pieces`, also for `preflight --review`).
+A piece's review, second looks, proofs and score stay in its lane and the parts come back in piece
+order, so while every reviewer answers, the same answers give the same outcome with any number of
+lanes. A reviewer that gave no answer in any lane is asked last by pieces that start after that, so
+after a miss timing decides who those pieces ask first, and that can change the outcome. No reviewer or no score in one lane
+is still exit 3 with no status: no new piece starts, the lanes in flight finish, and the error of the
+lowest-numbered failed piece is raised. Changes to the shared `jury.Run` hold `jury.BOOKS`; the shared
+`proving.Prover` gives each proof its own work tree. Ctrl-C calls `proc.halt()`, which stops every
+command a lane runs and starts none until the lanes have ended.
 
 `bench` reports reviewer timeouts by diff size, and `policy` recommends the limit: the largest
 size at which reviewers still answered at least nine times in ten.
@@ -751,8 +765,8 @@ of six pieces had still not passed.
   contract says a blocking finding blocks, it means one that is not disputed. About half the
   blocking labels on the core PR were wrong. In the ledger a confirmed finding stays `open` with its
   test's path in `note`; a disputed one is `dismissed` with a note that starts `disputed:`.
-- A confirmed finding is fixed. On our own branch `resolve` takes the confirmed findings with
-  their failing tests as its gap list, fixes, runs the gates and pushes. On a contributor's branch
+- A finding that blocks is fixed. On our own branch `resolve` takes the open blocking findings, with
+  the failing tests of the confirmed ones, as its gap list, fixes, runs the gates and pushes. On a contributor's branch
   the findings and tests are posted and `resolve` works on our own branch that carries their
   commits.
 - Only what changed is reviewed again. A pass belongs to the lines the PR adds and removes, with
@@ -768,7 +782,7 @@ of six pieces had still not passed.
   for the next `review --all`, which reviews every open PR that has no status on its head. CI never
   calls a model: that run happens every hour only on a machine where `install --schedule` was run.
   Exit 3 for this run; no status is set.
-- Unsure. A score under the threshold with nothing confirmed gets another round from a different
+- Unsure. A score under the threshold with no finding that blocks gets another round from a different
   model, up to `review.max_rounds`.
 - Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
   `review.max_rounds` without a pass, the PR is parked: a failure status, the label `parked`, one
@@ -949,7 +963,8 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
+             "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
@@ -990,7 +1005,8 @@ src/cmem_push/
   pieces.py         units, import order, parts and review pieces
   records.py        the version 2 ledger tables
   steps.py          step timings in args.detail["steps"]; steps may nest, so a total is not their sum
-  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp
+  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp.
+                    about(label) puts what a lane's lines are about in front of them
   modes.py          full or advisory, from the actor's permission
   jev.py, jury.py, jury_bridge.py, reviewing.py   scoring, reviewers, skipped models, the scorer's evidence
   secrets.py        the one secret pattern

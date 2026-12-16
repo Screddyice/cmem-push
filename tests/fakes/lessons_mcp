@@ -3,6 +3,7 @@
 
 It is started as `lessons_mcp <name>`. State file (JSON, path in CMEM_PUSH_FAKE_LESSONS_STATE):
     {"<name>": {"text": "what the tool answers", "mode": "ok"}}
+A "result" in place of "text" is the whole tools/call result, sent as it is.
 Modes: "ok"; "is_error" answers with isError; "rpc_error" answers with a JSON-RPC error; "garbage"
 prints a line that is not JSON; "silent" prints nothing; "exit" exits 1 before reading; "hang" sleeps
 for "seconds" (default 30). Every tools/call is appended to <state file>.log as {"source", "name",
@@ -38,6 +39,8 @@ for line in sys.stdin:
             continue
         if mode == "rpc_error":
             reply["error"] = {"code": -32000, "message": "internal error"}
+        elif "result" in state:
+            reply["result"] = state["result"]
         else:
             reply["result"] = {"isError": mode == "is_error",
                                "content": [{"type": "text", "text": state.get("text", "")}]}
