@@ -160,9 +160,12 @@ echo '{"op": "reviewers", "author": "claude"}' |
 - It uses four functions from the jury: `ask_peer`, `chain`, `model_for` and `outages`. If one is
   missing it exits 3 before it asks anything, so a jury update cannot turn into a wrong answer.
 - One process asks one reviewer. Whatever the jury or a reviewer's CLI prints goes to stderr.
-- Exit codes: 0 the bridge worked, 2 a bad request, 3 the jury could not be loaded or failed while
-  listing its reviewers. A fault inside the jury while one reviewer is asked is `no_answer` from
-  that reviewer, and nobody is asked when the outage list cannot be read.
+- Exit codes: 0 the bridge worked, 2 a bad request, 3 for either request when the jury could not
+  be loaded or lacks one of the four functions, and for `reviewers` when the jury failed while
+  listing. A fault inside the jury while one reviewer is asked is `no_answer` from that reviewer
+  (exit 0), and nobody is asked when the outage list cannot be read. Every exit prints one JSON line.
+- A review counts only in the known shape: `approve` with no findings, or `changes_requested`
+  with findings that each say something. Anything else is `bad_answer`.
 
 Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
 `tests/fakes/model_fakes.py`.

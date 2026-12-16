@@ -59,7 +59,7 @@ def main(argv):
         return finish(2, {"ok": False, "error": "bad request: %s: %s" % (type(exc).__name__, exc)})
     try:
         jury = load(argv[1])
-    except Exception as exc:  # a missing file, a missing dependency, or code that fails on import
+    except (Exception, SystemExit) as exc:  # a missing file, a missing dependency, or code that fails or exits on import
         return finish(3, {"ok": False, "error": "cannot load the jury module %s: %s: %s"
                                                 % (argv[1], type(exc).__name__, exc)})
     missing = [name for name in REQUIRED if not callable(getattr(jury, name, None))]
@@ -73,7 +73,7 @@ def main(argv):
                 raise TypeError("chain did not return a list of reviewer names")
             listed = {"ok": True, "chain": list(order), "outages": _outages(jury),
                       "models": {peer: _model(jury, peer, author) for peer in order}}
-        except Exception as exc:  # a list that cannot be trusted is no list: the caller stops
+        except (Exception, SystemExit) as exc:  # a list that cannot be trusted is no list: the caller stops
             return finish(3, {"ok": False, "error": "the jury failed while listing its reviewers: %s: %s"
                                                     % (type(exc).__name__, exc)})
         return finish(0, listed)
@@ -106,31 +106,32 @@ def load(path):
 
 def ask(jury, author, peer, instructions, content):
     answer = {"ok": False, "peer": peer, "model": None, "seconds": 0.0}
-    started = time.time()
+    started = time.monotonic()
     try:  # a fault anywhere inside the jury costs this reviewer, not the whole run
         if peer in _outages(jury):  # checked first: an outage list that cannot be read asks nobody
             try:
                 answer["model"] = _model(jury, peer, author)
-            except Exception:
+            except (Exception, SystemExit):
                 pass  # it is out either way, and the caller skips it by name
             return dict(answer, kind="outage", reason="the jury lists it as in an outage")
         answer["model"] = _model(jury, peer, author)
         note = getattr(jury, "FAILURE", None)
         if isinstance(note, dict):
             note.clear()  # only a reason written by this call counts
-        started = time.time()
+        started = time.monotonic()
         result = jury.ask_peer(peer, instructions, content, USE, author)
-    except Exception as exc:
-        return dict(answer, kind="no_answer", seconds=round(time.time() - started, 1),
+    except (Exception, SystemExit) as exc:  # SystemExit: a reviewer's own wrapper may call sys.exit
+        return dict(answer, kind="no_answer", seconds=round(time.monotonic() - started, 1),
                     reason="the jury raised %s: %s" % (type(exc).__name__, exc))
-    answer["seconds"] = round(time.time() - started, 1)
+    answer["seconds"] = round(time.monotonic() - started, 1)
     if result is None:
+        note = getattr(jury, "FAILURE", None)  # read again: the jury may have put a new note in its place
         reason = note.get("reason") if isinstance(note, dict) else None
         return dict(answer, kind="no_answer", reason=reason if isinstance(reason, str) else "")
     try:
         verdict, summary, findings = result["verdict"], result["summary"], result["findings"]
         shaped = (verdict in VERDICTS and isinstance(summary, str) and isinstance(findings, (list, tuple))
-                  and all(isinstance(finding, str) for finding in findings)
+                  and all(isinstance(finding, str) and finding.strip() for finding in findings)
                   and bool(findings) == (verdict == "changes_requested"))
     except (KeyError, TypeError):
         shaped = False
