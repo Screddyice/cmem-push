@@ -107,3 +107,19 @@ def test_this_repos_own_workflows_run_the_code_they_checked_out(name):
     text = (OURS / name).read_text(encoding="utf-8")
     assert "PYTHONPATH: src" in text and not any(placeholder in text for placeholder in PLACEHOLDERS)
     assert ".cmem-push-tool" not in text
+
+
+TOOL_TOKEN = "${{ secrets.CMEM_PUSH_TOKEN || github.token }}"
+
+
+def _step(text, name) -> str:
+    """The text of the step with this name, up to the next step."""
+    return text.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+
+
+@pytest.mark.parametrize("name", [*SCHEDULED, "pr-check.yml"])
+def test_every_template_fetches_the_tool_with_the_same_token_rule(name):
+    """A private tool repo needs CMEM_PUSH_TOKEN to be fetched; the workflow's own token is only the fallback."""
+    fetch = _step((TEMPLATES / name).read_text(encoding="utf-8"), "Get cmem-push")
+    assert f"token: {TOOL_TOKEN}" in fetch and "persist-credentials: false" in fetch
+    assert {line.strip() for line in fetch.splitlines() if line.strip().startswith("token:")} == {f"token: {TOOL_TOKEN}"}

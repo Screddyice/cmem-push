@@ -1642,6 +1642,10 @@ GitHub starts no workflow for a push made with a workflow's own token. So when `
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
 repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
 commit statuses. The workflows use it when it is set and the workflow token when it is not.
+All three templates also fetch cmem-push itself with it, so the tool's repo can be private;
+`pr-check.yml` still sets `cmem-push/size` with the workflow's own token. GitHub gives a pull request
+from a fork no secrets, so with a private tool repo the check on a fork's pull request cannot fetch
+the tool and fails.
 
 ### The hourly review
 
