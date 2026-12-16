@@ -21,11 +21,13 @@ from pathlib import Path
 from . import CmemError, commands, config, gitio, ledger
 
 
+BROKEN: dict[str, str] = {}  # command files that could not be imported in this process: name -> why
+
+
 def emit(args, data: dict, text: str = "") -> None:
-    """With --json: data as one JSON object on stdout, text on stderr. Otherwise text on stdout."""
-    args.emitted = True
-    if args.json:
-        print(json.dumps(data, default=str))
+    """Give the command's answer. With --json, data is the one JSON object main prints when the command
+    ends (so it always agrees with the exit code) and text goes to stderr. Otherwise text goes to stdout."""
+    args.emitted, args.answer = True, data
     if text:
         print(text, file=sys.stderr if args.json else sys.stdout)
 
@@ -46,17 +48,24 @@ class _Subparsers:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cmem-push", description=sys.modules[__package__].__doc__)
     subparsers = _Subparsers(parser.add_subparsers(dest="command", metavar="command", required=True))
+    BROKEN.clear()
     for info in sorted(pkgutil.iter_modules(commands.__path__), key=lambda found: found.name):
         try:
             module = importlib.import_module(f"{commands.__name__}.{info.name}")
-        except Exception as exc:  # one command file that cannot load must not pass for a missing command
-            raise CmemError(f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}") from exc
+        except Exception as exc:
+            # The command stays in the list and is blocked when asked for, so it can never pass for an
+            # unknown or missing command. The others still run, and doctor reports the broken file.
+            BROKEN[info.name] = f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}"
+            subparsers.add_parser(info.name, help="cannot be loaded: run doctor").set_defaults(func=None)
+            continue
         if hasattr(module, "register"):
             module.register(subparsers)
     return parser
 
 
 def _run(args, target: Path) -> int:
+    if args.command in BROKEN:
+        raise CmemError(BROKEN[args.command])
     config.channel()  # a channel that does not exist would leave this run out of every ledger
     try:
         args.repo = gitio.root(target)
@@ -86,7 +95,10 @@ def main(argv=None) -> int:
         return code
     target = Path(args.repo).expanduser().resolve()
     args.repo = args.slug = args.branch = args.sha = args.config = None
-    args.detail, args.emitted, error = {}, False, ""
+    args.detail, args.emitted, args.answer, error = {}, False, None, ""
+    for name, why in BROKEN.items():
+        if name != args.command:
+            print(f"cmem-push: warning: {why}", file=sys.stderr)
     started, clock = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.monotonic()
     try:
         code = _run(args, target)
@@ -100,8 +112,13 @@ def main(argv=None) -> int:
     if error:
         args.detail["error"] = error
         print(f"cmem-push {args.command}: {error}", file=sys.stderr)
-        if args.json and not args.emitted:
-            print(json.dumps({"command": args.command, "ok": False, "exit_code": code, "error": error}))
+    if args.json and (error or args.emitted):  # exactly one object, printed last, never a success beside a failure
+        answer = args.answer
+        if error:
+            answer = {"command": args.command, "ok": False, "exit_code": code, "error": error}
+            if args.emitted:
+                answer["partial"] = args.answer
+        print(json.dumps(answer, default=str))
     try:  # the contract has three outcomes: a usage or config error (2) is recorded as failed, like 1
         ledger.record_run(args.command, args.slug or str(args.repo or target), args.branch or "",
                           args.sha or "", started, int((time.monotonic() - clock) * 1000),

@@ -140,16 +140,39 @@ def test_an_unknown_channel_stops_the_command_before_it_runs(hello, git_repo, ca
     assert "hello there" not in err
 
 
-def test_a_command_file_that_cannot_be_imported_is_blocked_not_a_crash(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def broken_command(tmp_path, monkeypatch):
     extra = tmp_path / "broken_commands"
     extra.mkdir()
     (extra / "broken.py").write_text("import a_module_that_is_not_installed\n")
     monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
     monkeypatch.delitem(sys.modules, "cmem_push.commands.broken", raising=False)
+
+
+def test_a_command_file_that_cannot_be_imported_is_blocked_when_it_is_asked_for(broken_command, capsys):
+    """It must not read as an unknown command (exit 2) or vanish from the list: it is there and cannot run."""
+    assert cli.main(["broken", "--json"]) == 3
+    out, err = capsys.readouterr()
+    answer = json.loads(out)
+    assert answer["exit_code"] == 3 and answer["ok"] is False
+    assert "broken.py" in answer["error"] and "a_module_that_is_not_installed" in answer["error"]
+    assert ledger.last("broken")["outcome"] == "blocked"
+
+
+def test_doctor_still_runs_and_reports_a_command_file_that_cannot_be_imported(broken_command, capsys):
     assert cli.main(["doctor", "--json"]) == 3
     out, err = capsys.readouterr()
-    assert json.loads(out)["exit_code"] == 3 and "a_module_that_is_not_installed" in json.loads(out)["error"]
-    assert "broken" in err
+    check = next(c for c in json.loads(out)["checks"] if c["name"] == "command broken")
+    assert check["required"] and not check["ok"] and "a_module_that_is_not_installed" in check["detail"]
+    assert "broken.py" in err
+
+
+def test_another_command_runs_beside_a_broken_one_and_says_so(broken_command, hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["repo"] == str(git_repo.path)
+    assert "cannot load the command file broken.py" in err
 
 
 def test_repo_expands_a_tilde_that_no_shell_expanded(hello, git_repo, sandbox, capsys):
@@ -185,7 +208,9 @@ def test_a_failure_after_the_answer_was_printed_still_leaves_one_json_object(hel
     hello()
     assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "late", "--json"]) == 3
     out, err = capsys.readouterr()
-    assert json.loads(out) == {"where": str(git_repo.path)}  # a Path is printed as text, and only once
+    answer = json.loads(out)  # one object, and it agrees with the exit code
+    assert answer == {"command": "hello", "ok": False, "exit_code": 3,
+                      "error": "failed after the answer was printed", "partial": {"where": str(git_repo.path)}}
     assert "failed after the answer was printed" in err
     assert ledger.last("hello")["outcome"] == "blocked"
 
@@ -200,3 +225,20 @@ def test_doctor_reports_a_tool_that_hangs_instead_of_hanging_with_it(tmp_path, m
     assert cli.main(["doctor", "--json"]) == 3
     found = {check["name"]: check for check in json.loads(capsys.readouterr().out)["checks"]}
     assert found["git"]["ok"] and not found["gh"]["ok"] and "timed out" in found["gh"]["detail"]
+
+
+def test_json_is_printed_once_at_the_end_even_when_a_command_emits_twice(tmp_path, monkeypatch, git_repo, capsys):
+    extra = tmp_path / "twice_commands"
+    extra.mkdir()
+    (extra / "twice.py").write_text(
+        "from cmem_push import cli\n"
+        "def register(subparsers):\n"
+        "    subparsers.add_parser('twice', help='emit twice').set_defaults(func=run)\n"
+        "def run(args):\n"
+        "    cli.emit(args, {'step': 1})\n"
+        "    cli.emit(args, {'step': 2})\n"
+        "    return 0\n")
+    monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
+    monkeypatch.delitem(sys.modules, "cmem_push.commands.twice", raising=False)
+    assert cli.main(["twice", "--repo", str(git_repo.path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"step": 2}

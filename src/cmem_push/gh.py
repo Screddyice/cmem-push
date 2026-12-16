@@ -96,11 +96,15 @@ def api(path, method="GET", fields=None, paginate=False):
 
 
 def current_user() -> str:
-    return api("user")["login"]
+    found = api("user")
+    with _shape("the signed-in user"):
+        return found["login"]
 
 
 def default_branch(slug) -> str:
-    return api(f"repos/{slug}")["default_branch"]
+    found = api(f"repos/{_repo(slug)}")
+    with _shape("the repo"):
+        return found["default_branch"]
 
 
 def _pr(ref) -> str:
@@ -158,17 +162,22 @@ def pr_comments(slug, number) -> list[dict]:
     comments = api(f"repos/{_repo(slug)}/issues/{_seg(number, 'the PR number')}/comments", paginate=True) or []
     if not isinstance(comments, list):
         raise GhError(f"gh gave an unexpected answer for the comments: {type(comments).__name__}, not a list")
-    return [{"id": c["id"], "author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
-             "created_at": c.get("created_at", "")} for c in comments]
+    with _shape("the comments"):
+        return [{"id": c["id"], "author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
+                 "created_at": c.get("created_at", "")} for c in comments]
 
 
 def pr_labels(slug, number) -> list[str]:
-    return [label["name"] for label in pr_view(slug, number, "labels")["labels"]]
+    found = pr_view(slug, number, "labels")
+    with _shape("the PR labels"):
+        return [label["name"] for label in found["labels"]]
 
 
 def pr_mergeable(slug, number) -> str:
     """MERGEABLE, CONFLICTING or UNKNOWN."""
-    return pr_view(slug, number, "mergeable")["mergeable"]
+    found = pr_view(slug, number, "mergeable")
+    with _shape("the PR mergeable state"):
+        return found["mergeable"]
 
 
 def check_runs(slug, sha) -> list[dict]:

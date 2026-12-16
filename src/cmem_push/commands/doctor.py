@@ -32,6 +32,8 @@ def run(args) -> int:
               _file("jev", config.jev_launcher()),
               _file("jury module", config.jury_module(), executable=False),
               _file("jury python", config.jury_python())]
+    checks += [{"name": f"command {name}", "required": True, "ok": False, "detail": why}
+               for name, why in sorted(cli.BROKEN.items())]
     ok = all(check["ok"] for check in checks if check["required"])
     lines = [f"{'ok' if c['ok'] else 'MISSING' if c['required'] else 'missing':<9}{c['name']:<13}{c['detail']}"
              for c in checks]

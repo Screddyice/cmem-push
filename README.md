@@ -149,7 +149,17 @@ should never do by accident:
   checks a lease on that branch alone.
 - `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
 - A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
-  as "no PRs" or "no statuses".
+  as "no PRs" or "no statuses". The same goes for JSON in a shape the call does not expect, and for
+  opening a PR that prints no URL.
+- An owner, repo, commit, login or PR number with a slash, dots or a query in it is refused before
+  it reaches a GitHub API path, so a value cannot point a call at another endpoint.
+- `base` and `production` must be branch names as git defines them. A revision or a refspec
+  (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
+- With `--json` a command prints exactly one object, when it ends. If it fails after giving an
+  answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
+  `partial`, so a success never sits beside a failing exit code.
+- A command file that cannot be imported stays in the command list and exits 3 when asked for. The
+  other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.

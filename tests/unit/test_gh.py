@@ -274,3 +274,16 @@ def test_a_value_that_would_point_the_api_path_somewhere_else_is_refused(fake_gh
     with pytest.raises(gh.GhError) as caught:
         call()
     assert "refusing" in str(caught.value) and fake_gh.calls() == []
+
+
+def test_every_reader_turns_an_unexpected_shape_into_a_gh_error(fake_gh):
+    fake_gh.rule(r"/comments", [{"body": "no id"}])
+    fake_gh.rule(r"^pr view 7 .*--json labels", {"labels": [{"color": "red"}]})
+    fake_gh.rule(r"^pr view 7 .*--json mergeable", {})
+    fake_gh.rule(r"^api user$", {"message": "Bad credentials"})
+    fake_gh.rule(r"^api repos/acme/widget$", {"message": "Not Found"})
+    for call in (lambda: gh.pr_comments(SLUG, 9), lambda: gh.pr_labels(SLUG, 7), lambda: gh.pr_mergeable(SLUG, 7),
+                 gh.current_user, lambda: gh.default_branch(SLUG)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "unexpected" in str(caught.value)
