@@ -14,7 +14,8 @@ and a time limit:
                 failed. The finding blocks as it would have without a proof.
 
 On a head whose tests already fail, a test that fails proves something only when commands.failures can
-name it, it is not one that fails without it, and it fails twice. Anything less is unproven.
+name it, it is not one that fails without it, and it fails twice. Anything less is unproven. A run that did
+not finish in the time limit counts as neither a pass nor a failure, whichever run it was.
 
 With commands.proof set, only the files the model added run, in place of {files}. A failure then confirms
 without asking whether the head was red already: no older test was in the run.
@@ -65,6 +66,7 @@ class Prover:
         self.kept = config.home() / "proofs" / str(slug).replace("/", "__") / str(number) / sha[:12]
         self.trees, self.free, self.count = [], [], 0  # every work tree made; those no proof is using now
         self.red, self.known = None, set()  # do the head's tests fail without any new test, and which
+        self.hung = False  # that run did not finish, so red is not an answer
         self._here, self._lock, self._red_lock = threading.local(), threading.Lock(), threading.Lock()
 
     @property
@@ -138,6 +140,9 @@ class Prover:
         with self._red_lock:  # asked once, for every lane: would the command fail on this head anyway?
             if self.red is None:
                 self._without(tree, added, command)
+        if self.hung:
+            return UNPROVEN, (f"the test command did not finish in {self.seconds}s on this head without the new test, "
+                              "so it cannot be told whether the head's own tests fail"), ""
         if self.red:
             return self._beside(tree, added, command, model, done)
         return self._failed("test", tree, added, model, done)
@@ -173,7 +178,11 @@ class Prover:
             return UNPROVEN, ("tests already fail on this head and no new one failed by name, so it cannot be told "
                               f"whether the test {model} wrote passed"), ""
         progress.say("proof: running the test command again, to see the new test fail twice")
-        new &= self._names(proc.run(command, cwd=tree, timeout=self.seconds))
+        again = proc.run(command, cwd=tree, timeout=self.seconds)
+        if again.timed_out:
+            return UNPROVEN, (f"the test {model} wrote failed once, and the test command did not finish in "
+                              f"{self.seconds}s when it was run again"), ""
+        new &= self._names(again)
         if not new:
             return UNPROVEN, f"the test {model} wrote failed once and passed when it was run again", ""
         return (CONFIRMED, f"a test written by {model} fails on this head, twice, beside {len(self.known)} that fail "
@@ -186,7 +195,7 @@ class Prover:
             shutil.move(tree / name, aside / name)
         progress.say("proof: running the test command without the new test")
         done = proc.run(command, cwd=tree, timeout=self.seconds)
-        self.red, self.known = not done.ok, self._names(done)
+        self.red, self.known, self.hung = not done.ok, self._names(done), done.timed_out
         for name in added:
             shutil.move(aside / name, tree / name)
         shutil.rmtree(aside, ignore_errors=True)
@@ -215,8 +224,10 @@ class Prover:
         if command:
             progress.say("proof: running the setup command")
         done = proc.run(command, cwd=tree, timeout=self.seconds) if command else None
-        if done is None or done.ok and not done.timed_out:
+        if done is None or done.ok:
             return ""
+        if done.timed_out:
+            return f"the setup command (commands.setup) did not finish in {self.seconds}s on this head"
         said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()] or ["no output"]
         return f"the setup command (commands.setup) did not pass on this head: {said[-1][:200]}"
 

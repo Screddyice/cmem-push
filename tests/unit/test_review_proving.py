@@ -191,6 +191,56 @@ def test_on_such_a_head_anything_less_than_a_new_name_twice_proves_nothing(repo,
     assert (item.state, item.blocks, item.why) == ("unproven", True, why)
 
 
+def hangs(monkeypatch, command, nth):
+    """The nth run of command does not finish in its time limit. Returns the list its runs are counted in."""
+    real, runs = proving.proc.run, []
+
+    def run(cmd, **more):
+        runs.extend([cmd] if cmd == command else [])
+        if cmd == command and len(runs) == nth:
+            return proving.proc.Result(124, "FAILED tenant filter\n", "timed out after 60s", timed_out=True)
+        return real(cmd, **more)
+    monkeypatch.setattr(proving.proc, "run", run)
+    return runs
+
+
+def test_a_second_run_that_does_not_finish_is_not_reported_as_the_test_passing(repo, fake_router, monkeypatch):
+    named(repo, "old one")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "echo 'FAILED tenant filter'\n"})
+    runs = hangs(monkeypatch, config.load(repo.path).commands.test, 3)  # with the test, without it, with it again
+    item = finding()
+    with prover(repo, seconds=60) as proof:
+        proof.prove(item)
+    assert len(runs) == 3 and (item.state, item.blocks, item.test) == ("unproven", True, "")
+    assert item.why == ("the test claude-opus-5-5 wrote failed once, and the test command did not finish in 60s when it "
+                        "was run again")
+
+
+def test_a_run_without_the_new_test_that_does_not_finish_says_nothing_about_the_heads_tests(repo, fake_router, monkeypatch):
+    """The head's own tests pass. The run that would show it timed out, so neither this finding nor the next
+    one, which shares that run, may be told that the head's tests fail."""
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    runs = hangs(monkeypatch, TESTS, 2)
+    first, second = finding(), finding("app.txt:1 another")
+    with prover(repo, seconds=60) as proof:
+        proof.prove(first)
+        proof.prove(second)
+    assert len(runs) == 3, "the run without the new test is still made once for all findings"
+    for item in (first, second):
+        assert (item.state, item.blocks, item.test) == ("unproven", True, "")
+        assert item.why == ("the test command did not finish in 60s on this head without the new test, so it cannot be "
+                            "told whether the head's own tests fail")
+
+
+def test_a_setup_command_that_does_not_finish_is_not_reported_as_one_that_failed(repo, fake_router):
+    (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": TESTS, "setup": "sleep 5"}}))
+    item = finding()
+    with prover(repo, seconds=1) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks) == ("unproven", True)
+    assert item.why == "the setup command (commands.setup) did not finish in 1s on this head"
+
+
 def test_the_setup_command_prepares_the_work_tree_and_what_it_leaves_is_no_test_of_the_models(repo, fake_router):
     (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": f"test -e deps || exit 9; {TESTS}",
                                                                       "setup": "echo ready > deps"}}))
