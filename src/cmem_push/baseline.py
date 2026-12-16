@@ -20,12 +20,18 @@ from . import CmemError, proof, records
 
 # Flags that stop a test run at its first failure, each as a whole word (an "=value" may follow).
 _FAIL_FAST = re.compile(r"(?<![\w-])(-x|--exitfirst|--maxfail|--bail|--fail-fast|-failfast)(?:=\S*)?(?![\w-])")
+# pytest's -x among other short flags (-xvs, -vx): only flags that take no value may come before it, so the x
+# in -rx (a value of -r) does not count. Only within one pytest command, up to the next ; & | or line.
+_PYTEST_X = re.compile(r"\bpy\.?test\b[^;&|\n]*?(?<![\w-])(-[svql]*x[A-Za-z0-9]*)(?![\w-])")
 
 
 def failfast(command: str) -> str:
     """The first flag in command that stops the run at the first failure, or "" when there is none."""
     hit = _FAIL_FAST.search(command or "")
-    return hit[0] if hit else ""
+    if hit:
+        return hit[0]
+    hit = _PYTEST_X.search(command or "")
+    return hit[1] if hit else ""
 
 
 def _named(output: str, pattern: str) -> dict:

@@ -195,6 +195,20 @@ def test_a_fail_fast_run_is_never_cleared_by_the_base(args, tmp_path, flag):
     assert judge.to_dict()["failfast"] == flag.split()[0]
 
 
+@pytest.mark.parametrize("command", ["pytest -xvs tests", "python -m pytest -vx", "pytest tests -sx",
+                                     "py.test -qx", "pytest -xk smoke"])
+def test_x_among_pytests_short_flags_is_fail_fast(args, tmp_path, command):
+    """pytest -xvs stops at the first failure like pytest -x: a failure on the base must not clear it."""
+    judge = baseline.Judge(PATTERN, lambda: ["test_old"], None)
+    ran = proof.run(args, "test", f"printf 'FAILED test_old\\n'; exit 1 # {command}", tmp_path, judge=judge)
+    assert ran.outcome == "failed" and judge.to_dict()["failfast"], ran.why
+
+
+@pytest.mark.parametrize("command", ["pytest -rx tests", "pytest -rxXs", "set -e; pytest -v tests", "tar -xzf a.tgz"])
+def test_x_as_a_value_or_outside_pytest_is_not_fail_fast(command):
+    assert baseline.failfast(command) == ""
+
+
 @pytest.mark.parametrize("command", ["pytest -xvs-free", "pytest --exitfirst-later", "run-x tests",
                                      "pytest tests/test-x.py", "npm run bail"])
 def test_a_flag_inside_another_word_is_not_fail_fast(command):
