@@ -18,7 +18,8 @@ cmem-push preflight
 cmem-push promote
 ```
 
-`triage` and `resolve` are for PRs that are already open. Each command checks for itself what
+`triage` and `resolve` are for PRs that are already open. In a repo with one long-lived branch,
+`cmem-push preflight --pr N` runs before `stage` instead. Each command checks for itself what
 it needs, so any of them can run alone: /cmem-pr, /cmem-triage, /cmem-resolve, /cmem-review,
 /cmem-stage, /cmem-preflight, /cmem-promote. For setup and upkeep: /cmem-doctor, /cmem-init,
 /cmem-install, /cmem-status. To measure the path itself: /cmem-eval, /cmem-bench, /cmem-policy.

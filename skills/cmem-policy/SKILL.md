@@ -14,6 +14,8 @@ It prints recommendations with the evidence behind each one:
 - the reviewer order, from each reviewer's catch rate, false-alarm rate and speed;
 - the pass mark: the lowest score that lets through few enough unsafe changes and blocks few
   enough clean ones, beside what the configured threshold does on the same data;
+- a ready-to-paste `review.calibration`, from the newest review eval run;
+- the size limit: the largest diff at which reviewers still answered nine times in ten;
 - whether review rounds two and three pay for themselves, and which model's fixes verify most
   often.
 

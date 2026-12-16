@@ -20,10 +20,12 @@ by fast-forward. It links every skill into each agent config folder on the machi
 from a checkout, run it as `PYTHONPATH=src python3 -m cmem_push install`.
 
 It never replaces a file or link it did not make. A skill of your own with the same name stays
-and is reported as kept. `--uninstall` removes only what install made and keeps the ledger.
+and is reported as kept. `--uninstall` turns that channel's schedules off, removes only what
+install made, and keeps the ledger.
 
 `--schedule` is only for when hourly reviews were asked for: each run can spend model credits. With
-`--dry-run` it says whether the schedule is on. `--repo PATH` names another repo.
+`--dry-run` it says whether the schedule is on. `--repo PATH` names another repo. `--unschedule`
+also stops a run that is going.
 
 - `--source URL-or-path` names where to clone from. The default is where this code came from.
 - `CMEM_PUSH_BIN` names another folder for the launcher.
