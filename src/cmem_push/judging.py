@@ -20,7 +20,7 @@ import dataclasses
 import re
 from dataclasses import dataclass, field
 
-from . import briefing, calibration, changes, jury, pieces, reviewing
+from . import briefing, calibration, changes, jury, pieces, progress, reviewing
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 CONFIRMED, DISPUTED, UNPROVEN = "confirmed", "disputed", "unproven"
@@ -249,9 +249,9 @@ def _listed(numbers) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
-def _ask(run, cfg, ask, instructions, content, missed) -> reviewing.Review:
+def _ask(run, cfg, ask, instructions, content, missed, where="") -> reviewing.Review:
     try:
-        review = reviewing.ask_review(run, ask, instructions, content, cfg.review.author)
+        review = reviewing.ask_review(run, ask, instructions, content, cfg.review.author, where)
         missed(review.tried)
         return review
     except reviewing.ReviewBlocked as stop:
@@ -284,7 +284,7 @@ def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) -> l
         instructions, content = briefing.build(subject.pr_text, piece["prefix"] + piece["diff"], subject.rules, raised,
                                                subject.lessons, subject.flagged, cut.files,
                                                briefing.scope_note(index, total))
-        review = _ask(run, cfg, ask, instructions, content, missed)
+        review = _ask(run, cfg, ask, instructions, content, missed, f"piece {index} of {total}")
         ask.sort(key=[one["peer"] for one in review.tried if one["outcome"] != "answered"].__contains__)
         items = _items(review, number, index)
         for item in items:
@@ -299,11 +299,12 @@ def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) -> l
 
 def _proofs(items, prove) -> None:
     """Put each finding that would block to the proof. One already disputed needs none."""
-    for item in items if prove else ():
-        if item.blocks:
-            why = item.why
-            prove(item)
-            item.why = "; ".join(filter(None, [why, item.why]))
+    blocking = [item for item in items if item.blocks] if prove else []
+    for at, item in enumerate(blocking, 1):
+        progress.say(f"proving blocking finding {at} of {len(blocking)}")
+        why = item.why
+        prove(item)
+        item.why = "; ".join(filter(None, [why, item.why]))
 
 
 def _second_look(run, cfg, ask, subject, cut, item, piece, missed) -> None:
@@ -320,7 +321,8 @@ def _second_look(run, cfg, ask, subject, cut, item, piece, missed) -> None:
     instructions, content = briefing.build(subject.pr_text, other["prefix"] + other["diff"], subject.rules, reported,
                                            files=cut.files, scope=briefing.scope_note(there, cut.total))
     try:
-        review = _ask(run, cfg, ask, instructions + SECOND_LOOK, content, missed)
+        review = _ask(run, cfg, ask, instructions + SECOND_LOOK, content, missed,
+                      f"second look, piece {there} of {cut.total}")
     except reviewing.ReviewBlocked:
         item.why = f"could not be checked against {where}: no reviewer answered"
         return

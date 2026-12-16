@@ -1748,6 +1748,26 @@ be read is an error (exit 3) and never counts as advisory. GitHub refuses the pe
 accounts without push access, so for those the answer comes from what the repo says about the
 signed-in account, and only when that account is the one running the command.
 
+### Progress while a command runs
+
+A long command says where it is on stderr, one line at a time, with the clock time in front, so a log
+shows how long each wait was:
+
+```
+2026-12-16T09:14:03+00:00 step review
+2026-12-16T09:14:03+00:00 asking cursor: piece 3 of 101
+2026-12-16T09:31:40+00:00 proving blocking finding 1 of 2
+2026-12-16T09:31:40+00:00 proof: asking a model to write a test
+2026-12-16T09:42:15+00:00 step review: failed in 1692.4s
+```
+
+A line is printed when a step starts and ends (with its seconds and outcome), when a reviewer is asked,
+when a blocking finding is put to the proof, and when a configured command runs outside a step (the
+proof's setup and test runs, the base test run, the trial merge's and resolve's commands). Lines hold
+names, counts and numbers only: never text from a model, a pull request, a finding or a file. stdout is
+not touched, so with `--json` it is still one JSON object. In the hourly run these lines land once in
+the schedule's log, beside the run's own lines, which use the same clock time.
+
 ## Schedules
 
 | File | When | Runs |

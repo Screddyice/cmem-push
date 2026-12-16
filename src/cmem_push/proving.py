@@ -33,7 +33,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import config, gitio, jury, proc, router
+from . import config, gitio, jury, proc, progress, router
 from .judging import CONFIRMED, DISPUTED, UNPROVEN
 
 TEST_SECONDS = 900    # one run of the repo's test command
@@ -103,6 +103,7 @@ class Prover:
             return UNPROVEN, f"{model} added something that is not a plain file ({', '.join(odd)}), so it was not run", ""
         if only:
             command = only.replace("{files}", " ".join(shlex.quote(name) for name in added))
+        progress.say(f"proof: running the {'proof' if only else 'test'} command")
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         if done.timed_out:
             return UNPROVEN, (f"the {'proof' if only else 'test'} command did not finish in {self.seconds}s with the "
@@ -133,6 +134,7 @@ class Prover:
         if not new:
             return UNPROVEN, ("tests already fail on this head and no new one failed by name, so it cannot be told "
                               f"whether the test {model} wrote passed"), ""
+        progress.say("proof: running the test command again, to see the new test fail twice")
         new &= self._names(proc.run(command, cwd=tree, timeout=self.seconds))
         if not new:
             return UNPROVEN, f"the test {model} wrote failed once and passed when it was run again", ""
@@ -144,6 +146,7 @@ class Prover:
         for name in added:
             (aside / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(tree / name, aside / name)
+        progress.say("proof: running the test command without the new test")
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         self.red, self.known = not done.ok, self._names(done)
         for name in added:
@@ -169,6 +172,8 @@ class Prover:
     def _setup(self, tree) -> str:
         """Run commands.setup, as `pr` does in its clean work tree. Returns why it did not pass, or ""."""
         command = self.cfg.commands.get("setup", "")
+        if command:
+            progress.say("proof: running the setup command")
         done = proc.run(command, cwd=tree, timeout=self.seconds) if command else None
         if done is None or done.ok and not done.timed_out:
             return ""
@@ -190,6 +195,7 @@ class Prover:
     def _write(self, tree, item, command):
         """Ask for the test. A model of the finding's own family is asked to step aside once."""
         task = TASK.format(command=command, finding=" ".join(item.text.split()))
+        progress.say("proof: asking a model to write a test")
         host, own = self.cfg.resolve.host, jury.family(item.reviewer)
         written = router.run(host, task, tree, timeout=WRITE_SECONDS)
         if written.ok and own and jury.family(written.model) == own:

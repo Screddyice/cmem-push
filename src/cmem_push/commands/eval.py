@@ -11,12 +11,11 @@ gave no usable reply gets a result with the error, which is never a pass. JEV ju
 seconds measured for it are its own and not the length of its queue. --resume goes on with the newest
 run of the suite: it asks only the pairs that have no result yet. Nothing here runs in CI.
 """
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
-from .. import CmemError, cli, config, evalcases, evalscore, evalstats, jev, jury, records, reviewing, steps
+from .. import CmemError, cli, config, evalcases, evalscore, evalstats, jev, jury, progress, records, reviewing, steps
 
 NEEDS_REPO = False  # the cases ship with this tool, so the reviewers can be measured from anywhere
 SUITES = ("review", "triage")
@@ -60,10 +59,10 @@ def run(args) -> int:
     todo = {name: [case for case in cases if (case.id, name) not in done] for name in reviewers}
     pairs = sum(len(left) for left in todo.values())
     most = pairs + sum(case.label == "defect" for left in todo.values() for case in left)
-    print((f"eval review, resuming eval run {earlier['id']}" if earlier else
-           f"eval review: {len(cases)} cases x {len(reviewers)} reviewers")
-          + f": {pairs} reviewer calls and at most {most} JEV calls" + ("" if pairs else "; nothing left to ask"),
-          file=sys.stderr)
+    progress.say((f"eval review, resuming eval run {earlier['id']}" if earlier else
+                  f"eval review: {len(cases)} cases x {len(reviewers)} reviewers")
+                 + f": {pairs} reviewer calls and at most {most} JEV calls"
+                 + ("" if pairs else "; nothing left to ask"))
     eval_run = earlier["id"] if earlier else records.start_eval_run("review", len(cases), reviewers)
     args.detail.update(suite="review", eval_run=eval_run, resumed=bool(earlier))
     results, unscored, stopped = [], [], ""
