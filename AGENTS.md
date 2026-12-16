@@ -250,7 +250,10 @@ staging SHA that preflight checked, confirms production is an ancestor of it, an
 exact SHA only if production is still where preflight saw it; if either branch moved, it stops.
 It then tags `prod-<UTC timestamp>`, runs `deploy.production` and its
 smoke command in the same run (a push made with the workflow token starts no other workflow),
-backs up a configured sqlite production database before migrating it, and records the promotion. Nothing to promote is exit 0. A scheduled run goes
+backs up a configured sqlite production database before migrating it, and records the promotion. A
+deploy or smoke command that fails after production moved is not rolled back: the promotion is
+recorded as unfinished, and the next run on the same machine backs up and runs the production
+commands again, even with nothing new to promote. Nothing to promote is exit 0. A scheduled run goes
 every 24 hours. A manual run (`--manual`) is allowed only when the actor has admin permission on
 the repo. `--dry-run` reports without changing anything.
 
@@ -413,7 +416,10 @@ a baseline again for the same repo, SHA and command replaces the old one. A test
 at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
 as a whole word) is never cleared: a failure already on the base would hide every test after it, so
 the step fails and says the baseline needs the whole suite to run, naming the flag.
-`commands.typecheck` is never detected: it runs only when the repo sets it.
+`commands.typecheck` is never detected: it runs only when the repo sets it. Three more commands are
+read when set and have no default: `commands.setup` runs first in every clean worktree (to install
+dependencies), `commands.proof` runs only the changed tests in the red-first proof (`{files}` marks
+where they go), and `commands.rerun` runs one new failure again (`{test}` marks the name).
 
 ### Size limits and splitting
 
@@ -562,7 +568,9 @@ failed `review` with blocking findings (those findings are the gap list).
    new commits to the PR's own branch: never a force-push, never to the base or production branch.
    If the push is refused because the author pushed meanwhile, their commits are pulled in with a
    merge and verified again, and our work is dropped if theirs already does it. When maintainers
-   may not edit, the exact changes needed go in one comment and the PR is recorded `blocked`.
+   may not edit, the result is pushed to `cmem-push/pr-<n>` in this repo, which carries the
+   author's commits unchanged; one comment says exactly what was changed and where, and the PR is
+   recorded `blocked`.
 6. One comment on the PR, one to three bullets: what was changed and why.
 
 The new head needs CI and a new review like any other commit.

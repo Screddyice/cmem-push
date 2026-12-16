@@ -22,14 +22,19 @@ what could fail.
 - Settings that staging declares and production does not are listed.
 
 The result is the `cmem-push/preflight` status. `--review` sets `cmem-push/integration`, which
-`promote` needs when two staged PRs touched the same file.
+`promote` needs when two staged PRs touched the same file. It asks models, so CI never runs it.
+
+- `--no-publish` sets no status. `--from REF --to REF` checks one ref against another and sets
+  none. `--out FILE` also writes the report to a file.
 
 ## Exit codes
 
 - 0: staging can go to production. Go on to `cmem-push promote`.
 - 1: not safe. A migration was edited or is out of order, the rehearsal failed, or data would be
   lost. Fix it with a new migration in a new PR (never edit one that production already ran),
-  land it with `cmem-push stage`, and run preflight again.
+  land it with `cmem-push stage`, and run preflight again. With `--review`: a blocking finding,
+  a low score, or a diff that matched a secret pattern; fix it through a PR the same way.
 - 2: a wrong flag or a bad `.cmem-push.json`. Correct it and run again.
-- 3: blocked. A database or a tool could not be reached, so the check did not run. That is not a
-  pass. `cmem-push doctor` shows what is missing. Run preflight again once it is back.
+- 3: blocked. A database, a tool, a reviewer or JEV could not be reached, so the check did not
+  run. That is not a pass. `cmem-push doctor` shows what is missing. Run preflight again once it
+  is back.

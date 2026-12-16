@@ -11,11 +11,14 @@ cmem-push status --json    # the same as one JSON object
 ```
 
 It reads this channel's ledger and prints, for the repo: the last ten runs with command, outcome,
-time taken, branch and commit; how many PRs were opened, with the last and the median time; and
-the last `stage` and `promote` runs. It changes nothing and calls nothing outside the machine.
+time taken, branch and commit; how many PRs were opened, with the last and the median time; the
+last `stage` and `promote` runs; and the parked PRs with why each was parked. It asks GitHub which
+PRs carry the label `parked`; when GitHub cannot be read it lists what the ledger remembers and
+warns. It changes nothing.
 
 A run that ended `failed` or `blocked` is where to look next: run that command again and read
-what it names. `cmem-push bench` goes deeper into where the time goes.
+what it names. A parked PR goes back in the queue when its label is taken off or a new commit
+changes it. `cmem-push bench` goes deeper into where the time goes.
 
 ## Exit codes
 

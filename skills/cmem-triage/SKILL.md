@@ -6,8 +6,8 @@ description: Take stock of the open pull requests and give each one a verdict, b
 # cmem-triage
 
 ```sh
-cmem-push triage             # every open PR into the base branch; nothing on GitHub changes
-cmem-push triage --pr N
+cmem-push triage             # open PRs into base and production; nothing on GitHub changes
+cmem-push triage --pr N M    # only these PRs
 cmem-push triage --apply     # also carry out the close and hold verdicts
 ```
 
