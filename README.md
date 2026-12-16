@@ -554,6 +554,14 @@ the queue goes on. That holds for a parked one too, and its line says why it was
 machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
 are reported and never land.
 
+Our own drafts. `pr --split` opens every part after the first as a draft, so nobody reviews or lands
+it by mistake before the part under it is in. `stage` marks such a part ready for review right before
+it lands it, in the same run, bottom of the stack first. That is a draft from a branch of this repo
+named `<branch>-part-<k>` with k of 2 or more, whose description holds the block `pr` writes, and that
+is ready in every other respect. Any other draft stays a draft: one from a fork, one with the `hold`
+label, a part 1, and one a person opened. A part of ours that is held by something else stays a draft
+too, and the report says what holds it. `review --all` reviews such parts though they are drafts.
+
 `cmem-push status` lists what is parked and why. GitHub's `parked` label says which pull requests
 are, since a person takes the label off to put one back in the queue. The reason comes from this
 machine's ledger, or else from the review status on the head. When GitHub cannot be read, the list
@@ -1764,8 +1772,9 @@ asks GitHub which parts were merged into the base (`cmem_push/landed.py`) and go
 under the numbers they had: the next part is moved to the base and taken out of draft, unless you
 give `--draft`. Until your branch holds what landed, `pr` stops before any test (exit code 3) and
 says so. `README.md` may conflict in that merge, because the part that landed holds some of your
-README change; your side already has those words. `stage` moves the next part to the base too when
-it lands a part, but leaves it a draft.
+README change; your side already has those words. You do not have to: `stage` moves the next part to
+the base when it lands a part, and marks it ready and lands it in the same run once its checks and its
+review are green (see "Our own drafts" under `stage`).
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 

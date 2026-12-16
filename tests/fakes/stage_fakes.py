@@ -10,7 +10,7 @@ hub.open(number, files=None, base="staging", head=None, author="octo", review=("
     Makes a branch off origin/<base> with one commit by the author, pushes it and opens PR <number>.
     files maps a path to its content (default: one new file). review is the cmem-push/review status
     on the head as (state, creator), or None for no status. over sets PR keys: draft, labels, fork,
-    title, mergeable (to pin an answer), closes.
+    title, body, mergeable (to pin an answer), closes.
 hub.commit(number, files, author=None) -> sha   one more commit on that PR's branch
 hub.set(**keys)       top-level state: user (who gh is signed in as, default "ci"), permissions
                       ({login: level}; boss is admin, ci has write), default_checks (the check runs of a

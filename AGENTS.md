@@ -170,7 +170,11 @@ and into production in the two-branch model.
 
 A PR is ready when it targets the base branch (or production, see "`stage` in version 2"), is not a draft, has no `hold` label, is mergeable,
 has at least one check and all checks green on its head SHA, and has a successful
-`cmem-push/review` status on that same SHA. `stage` merges every ready PR, runs `deploy.staging`
+`cmem-push/review` status on that same SHA. A draft of ours counts as not a draft: a branch of this
+repo named `<branch>-part-<k>` (k of 2 or more) whose description holds `pr`'s block, which `pr --split`
+left a draft only because the part under it had not landed (`staging.split_draft`). `stage` marks it
+ready for review right before it lands it, bottom of a stack first, and `review --all` reviews it. A
+fork's draft, a draft with `hold`, a part 1 and a draft a person opened stay drafts. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
 and why each skipped PR was skipped. CI runs this hourly.
 

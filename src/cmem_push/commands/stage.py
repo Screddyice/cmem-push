@@ -131,6 +131,13 @@ class _Run:
                 step.skip(held[0])
                 found["could_not_check"] += [number] * held[0].startswith(trial.BLOCKED)
                 return held
+            if facts["draft"]:  # one of ours that `pr --split` left a draft: GitHub merges no draft
+                try:
+                    gh.run(["pr", "ready", gh._pr(number), "--repo", gh._repo(slug)])
+                except gh.GhError as refused:
+                    step.skip(_said(refused))
+                    return [f"GitHub refused to mark it ready for review: {_said(refused)}"]
+                found["readied"].append(number)
             try:
                 landing.merge(slug, facts, cfg.merge.method, cfg.merge.subject)
             except gh.GhError as refused:
@@ -177,7 +184,7 @@ def survey(args, landing_now: bool, trust) -> dict:
         looked = [staging.look(args.slug, pr, trust) for pr in prs]
     found = {"repo": args.slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(args.dry_run),
              "open": len(looked), "ready": [], "landed": [], "skipped": [], "needs_review": [],
-             "waiting_approval": [], "warnings": [], "incident": None, "retargeted": [],
+             "waiting_approval": [], "warnings": [], "incident": None, "retargeted": [], "readied": [],
              "restacked": [], "could_not_check": [], "staging": None}
     for decided in walk(looked, args, _Run(args, found, trust) if landing_now else None):
         facts, reasons = decided["facts"], decided["reasons"]
@@ -185,9 +192,10 @@ def survey(args, landing_now: bool, trust) -> dict:
         if reasons:
             found["skipped"].append({**entry, "reasons": reasons})
         elif not decided["landed"]:
-            found["ready"].append({**entry, "after": decided["parent"], "retarget": decided["retarget"]})
+            found["ready"].append({**entry, "after": decided["parent"], "retarget": decided["retarget"],
+                                   "draft": facts["draft"]})
         labels = {label.lower() for label in facts["labels"]}
-        if not facts["draft"] and staging.PARKED not in labels and facts["review"]["state"] is None:
+        if (not facts["draft"] or facts["ours"]) and staging.PARKED not in labels and facts["review"]["state"] is None:
             found["needs_review"].append(facts["number"])  # stage asks no model: it says who is waiting for one
         if facts["checks"] and facts["checks"]["waiting"]:
             found["waiting_approval"].append({"number": facts["number"], "checks": facts["checks"]["waiting"]})
@@ -198,8 +206,11 @@ def survey(args, landing_now: bool, trust) -> dict:
 def render(found: dict) -> str:
     lines = [f"{found['repo']}: {found['open']} open pull request(s), base {found['base']}"]
     lines += [f"would land  {_name(pr)} ({pr['author']}, {pr['sha'][:8]})" + (f" after #{pr['after']}" if pr["after"] else "")
-              + (f", once it is retargeted to {found['base']}" if pr["retarget"] else "") for pr in found["ready"]]
+              + (f", once it is retargeted to {found['base']}" if pr["retarget"] else "")
+              + (", once it is marked ready for review" if pr["draft"] else "") for pr in found["ready"]]
     lines += [f"landed      {_name(pr)} ({pr['author']}, {pr['sha'][:8]}) as {pr['commit'][:8]}" for pr in found["landed"]]
+    if found["readied"]:
+        lines.append("marked ready for review: " + ", ".join(f"#{number}" for number in found["readied"]))
     lines += [f"restacked   #{pr['number']} on {found['base']} as {pr['head'][:8]}" for pr in found["restacked"]]
     lines += [f"skipped     {_name(pr)}: {'; '.join(pr['reasons'])}" for pr in found["skipped"]]
     if found["needs_review"]:
@@ -273,7 +284,7 @@ def run(args) -> int:
     args.detail.update({key: [pr["number"] for pr in found[key]] for key in ("ready", "landed", "skipped")})
     args.detail["incidents"] = [entry["number"] for entry in still] + ([found["incident"]["number"]] if found["incident"] else [])
     args.detail.update(staging=found["staging"], red=red, nothing_to_do=not (still or red or any(found[key] for key in (
-        "ready", "landed", "retargeted", "restacked", "closed_incidents", "could_not_check", "staging"))))
+        "ready", "landed", "retargeted", "readied", "restacked", "closed_incidents", "could_not_check", "staging"))))
     cli.emit(args, found, render(found))
     if found["incident"] and found["incident"]["number"] in found["could_not_check"]:
         return 3
