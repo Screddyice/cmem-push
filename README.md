@@ -528,7 +528,7 @@ only beside the rest of the suite is not noticed.
 
 | Result | When | What it means |
 |---|---|---|
-| `confirmed` | The new test fails, and the head's tests pass without it | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
+| `confirmed` | The new test fails, and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
 

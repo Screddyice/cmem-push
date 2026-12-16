@@ -105,7 +105,8 @@ class Prover:
             command = only.replace("{files}", " ".join(shlex.quote(name) for name in added))
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         if done.timed_out:
-            return UNPROVEN, f"the test command did not finish in {self.seconds}s with the test {model} wrote", ""
+            return UNPROVEN, (f"the {'proof' if only else 'test'} command did not finish in {self.seconds}s with the "
+                              f"test {model} wrote"), ""
         if done.ok:
             return DISPUTED, f"the test {model} wrote for it ({', '.join(added)}) passes on this head", ""
         said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
