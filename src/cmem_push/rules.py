@@ -1,6 +1,6 @@
 """The version 2 rules a pull request has to pass before stage lands it, each one a script can check:
 the triage verdict, the path rules, and with one branch the preflight status."""
-from . import gitio, landing, paths, records, staging
+from . import gitio, landing, paths, records
 
 KEEPS = ("triaged", "finished", "skipped", "incident")  # rows that leave the state the row before them gave
 
@@ -56,10 +56,9 @@ def paths_rules(repo, slug, cfg, facts: dict) -> list[str]:
     reasons += refused
     watched = [name for name in names if paths.matches(name, cfg.database.watch, "database.watch")] if one_branch else []
     if watched:
-        said = staging._status_reasons(facts["preflight"], staging.PREFLIGHT, facts["sha"][:8])
         hint = f": run cmem-push preflight --pr {facts['number']}" if facts["preflight"]["state"] is None else ""
         reasons += [f"changes what the database watches ({', '.join(watched)}) and "
-                    + (f"has {why}" if why.startswith("no ") else why) + hint for why in said]
+                    + (f"has {why}" if why.startswith("no ") else why) + hint for why in facts["preflight"]["reasons"]]
     return reasons
 
 

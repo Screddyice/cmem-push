@@ -3,9 +3,10 @@ holds it, and every other draft stays one."""
 import pytest
 
 from cmem_push import opening, staging
-from test_stage_ready import SLUG, answers, facts, pr, run, status
+from test_stage_ready import RED, SLUG, answers, facts, pr, run, status, why_not
 
 BODY = f"{opening.START}\n## What changes\n\npart 2\n{opening.END}\n"
+STAYS_DRAFT = "stays a draft: stage marks it ready for review only when nothing else holds it"
 PART = {"isDraft": True, "headRefName": "feat/big-part-2", "body": BODY}
 
 
@@ -31,22 +32,21 @@ def test_look_reads_the_checks_and_review_of_our_own_draft(fake_gh):
     answers(fake_gh, [run("unit")], [status(creator="boss")])
     fake_gh.rule(r"collaborators/boss/permission", {"permission": "admin"})
     found = staging.look(SLUG, pr(**PART), staging.Trust(SLUG))
-    assert found["draft"] and found["ours"] and found["review"]["state"] == "success"
-    assert found["checks"]["green"] == ["unit"]
-    assert staging.why_not(found, "staging") == [], "ready in every other respect: stage marks it ready"
+    assert found["draft"] and found["ours"] and [check["name"] for check in found["runs"]] == ["unit"]
+    assert why_not(found) == [], "ready in every other respect: stage marks it ready"
 
 
 def test_a_draft_that_is_not_ours_is_not_asked_about(fake_gh):
     found = staging.look(SLUG, pr(**{**PART, "isCrossRepository": True}), staging.Trust(SLUG))
-    assert found["draft"] and not found["ours"] and found["review"] is None and fake_gh.calls() == []
-    assert staging.why_not(found, "staging") == ["is a draft"]
+    assert found["draft"] and not found["ours"] and found["statuses"] is None and fake_gh.calls() == []
+    assert why_not(found) == ["is a draft"]
 
 
 def test_our_draft_that_is_otherwise_held_stays_a_draft_and_says_why():
     held = facts(draft=True, ours=True, labels=["hold"])
-    assert staging.why_not(held, "staging") == ["has the hold label", staging.STAYS_DRAFT]
-    red = facts(draft=True, ours=True, checks={"green": [], "failing": ["e2e"], "running": [], "waiting": []})
-    assert staging.why_not(red, "staging") == ["checks failing: e2e", staging.STAYS_DRAFT]
+    assert why_not(held) == ["has the hold label", STAYS_DRAFT]
+    red = facts(draft=True, ours=True, runs=[RED])
+    assert why_not(red) == ["checks failing: e2e", STAYS_DRAFT]
 
 
 @pytest.mark.parametrize("over, owned", [

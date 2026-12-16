@@ -2,7 +2,7 @@
 the staging commit may not go."""
 import re
 
-from . import gh, gitio, ledger, paths, records, staging, workflows
+from . import decision, gh, gitio, ledger, paths, records, staging, workflows
 
 
 def pin(repo, cfg) -> tuple[str, str]:
@@ -57,8 +57,7 @@ def combined(slug, candidate: str, shared: dict, trust) -> list[str]:
     same file somebody has to have reviewed the sum: cmem-push/integration on the staging commit."""
     if not shared:
         return []
-    reasons = staging._status_reasons(staging.verdict(gh.statuses(slug, candidate), staging.INTEGRATION, trust),
-                                      staging.INTEGRATION, candidate[:8])
+    reasons = staging.status_on(slug, candidate, staging.INTEGRATION, trust)["reasons"]
     path, numbers = next(iter(shared.items()))
     who = " and ".join(f"#{number}" for number in numbers) + (" both" if len(numbers) == 2 else " all")
     more = f" and {len(shared) - 1} more shared file{'s' * (len(shared) > 2)}" if len(shared) > 1 else ""
@@ -91,9 +90,10 @@ def why_not(repo, slug, cfg, candidate: str, production: str, trust) -> list[str
         return [f"{cfg.production} has {ahead} commit{'s' * (ahead > 1)} {cfg.base} does not: bring "
                 f"{'them' if ahead > 1 else 'it'} into {cfg.base} first"]
     reasons = [f"open incident on #{row['pr']}: {row['note']}" for row in records.open_incidents(slug)]
-    statuses, short = gh.statuses(slug, candidate), candidate[:8]
-    reasons += staging._status_reasons(staging.verdict(statuses, staging.STAGING, trust), staging.STAGING, short)
-    return reasons + staging.check_reasons(staging.checks(workflows.checks_of_code(slug, candidate), statuses), short)
+    statuses = gh.statuses(slug, candidate)
+    said = decision.ask([decision.about_status(candidate, statuses, staging.STAGING, trust),
+                         decision.about_checks(candidate, workflows.checks_of_code(slug, candidate), statuses)])
+    return reasons + [reason for answer in said for reason in answer["reasons"]]
 
 
 def commands(cfg) -> list[tuple[str, str]]:

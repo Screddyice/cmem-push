@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from cmem_push import config, gh, staging
+from cmem_push import config, decision, gh, staging
 from test_stage_ready import SLUG, status
 
 CI = "github-actions[bot]"
@@ -39,7 +39,7 @@ def test_the_creator_login_github_reports_decides_not_what_a_status_says(fake_gh
         {"context": staging.STAGING, "state": "success", "description": f"set by {CI}", "creator": {"login": "mallory"}},
         {"context": staging.STAGING, "state": "success", "description": "", "creator": None}])
     trust = staging.Trust(SLUG, ci_account=CI)
-    found = staging.verdict(gh.statuses(SLUG, "c" * 40), staging.STAGING, trust)
+    found = staging.status_on(SLUG, "c" * 40, staging.STAGING, trust)
     assert found["state"] is None and found["ignored"] == ["mallory", ""]
 
 
@@ -47,9 +47,9 @@ def test_a_review_status_from_the_ci_account_does_not_count_and_one_for_staging_
     trust = staging.Trust(SLUG, ci_account=CI)
     statuses = [status(staging.REVIEW, creator=CI), status(staging.STAGING, creator=CI),
                 status(staging.INTEGRATION, creator=CI)]
-    assert staging.verdict(statuses, staging.REVIEW, trust)["ignored"] == [CI]
-    assert staging.verdict(statuses, staging.INTEGRATION, trust)["ignored"] == [CI]
-    assert staging.verdict(statuses, staging.STAGING, trust)["state"] == "success"
+    review, combined, landed = decision.ask([decision.about_status("c" * 40, statuses, context, trust) for context in (
+        staging.REVIEW, staging.INTEGRATION, staging.STAGING)])
+    assert review["ignored"] == [CI] and combined["ignored"] == [CI] and landed["state"] == "success"
 
 
 @pytest.mark.parametrize("name", ("../ci.yml", "ci", ".github/workflows/ci.yml", "-f.yml", "to-staging.yml", " "))

@@ -47,7 +47,6 @@ def test_why_a_pull_request_is_parked_comes_from_its_last_blocked_record(sandbox
 
 def test_the_parked_reason_carries_the_why_when_there_is_one():
     facts = {"draft": False, "labels": ["parked"], "sha": "a" * 40, "base": "staging", "mergeable": "MERGEABLE",
-             "checks": {"green": ["t"], "failing": [], "running": [], "waiting": []},
-             "review": {"state": "failure", "creator": "boss", "description": "", "ignored": [], "unchecked": []}}
-    assert staging.why_not({**facts, "parked": "out of tries"}, "staging")[0] == "is parked: out of tries"
-    assert staging.why_not(facts, "staging")[0] == "is parked"
+             "ours": False, "runs": [], "statuses": []}
+    said = staging.judge([({**facts, "parked": "out of tries"}, "staging"), (facts, "staging")])
+    assert [reasons[0] for reasons in said] == ["is parked: out of tries", "is parked"]

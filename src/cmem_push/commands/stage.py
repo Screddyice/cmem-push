@@ -33,30 +33,29 @@ def walk(looked: list[dict], args, act=None) -> list[dict]:
     is stacked on it is judged. Without it nothing is changed, and retarget says the move would come first.
     """
     cfg, repo = args.config, args.slug
-    decided = {}
-    for entry in stacks.order(looked):
-        facts, parent, retarget = entry["facts"], entry["parent"], False
+    decided, order, asked = {}, stacks.order(looked), []
+    for entry in order:
+        facts, stacked = entry["facts"], entry["parent"] is not None
         if staging.PARKED in {label.lower() for label in facts["labels"]}:
             facts["parked"] = staging.parked_why(repo, facts["number"])
+        entry["retarget"] = not entry["loop"] and (stacked or (
+            cfg.stage.retarget and cfg.base != cfg.production and facts["base"] == cfg.production))
+        # judged against the branch it targets now when it is moved to the base first; a loop never lands
+        asked.append((facts, facts["base"] if stacked or entry["retarget"] else cfg.base))
+    for entry, reasons in zip(order, staging.judge(asked)):
+        facts, parent, retarget = entry["facts"], entry["parent"], entry["retarget"]
         if entry["loop"]:
             reasons = [f"is stacked in a loop with #{parent}, so it can never reach {cfg.base}"]
-        elif parent is None:
-            retarget = cfg.stage.retarget and cfg.base != cfg.production and facts["base"] == cfg.production
-            reasons = staging.why_not(facts, facts["base"] if retarget else cfg.base)
-        else:  # judged against the branch it targets now; it is moved to the base once the parent landed
-            retarget, reasons = True, staging.why_not(facts, facts["base"])
-            held = decided[parent]["reasons"]
-            if held:
-                reasons.append(f"is stacked on #{parent}, which would not land ({held[0]})")
+        elif parent is not None and decided[parent]["reasons"]:
+            reasons.append(f"is stacked on #{parent}, which would not land ({decided[parent]['reasons'][0]})")
         if not entry["loop"] and not reasons:
             reasons = rules.check(args.repo, args.slug, cfg, facts)
         if act and retarget and not reasons:
             facts, reasons = act.retarget(facts)
-            if not reasons and parent is not None:
-                reasons = act.restack(facts, decided[parent]["facts"])
-            if not reasons:
-                reasons = staging.why_not(facts, cfg.base)
-                reasons = [f"was retargeted to {cfg.base}"] + reasons if reasons else []
+            if not reasons:  # it was read again, so it is judged again
+                (held,) = staging.judge([(facts, cfg.base)])
+                reasons = act.restack(facts, decided[parent]["facts"]) if parent is not None else []
+                reasons = reasons or ([f"was retargeted to {cfg.base}"] + held if held else [])
         landed = False
         if act and not reasons:
             reasons = act.land(facts)
@@ -302,7 +301,7 @@ def run(args) -> int:
         still, closed = incidents.listed(args.slug), []
     else:
         with steps.step(args, "incidents"):
-            incidents.adopt(args.slug, staging.verdict(gh.statuses(args.slug, tip), staging.STAGING, trust), tip)
+            incidents.adopt(args.slug, staging.status_on(args.slug, tip, staging.STAGING, trust), tip)
             still, closed = incidents.recheck(args.repo, args.slug, cfg)
     red = staged.red(args.repo, args.slug, tip)
     go = not dry and not still and not red

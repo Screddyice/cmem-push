@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cmem_push import decision
+from cmem_push.commands import doctor
 
 SHA = "a1b2c3d4" + "0" * 32
 CHECKS = decision.about_checks(SHA, [{"name": "e2e", "status": "completed", "conclusion": "success"}], [])
@@ -39,6 +40,8 @@ def test_a_node_that_is_too_old_is_named_with_what_is_needed(fake_node):
     fake_node('[ "$1" = --version ] && echo v20.19.4 && exit 0\necho "Unknown file extension .mts" >&2; exit 1')
     with pytest.raises(decision.DecisionError, match="it is v20.19.4, and this needs Node 22.18"):
         decision.ask([CHECKS])
+    found = doctor._node()
+    assert not found["ok"] and not found["required"] and "v20.19.4 is too old" in found["detail"]
 
 
 @pytest.mark.parametrize("version, ok", [("v20.19.4", False), ("v22.17.1", False), ("v22.18.0", True), ("v23.5.0", False),
@@ -107,6 +110,21 @@ def test_a_pull_requests_statuses_must_have_been_settled_first():
     facts["statuses"] = decision.settled([raw], lambda login, context: login == "boss", "cmem-push/review",
                                          "cmem-push/preflight")
     assert decision.ask([decision.about_pull(facts, "a", 3)])[0]["reasons"] == []
+
+
+def test_every_word_github_has_for_a_check_gets_its_reason():
+    """A table of the answers, not of the code: a word that turns green by mistake fails here."""
+    failing, running, waiting = "checks failing: ci", "checks still running: ci", "checks waiting for a maintainer's approval: ci"
+    want = {("completed", word): reason for reason, words in (
+        (None, ("success", "neutral", "skipped")), (waiting, ("action_required",)),
+        (failing, ("failure", "cancelled", "timed_out", "stale", "startup_failure", "a_new_word", "", None))) for word in words}
+    want.update({(word, None): running for word in ("queued", "in_progress", "requested", "pending", "a_new_word")})
+    want[("waiting", None)] = waiting
+    states = {"success": None, "pending": running, "failure": failing, "error": failing, "a_new_word": failing, "": failing}
+    asked = [decision.about_checks(SHA, [{"name": "ci", "status": status, "conclusion": said}], []) for status, said in want]
+    asked += [decision.about_checks(SHA, [], [{**STATUS, "context": "ci", "state": state}]) for state in states]
+    found = [answer["reasons"] for answer in decision.ask(asked)]
+    assert found == [[reason] if reason else [] for reason in (*want.values(), *states.values())]
 
 
 def test_who_set_a_status_is_asked_only_until_one_counts():
