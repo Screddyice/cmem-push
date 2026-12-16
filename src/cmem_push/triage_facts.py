@@ -75,10 +75,10 @@ def ci(checks: Checks, head_sha, base_sha) -> dict:
     elif own:
         state = "failing"
         summary = "failing: " + ", ".join(f["name"] + (" (also fails on the base)" if f["on_base"] else "") for f in failing)
+    elif failing:  # still "pending" while a check runs, but the summary keeps the base's failures
+        state, summary = "pending" if pending else "base", "failing only where the base fails too: " + ", ".join(failed)
     elif pending:
         state, summary = "pending", ""
-    elif failing:
-        state, summary = "base", "failing only where the base fails too: " + ", ".join(failed)
     else:
         state, summary = "green", f"green ({len(runs)})"
     if pending:
