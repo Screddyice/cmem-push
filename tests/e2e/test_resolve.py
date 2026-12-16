@@ -134,6 +134,19 @@ def test_usage_errors_are_exit_2(run_cli, world):
     assert code == 2 and "not open" in err
 
 
+def test_a_model_that_changes_nothing_for_open_gaps_has_not_finished_the_pr_exit_3(run_cli, world):
+    head = world.pr(2, [("f2.txt", "x\n")])["headRefOid"]
+    world.publish()
+    records.add_pr_action(SLUG, 2, head, "triaged", verdict="REWORK", confidence=0.9,
+                          note="no test.\nGaps:\n1. add a test for f2\n2. say what f2 is for")
+    world.router.steps({"reply": "FILES: none\nCAUSE: looks fine to me"})
+    code, data, err = resolve(run_cli, world, "--pr", "2")
+    row = rows(data)[2]
+    assert code == 3 and row["state"] == "blocked" and row["new_head"] is None, err
+    assert row["reason"] == "the model found nothing to change for 2 open gaps" and "finished" not in err
+    assert world.gh.calls(WRITES) == [] and len(world.router.calls()) == 1, "no solver for a plan that names no file"
+
+
 def test_all_own_works_only_on_our_own_branches(run_cli, world):
     over = {1: {}, 2: {"isCrossRepository": True}, 3: {"isDraft": True}}
     heads = {n: world.pr(n, [(f"f{n}.txt", "x\n")], **over[n])["headRefOid"] for n in over}

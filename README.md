@@ -92,8 +92,9 @@ cmem-push install --channel staging --uninstall
 
 `--uninstall` removes the channel's launcher, links and checkout, and only the ones `install` made
 that are still as it left them. Anything changed since is kept and listed. A checkout that holds
-uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. The
-channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the
+uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. A
+checkout whose `.git` folder is gone is kept too, because nothing shows what it holds: the run
+exits 3 and still lists what it removed and what it kept. The channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the
 uninstall is still recorded in that ledger: the checkout is removed as the last thing the command
 does.
 
@@ -245,6 +246,12 @@ How each part works:
   runs once more. A base run that fails without naming any test is blocked (exit 3) and nothing is
   recorded, because nothing would show which failures were already there. The regular expression has
   to catch every kind of failure your test runner prints: one it misses cannot be told from a pass.
+
+  The baseline needs the whole suite to run. If your test command stops at its first failure
+  (`pytest -x`, also among other short flags as in `pytest -xvs`, `--exitfirst`, `--maxfail=N`, `--bail`,
+  `--fail-fast`, `go test -failfast`), a failure
+  already on the base would hide every test after it, so a failing run is never cleared: the step
+  fails and names the flag. Take the flag out of `commands.test` to use the baseline.
 
 ### review
 
@@ -1123,12 +1130,19 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
   Exit 3 when no router or no model could be used (the remaining PRs are then not tried) or a
   PR could not be read. Exit 2 without `--pr` or `--all`, or for a PR that is not open.
+- A diagnosis that names no file to change (`FILES: none`) finishes a PR only when nothing was
+  left beyond what the worktree step already did (the base merged in, generated files put back).
+  When gaps from triage or from blocking findings are open, the PR is `blocked` and the run exits 3:
+  the report says "the model found nothing to change for N open gaps". With `--push` it gets the
+  "could not finish" comment, never "finished on this branch", and `--all` does not try that head
+  again.
 
 `--push` delivers a result that passed every check. It needs write permission on the repo; without
 it the command exits 3 before any model is asked.
 
 - New commits go on top of the author's, on the PR's own branch (in this repo, or in the fork when
-  maintainers may edit it). It is a plain push: never a force-push, never a rebase, never the base
+  maintainers may edit it; the fork is found under its own name, so a renamed fork works with
+  `--all` too, and a fork that cannot be pushed to stops the run with exit 3). It is a plain push: never a force-push, never a rebase, never the base
   or production branch. The PR gets one comment of one to three bullets saying what was changed
   and why, and a `finished` record. The new head needs CI and a new review like any other commit.
 - If the author pushed meanwhile, their commits are merged in and the gates and commands run
@@ -1765,8 +1779,11 @@ A run with nobody watching must not go round in circles or spend twice on the sa
 - The LLM Jury's own Stop hook is off (`LLMJURY_CROSS_REVIEW=off`) in what the run starts. With it on,
   every answer from a model that works on a PR would set off another review.
 
-A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. The
-exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
+A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. A
+command that is stopped is told first, with the signal Ctrl-C sends, and has 30 seconds to stop its
+models and record the run before it is killed. That holds when the run itself was started in the
+background (`nohup`, a shell's `&`), where Ctrl-C is ignored: the commands it starts still hear it.
+The exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
 
 ## Path rules
 
@@ -1847,8 +1864,9 @@ only update the parts, do not comment again. `pr --no-split` fails the change on
 Each part's description says which part it is, lists its files and shows the commands as they ran
 on that part. The red-first proof is shown on the last part, which is the whole change. A part that
 is still over the limit, because it is one unit or because parts had to be joined, says that review
-will take it in pieces. If no part passes on its own, the change is opened as one pull request
-with a warning. Run `pr` again after a fix and the parts are updated in place; a part left on
+will take it in pieces. If the whole change passes but no smaller part passes on its own, the
+change is opened as one pull request over the limit, with a warning that gives its size and the
+limits; `pr --check` sets `cmem-push/size` to failure on it, so it cannot land unnoticed. Run `pr` again after a fix and the parts are updated in place; a part left on
 origin by an earlier, longer split is named in a warning so you can close it.
 
 Each part carries its own piece of your `README.md` change, because the `readme` gate holds for every

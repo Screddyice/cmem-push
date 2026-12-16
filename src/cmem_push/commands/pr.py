@@ -246,8 +246,9 @@ def run(args) -> int:
     if stack:
         return _end(args, target, mode, report, 0, said + stack[0], **{**shown, "split": stack[1]})
     if too_big:
-        report.warnings.append("the change is over the size limit and could not be split into parts that pass on "
-                               "their own, so it is one pull request. Review will take it in pieces.")
+        report.warnings.append(f"the change is over the size limit ({report.sections['size'].rstrip('.')}) and could "
+                               "not be split into parts that pass on their own, so it is one pull request. Review will "
+                               "take it in pieces, and `pr --check` sets cmem-push/size to failure on it.")
     text = opening.block(*wording, found["ran"], found["proof"], report, found["baseline"])
     if mode != modes.FULL:
         would = (f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "

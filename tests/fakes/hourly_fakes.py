@@ -6,7 +6,8 @@ tool
     tool.run(*extra, env=None) runs one hourly run on git_repo, the way the system would start it, and
     returns (code, output). tool.calls() lists the commands it started, each {"argv", "env"}.
     tool.answer("review", code=3, sleep=60) sets how a command ends; tool.remove("resolve") makes a
-    build without it. tool.start() starts a run and leaves it going.
+    build without it. tool.start() starts a run and leaves it going. A command writes notes/<name>.pid once
+    it is going, and notes/<name>.told when it is told to stop (Ctrl-C's signal).
 """
 import json
 import os
@@ -37,8 +38,12 @@ def run(args):
     with open(NOTES / "calls", "a") as out:
         out.write(json.dumps({{"argv": sys.argv[1:], "env": env}}) + "\\n")
     answer = json.loads((NOTES / "{name}.json").read_text())
-    (NOTES / "{name}.pid").write_text(str(os.getpid()))
-    time.sleep(answer["sleep"])
+    try:
+        (NOTES / "{name}.pid").write_text(str(os.getpid()))  # ready: from here on it hears being told to stop
+        time.sleep(answer["sleep"])
+    except KeyboardInterrupt:
+        (NOTES / "{name}.told").write_text("told")
+        raise
     return answer["code"]
 '''
 

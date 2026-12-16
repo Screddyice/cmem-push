@@ -1,6 +1,7 @@
 """install, third part: the cmem-push launcher on the PATH, and --uninstall, which removes only what install made."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -114,6 +115,23 @@ def test_uninstall_keeps_a_checkout_that_holds_work_and_says_so(work, tool_repo,
     assert code == 1 and checkout.is_dir()
     assert out["kept"] == [{"path": str(checkout), "why": "it holds work that is not at its source"}]
     assert not launcher(machine).exists(), "the rest is still removed"
+
+
+def test_uninstall_of_a_checkout_whose_git_folder_is_gone_says_what_it_removed_and_kept(tool_repo, machine, capsys):
+    install(capsys, "--channel", "staging", "--source", tool_repo.url)
+    checkout, link = home() / "channels" / "staging", machine / ".claude" / "skills" / "cmem-review"
+    shutil.rmtree(checkout / ".git")
+    capsys.readouterr()
+    code = cli.main(["install", "--channel", "staging", "--uninstall"])
+    said = capsys.readouterr()
+    text = said.out + said.err
+    assert code == 3 and checkout.is_dir() and not launcher(machine).exists() and not link.is_symlink()
+    assert "Nothing was changed" not in text, text
+    assert f"removed {launcher(machine)}" in text and f"removed {link}" in text
+    assert f"kept {checkout}: it is no longer a git checkout" in text
+    code, out = install(capsys, "--channel", "staging", "--uninstall")
+    assert code == 3 and out["actions"] == [], "what was removed is not listed again"
+    assert out["kept"] == [{"path": str(checkout), "why": out["kept"][0]["why"]}] and ".git" in out["kept"][0]["why"]
 
 
 def test_uninstall_keeps_a_launcher_or_link_that_was_changed_since(tool_repo, machine, capsys):

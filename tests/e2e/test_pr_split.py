@@ -111,7 +111,13 @@ def test_a_change_that_cannot_be_split_is_one_pull_request_with_a_warning(run_cl
     code, out, err = pr(run_cli, git_repo)
     assert code == 0 and out["split"] is None and out["pull_request"]["url"] == URLS[0], err
     assert "--head feat " in fake_gh.calls("^pr create")[0]["joined"] and tip(git_repo, "feat-part-1") is None
-    assert any("could not be split" in warning for warning in out["gates"]["warnings"])
+    warning = next(warning for warning in out["gates"]["warnings"] if "could not be split" in warning)
+    size = out["gates"]["sections"]["size"].split(" (")[0]  # "N bytes in M files"
+    assert size in warning and "limits: 1,000 bytes" in warning, warning
+    fake_gh.rule(r"^api repos/acme/widget/statuses/", {})
+    code, out, err = pr(run_cli, git_repo, "--check")
+    assert code == 1 and out["status"]["state"] == "failure", "nothing lands the one big pull request unnoticed"
+    assert "state=failure" in fake_gh.calls(r"^api repos/acme/widget/statuses/")[0]["argv"]
 
 
 def test_advisory_mode_plans_the_stack_and_pushes_nothing(run_cli, git_repo, fake_gh, change):

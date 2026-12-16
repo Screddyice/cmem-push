@@ -375,8 +375,11 @@ Baseline. With `commands.baseline` true, the test command's failures on the base
 once per SHA (`baselines` table) and a PR fails only on a test that is not in that list. A new
 failure is run again on its own before it counts. `commands.failures` is the regex that pulls
 failing test names out of the output; baseline on without it is a config error (exit 2). Storing
-a baseline again for the same repo, SHA and command replaces the old one. `commands.typecheck` is
-never detected: it runs only when the repo sets it.
+a baseline again for the same repo, SHA and command replaces the old one. A test command that stops
+at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
+as a whole word) is never cleared: a failure already on the base would hide every test after it, so
+the step fails and says the baseline needs the whole suite to run, naming the flag.
+`commands.typecheck` is never detected: it runs only when the repo sets it.
 
 ### Size limits and splitting
 
@@ -406,11 +409,18 @@ diff gates only, for CI, and sets `cmem-push/size`; it never splits.
    part and is reported as one that review will take in pieces.
 4. Prove every part: in a clean worktree holding the base plus parts 1 to k, the configured lint
    and test commands must pass, and part k must contain a test for the production code it adds.
-   A part that fails is merged with the next and tried again. If the parts cannot be made to pass,
-   nothing is opened: exit 1 with what failed.
+   A part that fails is merged with the next and tried again. The whole change is proved before
+   the split: when it fails, nothing is opened (exit 1 with what failed). When it passes but no
+   smaller part does, the merging ends with one part, the whole change: it is opened as one PR over
+   the size limit, with a warning that gives its size and the limits, and `pr --check` sets
+   `cmem-push/size` to failure on it, so nothing lands it unnoticed.
 5. Open part 1 against the base and each later part against the one before it, as drafts except
    part 1. Each has its own description and its own README change. When a part lands, the next is
    retargeted to the base.
+6. Run again on a branch whose first parts have landed, `pr` asks GitHub which parts were merged
+   into the base and goes on with the parts that are left, under the numbers they had: the next
+   part goes into the base and out of draft (unless `--draft`). Until the branch holds what
+   landed, it stops before any test with exit 3.
 
 `review` takes a large or slow PR in pieces. This is the only choice for a contributor's PR, whose
 branch is not ours to restack. It happens when the diff is over `limits.diff_bytes`, or when a
@@ -506,6 +516,10 @@ failed `review` with blocking findings (those findings are the gap list).
    If verify fails, the loop runs again with the failure attached and the router told to escalate,
    up to `resolve.max_attempts` (2). After that the PR is recorded `blocked` and the diagnosis
    goes in one comment.
+   A diagnosis of `FILES: none` is finished only when nothing was left to close beyond what steps 1
+   and 2 already did. When gaps from a triage verdict or from blocking findings are open, it closed
+   none of them: the PR is `blocked`, exit 3, the record says "the model found nothing to change
+   for N open gaps", no "finished" comment is posted, and that head is not tried again.
 4. A hunk that matches a secret pattern is never sent to a model: exit 3.
 5. Without `--push` the result stays in the worktree and the report says what would be pushed.
    `--push` needs full mode and a branch maintainers may edit, or a branch in this repo. It pushes

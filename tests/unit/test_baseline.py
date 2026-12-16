@@ -101,7 +101,7 @@ def test_a_new_failure_counts_once_it_fails_again_on_its_own(args, tmp_path):
     ran, judge, asked = judged(args, tmp_path, r"FAILED test_old\nFAILED test_new\n", ["test_old"], again=["test_new"])
     assert ran.outcome == "failed" and ran.why == "1 new failure: test_new"
     assert asked == ["test_new"] and judge.new == ["test_new"] and judge.known == ["test_old"]
-    assert judge.to_dict() == {"new": ["test_new"], "known": ["test_old"], "passed_again": []}
+    assert judge.to_dict() == {"new": ["test_new"], "known": ["test_old"], "passed_again": [], "failfast": ""}
 
 
 def test_a_new_failure_that_passes_when_run_again_does_not_count_and_is_reported(args, tmp_path):
@@ -180,3 +180,36 @@ def test_two_failures_the_ledger_would_keep_under_one_name_are_both_run_again(ar
                     tmp_path, judge=judge)
     assert asked == ["test_mail[one@example.com]", "test_mail[two@example.com]"]
     assert ran.outcome == "failed" and len(judge.new) == 1, "the first one passing again does not clear the second"
+
+
+@pytest.mark.parametrize("flag", ["-x", "--exitfirst", "--maxfail=2", "--maxfail 2", "--bail", "--bail=1",
+                                  "--fail-fast", "-failfast"])
+def test_a_fail_fast_run_is_never_cleared_by_the_base(args, tmp_path, flag):
+    def base():
+        raise AssertionError("a run that stopped at the first failure is never compared with the base")
+
+    judge = baseline.Judge(PATTERN, base, None)
+    ran = proof.run(args, "test", f"printf 'FAILED test_old\\n'; exit 1 # runner {flag} tests", tmp_path, judge=judge)
+    assert ran.outcome == "failed"
+    assert flag.split("=")[0].split()[0] in ran.why and "the whole suite" in ran.why
+    assert judge.to_dict()["failfast"] == flag.split()[0]
+
+
+@pytest.mark.parametrize("command", ["pytest -xvs tests", "python -m pytest -vx", "pytest tests -sx",
+                                     "py.test -qx", "pytest -xk smoke"])
+def test_x_among_pytests_short_flags_is_fail_fast(args, tmp_path, command):
+    """pytest -xvs stops at the first failure like pytest -x: a failure on the base must not clear it."""
+    judge = baseline.Judge(PATTERN, lambda: ["test_old"], None)
+    ran = proof.run(args, "test", f"printf 'FAILED test_old\\n'; exit 1 # {command}", tmp_path, judge=judge)
+    assert ran.outcome == "failed" and judge.to_dict()["failfast"], ran.why
+
+
+@pytest.mark.parametrize("command", ["pytest -rx tests", "pytest -rxXs", "set -e; pytest -v tests", "tar -xzf a.tgz"])
+def test_x_as_a_value_or_outside_pytest_is_not_fail_fast(command):
+    assert baseline.failfast(command) == ""
+
+
+@pytest.mark.parametrize("command", ["pytest -xvs-free", "pytest --exitfirst-later", "run-x tests",
+                                     "pytest tests/test-x.py", "npm run bail"])
+def test_a_flag_inside_another_word_is_not_fail_fast(command):
+    assert baseline.failfast(command) == ""

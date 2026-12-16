@@ -1,6 +1,9 @@
 """The hourly run's parts: which pull requests need work, the time limits and the log."""
 import signal
+import subprocess
 import sys
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,21 +60,54 @@ def test_one_left_for_a_person_is_left_until_its_head_moves(cfg, action):
 WAITS = """
 import sys, time
 try:
+    open(sys.argv[1] + ".ready", "w").write("ready")
     time.sleep(60)
 except KeyboardInterrupt:
     open(sys.argv[1], "w").write("told")
 """
 
 
-def test_a_command_over_its_limit_is_told_to_stop_and_is_not_a_pass(tmp_path, capsys):
+def counted_from_ready(monkeypatch, ready):
+    """hourly.start counts a command's limit from when the command wrote ready, not from when it was started,
+    so a slow start on a busy machine cannot use up the limit before the command can be told to stop."""
+    class Popen(subprocess.Popen):
+        def wait(self, timeout=None):
+            if WAITS in self.args:
+                end = time.monotonic() + 300  # only so a broken build cannot hang the suite
+                while not ready.exists():
+                    assert self.poll() is None and time.monotonic() < end, "the command never said it was ready"
+                    time.sleep(0.01)
+            return super().wait(timeout)
+    monkeypatch.setattr(hourly, "subprocess", SimpleNamespace(
+        Popen=Popen, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+
+
+def test_a_command_over_its_limit_is_told_to_stop_and_is_not_a_pass(tmp_path, capsys, monkeypatch):
     told = tmp_path / "told"
+    counted_from_ready(monkeypatch, tmp_path / "told.ready")
     with hourly.lock(SLUG) as held:
-        assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=5) is None
+        assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=0.5) is None
         assert hourly.start([sys.executable, "-c", "raise SystemExit(1)"], tmp_path, held, limit=20) == 1
         assert hourly.start([str(tmp_path / "missing")], tmp_path, held, limit=20) == 3
         killed = "import os; os.kill(os.getpid(), 9)"
         assert hourly.start([sys.executable, "-c", killed], tmp_path, held, limit=20) == 3, "it did not finish"
     assert told.read_text() == "told", "it got the chance to stop its own models and record the run"
+
+
+def test_a_command_can_be_told_to_stop_when_the_run_itself_ignores_ctrl_c(tmp_path, monkeypatch):
+    """A run started in the background (nohup, a shell's &) is made to ignore Ctrl-C, and a command it starts
+    would inherit that: it could never be told to stop, only killed once its grace was over."""
+    told = tmp_path / "told"
+    counted_from_ready(monkeypatch, tmp_path / "told.ready")
+    monkeypatch.setattr(hourly, "GRACE", 60)
+    was = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        began = time.monotonic()
+        with hourly.lock(SLUG) as held:
+            assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=0.5) is None
+    finally:
+        signal.signal(signal.SIGINT, was)
+    assert told.read_text() == "told" and time.monotonic() - began < 55, "it was told, not left to be killed"
 
 
 def test_one_that_does_not_listen_is_killed(tmp_path, monkeypatch):
