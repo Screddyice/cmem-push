@@ -249,7 +249,8 @@ code.
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
   push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
-  on the same change counts, so a later failure is never passed over for an older pass. `--force` reviews the head anyway. `--json` has `carried_from`.
+  on the same change (by when its status was set) counts, so a later failure is never passed over
+  for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
   ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a

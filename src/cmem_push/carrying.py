@@ -41,6 +41,7 @@ def find(slug, cfg, run, number, sha, diff_hash, labelled=False, near=()) -> tup
     when there is none, when that review ended with neither a pass nor a blocking finding, and when a
     person took the label `parked` off since: then it is reviewed. near is the commits right below sha,
     newest first: the heads before an ordinary push, which GitHub lists nowhere."""
+    newest = None  # (head, status) of the trusted verdict set last; heads in the order looked at break a tie
     for old in dict.fromkeys([*near, *earlier_heads(slug, number, sha, run)]):
         try:
             statuses = gh.statuses(slug, old)
@@ -50,15 +51,20 @@ def find(slug, cfg, run, number, sha, diff_hash, labelled=False, near=()) -> tup
         if not last or verdicts.read_hash(last["description"]) != diff_hash:
             continue
         if _trusted(slug, cfg, last["creator"]):
-            if last["state"] == "success":
-                return old, "pass"
-            lifted = parking.was(last["description"]) and not labelled
-            return (old, "fail") if verdicts.blocked(last) and not lifted else None
+            if newest is None or (last.get("created_at") or "") > (newest[1].get("created_at") or ""):
+                newest = old, last
+            continue
         if last["state"] == "success":
             run.notes.append(f"a pass on {old[:12]} with the same diff was not carried: its status was set by "
                              f"{last['creator'] or 'an unknown account'}, who is neither an admin nor in "
                              "review.trusted_reviewers")
-    return None
+    if newest is None:
+        return None
+    old, last = newest
+    if last["state"] == "success":
+        return old, "pass"
+    lifted = parking.was(last["description"]) and not labelled
+    return (old, "fail") if verdicts.blocked(last) and not lifted else None
 
 
 def _trusted(slug, cfg, creator) -> bool:
