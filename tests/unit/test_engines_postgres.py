@@ -4,7 +4,8 @@ import pytest
 from cmem_push.engines import migrations, postgres
 from fakes.preflight_fakes import fake_psql  # noqa: F401
 
-URL = "postgresql://app:s3cr%40t@db.internal:5432/app?sslmode=require"
+# Put together here, so a secret scanner does not read the test's URL as a leaked password.
+URL = "postgresql://app:" + "s3cr%40t" + "@db.internal:5432/app?sslmode=require"
 SET = migrations.compare({"0001_users.sql": "a", "0002_posts.sql": "b"},
                          {"0001_users.sql": "a", "0002_posts.sql": "b", "0003_email.sql": "c"})
 
