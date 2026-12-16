@@ -70,8 +70,10 @@ When a review's findings are stored, with it or later through `add_findings`, it
 `minor` totals are their count. A review recorded with totals alone keeps the totals it was given.
 A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
 logins: an email address is taken out of notes before they are saved and refused in a name column
-(reviewer, model, routed_by, verdict, diagnoser, solver). A version pin such as `lodash@4.17.21` is
-not an address and stays as written.
+(reviewer, model, routed_by, verdict, diagnoser, solver) and in every other text column, such as the
+repo or an eval case id. A version pin such as `lodash@4.17.21` is not an address and stays as
+written. A baseline's command and test names are kept scrubbed too, so compare a fresh failing name
+through `records.scrub(name)`.
 
 ## Schedules
 
