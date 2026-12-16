@@ -63,16 +63,18 @@ class Item:
     why: str = ""
     test: str = ""
     id: int | None = None
+    harm: str = ""             # combined review only: what known.py's question says it could do
+    known: dict | None = None  # combined review only: it goes out with the release, as this entry (known.py)
 
     @property
     def blocks(self) -> bool:
-        return self.severity == "blocking" and self.state != DISPUTED
+        return self.severity == "blocking" and self.state != DISPUTED and self.known is None
 
     def label(self) -> str:
         return f"[{self.severity}{', no label given' if self.flagged else ''}] {self.text}"
 
     def to_dict(self) -> dict:
-        return dataclasses.asdict(self)
+        return {key: value for key, value in dataclasses.asdict(self).items() if value or key not in ("harm", "known")}
 
 
 @dataclass
@@ -126,11 +128,16 @@ shows it. If the diff does not show it, leave it out.
 """
 
 NO_SUMMARY = "left out, because it was written before a finding of this review was disproven"
+CHECKED = "left out, because it was written before the findings of this review were checked"
 
 
 def digest(piece) -> str:
     """16 hex characters that stand for the change in one piece."""
     return changes.digest(piece["prefix"] + piece["diff"])
+
+
+LET = ("confirmed by a failing test, judged to do none of the harms that hold a release, and going out as a known "
+       "problem with an issue of its own")
 
 
 class Unanswered(reviewing.ReviewBlocked):
@@ -174,13 +181,15 @@ class _Cut:
         return f"a piece of {self.limit:,} bytes" if self.pieces else "the whole diff"
 
 
-def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=None, on_miss=None) -> Outcome:
+def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=None, on_miss=None,
+          weigh=None) -> Outcome:
     """Review and score subject until it passes, fails or the rounds run out. earlier is what is already
     known about this pull request's findings from other heads, one line each. on_round(round) is called
     as each round ends, so the caller can record it before the next one starts. prove(item) puts a
     blocking finding to the proof and sets its state; without it a blocking finding blocks as reported.
     on_miss(number, asked) is called for each reviewer that was asked in a round and gave no review, with
-    its entry of Review.tried, also when the whole review ends with no answer."""
+    its entry of Review.tried, also when the whole review ends with no answer. weigh(items) is called after
+    the proofs and before the score, and may let a confirmed finding through by setting its known."""
     review, left, rounds, said = cfg.review, list(order), [], list(earlier)
     threshold, calibrated = review.threshold, bool(calibration.points(review))
     cut, standing, kept = _Cut(cfg, subject), {}, None
@@ -217,8 +226,8 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
             todo = [at for at in range(1, cut.total + 1) if at not in (kept or {})
                     and (at not in standing or not calibration.passes(review, standing[at].score))]
             try:
-                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) if cut.pieces else \
-                    [_whole(run, cfg, number, ask, subject, said, prove, missed)]
+                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed, weigh) \
+                    if cut.pieces else [_whole(run, cfg, number, ask, subject, said, prove, missed, weigh)]
                 break
             except Unanswered:
                 was = cut.what()
@@ -245,7 +254,8 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                        + (f", the lowest of {cut.total} pieces" if cut.pieces else ""))
         left = [peer for peer in left if peer not in current.reviewers]
         said += [f"round {number}, {item.reviewer}: {item.label()} "
-                 f"({'disproven: ' + item.why if item.state == DISPUTED else 'open'})" for item in current.items]
+                 f"({'disproven: ' + item.why if item.state == DISPUTED else LET if item.known else 'open'})"
+                 for item in current.items]
     if calibrated:
         return end(UNSURE, f"the merge probability stayed under {threshold} after {len(rounds)} rounds "
                    f"(last: {calibration.told(review, rounds[-1].score)})")
@@ -272,17 +282,19 @@ def _items(review, number, piece=0) -> list:
                  piece) for found in review.findings]
 
 
-def _whole(run, cfg, number, ask, subject, said, prove, missed) -> Part:
+def _whole(run, cfg, number, ask, subject, said, prove, missed, weigh=None) -> Part:
     raised = briefing.raised_text(subject.threads, said, subject.threads_cut)
     instructions, content = briefing.build(subject.pr_text, subject.diff, subject.rules, raised, subject.lessons,
                                            subject.flagged)
     review = _ask(run, cfg, ask, instructions, content, missed)
     items = _items(review, number)
     _proofs(items, prove)
+    if weigh:
+        weigh(items)
     return Part(review, _score(run, cfg, subject, review, items, said), items)
 
 
-def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) -> list:
+def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed, weigh=None) -> list:
     """Review and score the pieces in todo, up to review.lanes at a time, and return them in piece order.
     A reviewer that gave no answer on a piece is asked last by the pieces that start after that, so that a
     slow one costs its time limit once per lane and not once per piece. When a lane is blocked, no new piece
@@ -311,6 +323,9 @@ def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) -> l
                 with progress.about(f"piece {index}, finding {at}"):
                     _second_look(run, cfg, order, subject, cut, item, piece, heard)
         _proofs(items, prove, index)
+        if weigh:
+            with progress.about(f"piece {index}"):
+                weigh(items)
         note = f"\n\nThis is piece {index} of {total} ({', '.join(piece['files'])}); the others are scored on their own."
         scored = dataclasses.replace(subject, pr_text=subject.pr_text + note)
         return Part(review, _score(run, cfg, scored, review, items, said), items, index, total)
@@ -391,13 +406,15 @@ def _second_look(run, cfg, ask, subject, cut, item, piece, missed) -> None:
 def _score(run, cfg, subject, review, items, said) -> float:
     """This round's merge score, asked once, after the checks. A finding that was checked and disproven is
     shown as that, with the evidence, and the reviewer's summary, written before the check, is left out:
-    it would still speak for the finding."""
+    it would still speak for the finding. One that goes out as a known finding is shown as that: it is open,
+    and it is not one that must be fixed first."""
     disproven = [f"checked and disproven this round, so it is not open: {item.label()}. Evidence: {item.why}"
                  for item in items if item.state == DISPUTED]
-    if disproven:
-        kept = [found for found, item in zip(review.findings, items) if item.state != DISPUTED]
-        review = dataclasses.replace(review, findings=kept, summary=NO_SUMMARY)
-    text = reviewing.evidence(subject.pr_text, subject.checks, subject.stat, review, [*said, *disproven])
+    known = [f"{item.text} ({LET})" for item in items if item.known]
+    if disproven or known:
+        kept = [found for found, item in zip(review.findings, items) if item.state != DISPUTED and not item.known]
+        review = dataclasses.replace(review, findings=kept, summary=CHECKED if known else NO_SUMMARY)
+    text = reviewing.evidence(subject.pr_text, subject.checks, subject.stat, review, [*said, *disproven, *known])
     score = reviewing.merge_score(run, text, cfg.base or "the base branch")
     if score is None:
         raise reviewing.ReviewBlocked("JEV answered the merge-score question without a number, so there is no score")

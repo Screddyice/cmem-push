@@ -845,6 +845,20 @@ its own review. It needs models, so run it on your machine; CI never runs it.
 
 - Pass sets `success`, a blocking finding or a low score sets `failure` (exit 1), and with no reviewer
   or no score it stops with exit 3 and sets nothing.
+- `promote.hold_on` says which findings hold a release. `"any"`, the default, is every blocking finding
+  that a test confirmed or that could not be tested. With `"serious"`, a confirmed finding holds only when
+  it could merge or promote something it should not, lose or overwrite data, expose a secret, or stop
+  `stage`, `preflight`, `promote` or `install` from working. JEV is asked which, and an unsure answer
+  holds. Every other confirmed finding is filed as a GitHub issue, with its test, and the release goes
+  ahead. The status and the report say how many known findings it carries and name the issues.
+- **The risk of `"serious"`: a finding can be judged minor and not be.** Read the issues it files soon after
+  the release. The four harms fit a repo whose code does releases. In a web shop, a broken checkout is none
+  of the four and would go out as an issue. `review` of a single pull request ignores the setting.
+- An issue is filed once: while it is open, later reviews point to it. If you close it and the
+  file it names is unchanged, the next review files it again. If the fix was in another file, run that
+  review with `--force`.
+  When an issue cannot be filed the run stops with exit 3. `--no-publish` files none and lists what it would.
+  The issue text leaves out home folders, email addresses and the name of whoever ran the review.
 - A diff that matches a secret pattern is sent to no model; the review fails and says where.
 - The report names the pull requests, the files more than one of them changed (see
   `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
@@ -1043,7 +1057,8 @@ two commits, not about branch names that can move:
   running;
 - two pull requests that changed the same file were reviewed together. Each one was reviewed alone, so
   when two or more in this promotion touch one file, the staging commit also needs a
-  `cmem-push/integration` success from a trusted account (set by `cmem-push preflight --review`).
+  `cmem-push/integration` success from a trusted account (set by `cmem-push preflight --review`). With
+  `promote.hold_on` `"serious"` that success may carry known findings; its text names their issues.
   Files that match `promote.overlap_ignore` (default `["README.md"]`, which every pull request
   updates) or `paths.generated` are not counted as shared. With no overlap the report says it is not
   needed. A commit that came from no merged pull request is named as a warning;
@@ -1775,7 +1790,7 @@ are the defaults:
              "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},
   "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
@@ -1808,6 +1823,7 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `promote.tag` must produce a tag name git accepts; `""` means no tag. When git cannot run to check a
   tag or branch name, the command is blocked (exit 3): that says nothing about the setting.
 - `promote.overlap_ignore` is a list of globs, each naming a file; `[]` makes every shared file count.
+- `promote.hold_on` is `any` or `serious`: which confirmed findings of the combined review hold a release.
 - The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
 
 Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.
@@ -2227,9 +2243,11 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Six of its settings need a
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Seven of its settings need a
 word:
 
+- `promote.hold_on` is `serious`, because this repo's own releases were held by findings such as a line in
+  this README that was out of date. The owner approved the rule on 16 December 2026.
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
   hourly workflow sets. It is trusted for CI's own statuses only, never for a review.
 - `review.calibration` is `[[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]]`. It comes from 80 reviewer
@@ -2450,7 +2468,7 @@ Python 3.11 or newer, with no packages at runtime. To develop, install `pytest`,
 and Node.
 
 The decision whether a commit or pull request may move on, whether a triage opinion settles the
-verdict, and which confirmed findings hold a release (no command asks that one yet), is written in TypeScript (`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
+verdict, and which findings hold a release, is written in TypeScript (`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
 types can make such a state impossible to write: a refusal without a reason does not compile, and neither
 does a status that counts without a check of who set it, or a verdict that lands a pull request and lists what
 must change first. `tests/types/wrong.mts` holds one such line for

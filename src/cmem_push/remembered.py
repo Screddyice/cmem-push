@@ -5,6 +5,7 @@
     piece_passes(slug, number)             the pieces reviewed before, with their newest scores
     keep_combined(args, passes)            the pieces a combined review (preflight --review) scored
     combined_passes(repo)                  the pieces earlier combined reviews of this repo scored
+    combined_known(repo)                   the known findings the last one left (known.py)
 
 A pull request's pieces are kept in review runs and a combined review's in preflight runs, so neither is
 ever read as the other's.
@@ -62,10 +63,12 @@ def piece_passes(slug, number) -> dict:
     return found
 
 
-def keep_combined(args, passes: dict) -> None:
-    """Put a combined review's piece scores (digest -> score, 0 for one that did not pass) in its run row.
+def keep_combined(args, passes: dict, known) -> None:
+    """Put a combined review's piece scores (digest -> score, 0 for one that did not pass) in its run row, and
+    every known finding a release of this commit would go out with.
     Called only once a review has a verdict: a run that was blocked, or a diff no model was sent, keeps none."""
     args.detail["piece_passes"] = dict(passes)
+    args.detail["known_findings"] = list(known)
 
 
 def combined_passes(repo) -> dict:
@@ -75,3 +78,10 @@ def combined_passes(repo) -> dict:
         for digest, score in ((row.get("detail") or {}).get("piece_passes") or {}).items():
             found.setdefault(digest, score)
     return found
+
+
+def combined_known(repo) -> list:
+    """The known findings the newest combined review of this repo that had a verdict left."""
+    rows = ledger.recent_runs(RUNS, command="preflight", repo=repo)
+    kept = ((row.get("detail") or {}).get("known_findings") for row in rows)
+    return next((found for found in kept if found is not None), [])

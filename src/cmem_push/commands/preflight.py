@@ -7,7 +7,7 @@ it runs on a person's machine; CI never runs it.
 """
 from pathlib import Path
 
-from .. import CmemError, cli, config, gh, gitio, integration, jury, modes, preflight, steps
+from .. import CmemError, cli, config, gh, gitio, integration, jury, known, modes, preflight, steps
 
 CONTEXT = "cmem-push/preflight"
 
@@ -66,6 +66,10 @@ def _quiet(args, by_hand: bool) -> str:
     return "" if modes.mode(args.slug, actor) == modes.FULL else f"advisory mode ({actor} may not write to {args.slug})"
 
 
+def _issue(entry, passed: bool) -> str:
+    return f"#{entry['issue']}" if entry["issue"] else "would file" if passed else "not filed:"
+
+
 def _combined(args) -> int:
     """preflight --review. The staging commit is pinned once; the review and the status are about it alone."""
     cfg = args.config
@@ -80,9 +84,16 @@ def _combined(args) -> int:
     args.run = jury.Run()
     with steps.step(args, "review"):
         found = integration.review(args, cfg, head, base, force=args.force)
-    said = f"combined review: {found['outcome']}: {found['reason']}"
     status, failed = "not set: nothing to review" if found["outcome"] == "nothing" else f"not set: {quiet}", None
-    if not quiet and found["outcome"] != "nothing":
+    try:
+        integration.settle(args, found, bool(quiet))
+    except CmemError as exc:  # what was found is still reported, no status is set, and the run ends blocked
+        status, failed = f"not set: {exc}", exc
+        found.update(outcome="blocked", reason=str(exc))
+    passed, entries = found["outcome"] == "pass", found["known"]
+    said = (f"combined review: {found['outcome']}{f' with {known.count(entries)}' if passed and entries else ''}: "
+            f"{found['reason']}")
+    if not quiet and not failed and found["outcome"] != "nothing":
         state = "success" if found["outcome"] == "pass" else "failure"
         try:
             with steps.step(args, "status"):
@@ -97,10 +108,12 @@ def _combined(args) -> int:
     shared = "; ".join(f"{path}: {', '.join(f'#{n}' for n in numbers)}" for path, numbers in found["overlap"].items())
     findings = [f"  [{item['severity']}] {item['text']}"
                 + (f" ({item['state']}: {item['why']})" if item["state"] else "")
+                + (f" (harm: {item['harm']})" if item.get("harm") else "")
                 for one in found["rounds"] for item in one["findings"]]
     counted = found["pieces"]
     lines = [said, f"pieces: {counted['asked']} asked, {counted['carried']} carried from an earlier combined review, "
              f"{counted['total']} in all" + (" (--force carries none)" if args.force else ""), *findings,
+             *(f"known: {_issue(entry, passed)} {entry['text']} ({entry['why']})" for entry in entries),
              f"pull requests: {', '.join(f'#{n}' for n in found['prs']) or 'none found'}",
              f"shared files: {shared}" if shared else "no two of them share a file, so promote does not need this "
              "status", *(f"note: {note}" for note in found["notes"]), footer]
