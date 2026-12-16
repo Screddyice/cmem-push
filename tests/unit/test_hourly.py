@@ -1,6 +1,9 @@
 """The hourly run's parts: which pull requests need work, the time limits and the log."""
 import signal
+import subprocess
 import sys
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,16 +60,33 @@ def test_one_left_for_a_person_is_left_until_its_head_moves(cfg, action):
 WAITS = """
 import sys, time
 try:
+    open(sys.argv[1] + ".ready", "w").write("ready")
     time.sleep(60)
 except KeyboardInterrupt:
     open(sys.argv[1], "w").write("told")
 """
 
 
-def test_a_command_over_its_limit_is_told_to_stop_and_is_not_a_pass(tmp_path, capsys):
+def counted_from_ready(monkeypatch, ready):
+    """hourly.start counts a command's limit from when the command wrote ready, not from when it was started,
+    so a slow start on a busy machine cannot use up the limit before the command can be told to stop."""
+    class Popen(subprocess.Popen):
+        def wait(self, timeout=None):
+            if WAITS in self.args:
+                end = time.monotonic() + 300  # only so a broken build cannot hang the suite
+                while not ready.exists():
+                    assert self.poll() is None and time.monotonic() < end, "the command never said it was ready"
+                    time.sleep(0.01)
+            return super().wait(timeout)
+    monkeypatch.setattr(hourly, "subprocess", SimpleNamespace(
+        Popen=Popen, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired))
+
+
+def test_a_command_over_its_limit_is_told_to_stop_and_is_not_a_pass(tmp_path, capsys, monkeypatch):
     told = tmp_path / "told"
+    counted_from_ready(monkeypatch, tmp_path / "told.ready")
     with hourly.lock(SLUG) as held:
-        assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=5) is None
+        assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=0.5) is None
         assert hourly.start([sys.executable, "-c", "raise SystemExit(1)"], tmp_path, held, limit=20) == 1
         assert hourly.start([str(tmp_path / "missing")], tmp_path, held, limit=20) == 3
         killed = "import os; os.kill(os.getpid(), 9)"

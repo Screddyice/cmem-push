@@ -132,9 +132,10 @@ def test_a_lock_left_by_a_dead_run_is_taken_over(tool, hub):
 def test_stopping_the_run_stops_what_it_started(tool, hub):
     tool.answer("review", sleep=60)
     going = tool.start()
-    working = wait_for(tool.notes / "review.pid")
+    working = wait_for(tool.notes / "review.pid", seconds=300)  # the review says it is going
     going.terminate()  # what launchd and systemd send
-    said, _ = going.communicate(timeout=30)
+    said, _ = going.communicate(timeout=hourly.GRACE + 300)  # the bound only keeps a broken build from hanging
+    assert (tool.notes / "review.told").exists(), "the review was told to stop, not left or killed outright"
     assert going.returncode == 3 and "stopped" in said
     with pytest.raises(ProcessLookupError):
         os.kill(working, 0)
