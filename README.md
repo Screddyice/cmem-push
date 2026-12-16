@@ -91,6 +91,18 @@ smaller pull requests. `pr` will use it; `pr` is not built yet.
 - `pieces.pack(units, sizes, limit_bytes, limit_files)` fills parts in order. A unit that is over
   the limit on its own becomes its own part and is flagged.
 
+## Reviewing a big diff in pieces
+
+Also in `cmem_push/pieces.py`, for a diff too big for one reviewer to take whole. `review` will use
+it; `review` is not built yet.
+
+- `pieces.cut(diff, limit_bytes, pairs)` splits one diff into review pieces. A file stays with its
+  tests when the two fit, a file is cut only between hunks and only when it alone is over the
+  limit, and every byte of the diff lands in exactly one piece. A piece that could not be made
+  small enough says so.
+- `pieces.file_map(names, read_first_line)` is the one line per changed file (its docstring or first
+  comment, else its path) that goes with every piece, so a reviewer knows what the other pieces hold.
+
 ## Configuration
 
 A repo needs no config to start. `cmem-push` reads `.cmem-push.json` from the repo root when it is
