@@ -373,3 +373,14 @@ def test_a_folder_where_a_build_file_should_be_is_a_config_error_not_an_absent_f
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert name in str(caught.value)
+
+
+def test_a_detected_base_must_be_a_branch_name_too(git_repo):
+    """The remote's default branch becomes a git argument, so it gets the same check as a configured one."""
+    git_repo.git("push", "-q", "origin", "--delete", "staging")
+    head = git_repo.git("rev-parse", "HEAD").strip()
+    git_repo.git("update-ref", "refs/remotes/origin/-x", head)
+    git_repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/-x")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "default branch" in str(caught.value) and "-x" in str(caught.value)
