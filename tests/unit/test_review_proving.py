@@ -283,3 +283,26 @@ def test_with_commands_proof_a_red_head_does_not_make_a_failing_proof_unproven(r
     with prover(repo) as proof:
         proof.prove(item)
     assert item.state == "confirmed" and item.blocks
+
+
+def test_a_commands_proof_of_only_spaces_is_no_setting_and_the_whole_test_command_decides(repo, fake_router):
+    """A blank proof command would run nothing, exit 0 and dispute every finding. It counts as not set."""
+    only_new(repo, test=TESTS, proof="   ")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and item.blocks, item.why
+    assert "when the proof command runs it" not in item.why
+
+
+def test_a_proof_command_the_shell_cannot_start_proves_nothing(repo, fake_router):
+    """Exit 126 or 127 is the shell saying the command could not be started. The new test never ran, so the
+    finding is neither confirmed nor disputed: it stays unproven, which blocks, and the reason says why."""
+    only_new(repo, test=TESTS, proof="cmem-no-such-program-for-this-test {files}")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "unproven" and item.blocks, item.why
+    assert "commands.proof" in item.why and "127" in item.why

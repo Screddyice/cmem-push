@@ -520,13 +520,17 @@ them one at a time.
 **Proof.** `src/cmem_push/proving.py` puts a blocking finding to the proof before it blocks. A
 model from another family than the one that raised it is asked, through the model router
 (`resolve.host`), to write a test that fails because of it. The test runs in a clean work tree of
-the head with `commands.test` and a time limit of 15 minutes.
+the head with `commands.test`, or with `commands.proof` when that is set, and a time limit of 15
+minutes.
 
 Set `commands.proof` (for example `python3 -m pytest -q {files}`) on a slow suite: without it every
 proof costs a whole test run, and can pass its time limit and stay `unproven`. It runs only the files
 the model added, quoted for the shell in place of `{files}`, and a failure confirms the finding with no
 check of whether the head already fails, since no older test ran. The trade: a new test that fails
-only beside the rest of the suite is not noticed.
+only beside the rest of the suite is not noticed, and any other failure of the proof command confirms
+too, so a head that cannot import its own code confirms every finding (it blocks, which is the safe
+side). A proof command the shell cannot start (exit 126 or 127) leaves the finding `unproven` and says
+so.
 
 | Result | When | What it means |
 |---|---|---|

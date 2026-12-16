@@ -109,6 +109,9 @@ class Prover:
                               f"test {model} wrote"), ""
         if done.ok:
             return DISPUTED, f"the test {model} wrote for it ({', '.join(added)}) passes on this head", ""
+        if only and done.code in (126, 127):  # the shell could not start it, so the new test never ran
+            return UNPROVEN, (f"the proof command (commands.proof) could not be started, exit {done.code}, so the "
+                              f"test {model} wrote was not run"), ""
         said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
         if only:  # only the new files ran, so no older failing test can be in this run
             return (CONFIRMED, f"a test written by {model} fails on this head when the proof command runs it: "
