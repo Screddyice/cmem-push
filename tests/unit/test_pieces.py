@@ -67,18 +67,39 @@ def test_order_puts_a_file_after_what_it_imports():
     assert flat[0] == "notes.md"  # nothing forces a move, so path order stays
 
 
-def test_order_keeps_path_order_and_says_so_on_a_cycle():
+def test_units_that_import_each_other_become_one_unit():
     files = {"a.py": "import b\n", "b.py": "import a\n", "c.py": "import a\n", "0.py": "x = 1\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
-    assert found["units"] == [["0.py"], ["a.py"], ["b.py"], ["c.py"]]
-    assert not found["sure"] and "cycle" in found["notes"][0] and "a.py" in found["notes"][0]
+    assert found["units"] == [["0.py"], ["a.py", "b.py"], ["c.py"]]  # they only pass their tests together
     assert found["cycles"] == [["a.py", "b.py"]]
+    assert found["sure"] and "a.py and b.py" in found["notes"][0] and "one unit" in found["notes"][0]
 
 
 def test_a_unit_that_only_waits_on_a_cycle_still_comes_after_it():
     files = {"a_main.py": "import m\n", "m.py": "import z\n", "z.py": "import m\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
-    assert found["units"] == [["m.py"], ["a_main.py"], ["z.py"]] and found["cycles"] == [["m.py", "z.py"]]
+    assert found["units"] == [["m.py", "z.py"], ["a_main.py"]] and found["cycles"] == [["m.py", "z.py"]]
+
+
+def test_a_ring_of_three_and_a_second_cycle_are_each_merged_and_still_ordered():
+    files = {
+        "a.py": "import b\n", "b.py": "import c\n", "c.py": "import a\nimport y\n",  # a ring, after x and y
+        "test_a.py": "import a\n", "lone.py": "import c\n", "first.py": "",
+        "x.py": "import y\n", "y.py": "import x\n",
+    }
+    units = [["a.py", "test_a.py"], ["b.py"], ["c.py"], ["first.py"], ["lone.py"], ["x.py"], ["y.py"]]
+    found = pieces.order(units, _reader(files))
+    assert found["units"] == [["first.py"], ["x.py", "y.py"], ["a.py", "test_a.py", "b.py", "c.py"], ["lone.py"]]
+    assert found["cycles"] == [["a.py", "b.py", "c.py"], ["x.py", "y.py"]] and found["sure"]
+    assert len(found["notes"]) == 2
+    assert sorted(name for unit in found["units"] for name in unit) == sorted(files)
+
+
+def test_a_cycle_does_not_hide_that_the_order_is_a_guess():
+    files = {"a.py": "import b\n", "b.py": "import a\n", "bad.py": "def broken(:\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["a.py", "b.py"], ["bad.py"]] and not found["sure"]
+    assert any("bad.py" in note for note in found["notes"])
 
 
 def test_order_says_so_when_it_cannot_read_the_imports():

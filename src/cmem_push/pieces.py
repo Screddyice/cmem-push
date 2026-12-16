@@ -141,16 +141,15 @@ def order(units, read_file) -> dict:
 
     read_file(name) returns the file's text, or None for a file the change deletes. Python imports are
     read with ast and import/require lines in JS and TS with a regex; only imports of other changed
-    files count. Ties keep the order given. "sure" is False, with the reason in "notes", when units
-    import each other in a cycle, when a file could not be read or parsed, when an import could mean two
-    changed files, or when two or more units hold code in a language not read here. A cycle is listed
-    in "cycles" by each unit's first file; its units stay in the order given as far as the rest of the
-    imports allow, and everything outside it is still ordered. A test that imports widely can tie its
-    unit to another: such units pass their tests only when they land in the same part.
+    files count. Ties keep the order given. Units that import each other, directly or in a longer ring,
+    only pass their tests together, so they come back merged into one unit at the place of the first;
+    each ring is listed in "cycles" by its units' first files and in "notes". "sure" is False, with the
+    reason in "notes", when a file could not be read or parsed, when an import could mean two changed
+    files, or when two or more units hold code in a language not read here: the order is then a guess.
     """
     units = [list(unit) for unit in units]
     owner = {name: at for at, unit in enumerate(units) for name in unit}
-    by_module, by_key, notes, unclear, unread = {}, {}, [], set(), set()
+    by_module, by_key, doubts, unclear, unread = {}, {}, [], set(), set()
     for name in owner:
         if _family(name) == "py":
             parts = name.rpartition(".")[0].split("/")
@@ -172,29 +171,34 @@ def order(units, read_file) -> dict:
             found = (_python_imports(name, text, by_module, owner, unclear) if _family(name) == "py"
                      else _js_imports(name, text, by_key, owner))
         except Exception as exc:  # unreadable or not valid code: the order is then a guess, and says so
-            notes.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
+            doubts.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
             continue
         needs[at] |= {owner[file] for file in found} - {at}
-    done, out, cycles = set(), [], []
-    while len(out) < len(units):
-        left = [at for at in range(len(units)) if at not in done]
-        pick = next((at for at in left if needs[at] <= done), None)
-        if pick is None:  # every unit left waits on another, so follow the waiting until it comes round
-            walk, at = [], left[0]
-            while at not in walk:
-                walk.append(at)
-                at = min(needs[at] - done)
-            ring = sorted(walk[walk.index(at):])
-            pick = ring[0]
-            cycles.append([units[at][0] for at in ring])
-            notes.append(f"import cycle between {' and '.join(cycles[-1])}: the first in the order given "
-                         "goes first")
-        done.add(pick)
-        out.append(units[pick])
-    notes += sorted(unclear)
+    reach = []  # every unit a unit needs, directly or through others
+    for at in range(len(units)):
+        seen, todo = set(), list(needs[at])
+        while todo:
+            other = todo.pop()
+            if other not in seen:
+                seen.add(other)
+                todo += needs[other]
+        reach.append(seen)
+    # Units that need each other only pass their tests together: each such ring becomes one unit, at
+    # the place of its first member.
+    first = [min([at, *(other for other in reach[at] if at in reach[other])]) for at in range(len(units))]
+    rings = {lead: [at for at in range(len(units)) if first[at] == lead] for lead in sorted(set(first))}
+    cycles = [[units[at][0] for at in ring] for ring in rings.values() if len(ring) > 1]
+    doubts += sorted(unclear)
     if unread and len(units) > 1:
-        notes.append(f"imports are not read in {', '.join(sorted(unread))} files, so their order is not known")
-    return {"units": out, "sure": not notes, "notes": notes, "cycles": cycles}
+        doubts.append(f"imports are not read in {', '.join(sorted(unread))} files, so their order is not known")
+    notes = [f"{' and '.join(cycle)} import each other, so they are one unit" for cycle in cycles] + doubts
+    done, out = set(), []
+    while len(out) < len(rings):  # no ring waits on itself any more, so one is always ready
+        pick = next(lead for lead, ring in rings.items() if lead not in done
+                    and {first[need] for at in ring for need in needs[at]} - {lead} <= done)
+        done.add(pick)
+        out.append([name for at in rings[pick] for name in units[at]])
+    return {"units": out, "sure": not doubts, "notes": notes, "cycles": cycles}
 
 
 def pack(units, sizes: dict, limit_bytes: int, limit_files: int) -> list[dict]:

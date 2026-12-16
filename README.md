@@ -90,9 +90,10 @@ smaller pull requests. `pr` will use it; `pr` is not built yet.
   by name (`foo.py` with `test_foo.py`, `foo.ts` with `foo.test.ts` or `foo.spec.ts`, `conn.go` with
   `conn_test.go`) and every file that matches one `split.pairs` entry, which is a list of globs.
 - `pieces.order(units, read_file)` puts a unit after the units it imports from, reading Python and
-  JavaScript or TypeScript imports. On an import cycle, a file it cannot parse or a language it does
-  not read, it keeps the order given for those units and says why, so the caller knows the order is
-  a guess.
+  JavaScript or TypeScript imports. Units that import each other are merged into one unit, because
+  they only pass their tests together. On a file it cannot parse, an import that could mean two
+  changed files, or a language it does not read, it keeps the order given for those units and says
+  why, so the caller knows the order is a guess.
 - `pieces.pack(units, sizes, limit_bytes, limit_files)` fills parts in order. A unit that is over
   the limit on its own becomes its own part and is flagged.
 
