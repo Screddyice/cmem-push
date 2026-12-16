@@ -339,7 +339,9 @@ Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions 
 (`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with
 `if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
 warns that the ledger started empty. A restore that errors stops the job before the command runs, and
-that run saves nothing, so an empty ledger never replaces the good one.
+that run saves nothing, so an empty ledger never replaces the good one. The cache actions report some
+errors as a plain miss or a warning, so neither is taken at its word: a miss counts only when GitHub
+lists no saved ledger, and after the save the run looks its own copy up and ends red without it.
 Both workflows use one concurrency group, `cmem-push-ledger`, with `cancel-in-progress: false`, so
 they never run at once and neither saves over the other's rows; the second waits. A configured sqlite
 production database is backed up under `CMEM_PUSH_HOME` before a promotion migrates it (`backup.py`),
