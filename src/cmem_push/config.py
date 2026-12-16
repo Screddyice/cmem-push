@@ -79,6 +79,8 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: invalid JSON ({exc})") from None
         if not isinstance(data, dict):
             raise ConfigError(f"{path}: must be a JSON object")
+    if "repo" in data:  # cfg.repo is the root this tool found; the file must not offer a second answer
+        raise ConfigError(f'{path}: "repo" cannot be set; it is always the repository the command runs in')
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
     cfg.repo = root  # an attribute, not a key: the settings stay JSON and a key in the file cannot replace it
     for key in ("base", "production"):  # these become git arguments: a branch name, not an option or a revision
@@ -97,7 +99,11 @@ def load(repo) -> Config:
         if not _is_branch(root, cfg["base"]):  # the remote chose this name; it becomes a git argument too
             raise ConfigError(f'{root}: the default branch "{cfg["base"]}" is not a usable branch name; '
                               f'set "base" in {FILE}')
-    unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
+    given = data.get("commands", {})
+    for name in cfg["commands"]:
+        cfg["commands"][name] = cfg["commands"][name].strip()
+    # "" written on purpose means "no such command here". Only spaces is a slip: detect, as for a missing key.
+    unset = [name for name in DEFAULTS["commands"] if name not in given or (given[name] and not given[name].strip())]
     cfg["commands"].update(_detect_commands(root, unset))
     return cfg
 
@@ -106,8 +112,8 @@ def _detect_base(root: Path, production: str) -> str:
     if gitio.ref_exists(root, "origin/staging"):
         return "staging"
     asked = gitio.run(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
-    if asked.code not in (0, 1):  # 1 is git's "there is none"; anything else is git failing, not an answer
-        raise ConfigError(f"{root}: cannot read the default branch: {asked.err.strip() or asked.code}")
+    if asked.code not in (0, 1):  # 1 is git's "there is none"; anything else is git failing: blocked, exit 3
+        raise gitio.GitError(f"{root}: cannot read the default branch: {asked.err.strip() or asked.code}")
     return asked.out.strip().removeprefix("origin/") or production
 
 
@@ -115,7 +121,10 @@ def _is_branch(root: Path, name: str) -> bool:
     """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
     if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"[A-Z_]*HEAD", name):
         return False  # HEAD, FETCH_HEAD, ORIG_HEAD...: git reads those from .git before any branch
-    return gitio.run(root, "check-ref-format", f"refs/heads/{name}").ok  # .lock, a leading dot, a control char
+    asked = gitio.run(root, "check-ref-format", f"refs/heads/{name}")  # .lock, a leading dot, a control char
+    if asked.code not in (0, 1):  # git could not answer: that is a blocked run, not a bad name
+        raise gitio.GitError(f"{root}: cannot check the branch name {name!r}: {asked.err.strip() or asked.code}")
+    return asked.ok
 
 
 def _read(path: Path) -> str:

@@ -44,8 +44,8 @@ def _migrate(conn, folder: Path) -> list[str]:
         if not folder.is_dir():  # a wrong path must not read as "nothing left to apply"
             raise LedgerError(f"no migrations folder at {folder}")
         conn.execute(_TRACKING)
-        seen: dict[int, str] = {}
-        for file in sorted(folder.glob("*.sql")):
+        applied, seen, pending = _applied(conn), {}, []
+        for file in sorted(folder.glob("*.sql")):  # every file is checked before any is applied
             found, name = _NAME.match(file.name), file.stem
             if not found:
                 raise LedgerError(f"bad migration file name: {file.name} (want NNNN_name.sql)")
@@ -54,15 +54,16 @@ def _migrate(conn, folder: Path) -> list[str]:
                 raise LedgerError(f"ledger migrations {seen[version]} and {name} have the same number")
             seen[version] = name
             checksum = hashlib.sha256(sql.encode()).hexdigest()
-            was = _applied(conn).get(version)
+            was = applied.get(version)
             if was is not None and was != checksum:
                 raise LedgerError(f"ledger migration {name} changed after it was applied; "
                                   "add a new migration instead of editing it")
-            if was is not None:
-                continue
-            _no_transaction_statements(name, sql)
+            if was is None:
+                _no_transaction_statements(name, sql)
+                pending.append((version, name, found[2], sql, checksum))
+        for version, name, title, sql, checksum in pending:
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            record = f"INSERT INTO schema_migrations VALUES ({version}, '{found[2]}', '{checksum}', '{stamp}')"
+            record = f"INSERT INTO schema_migrations VALUES ({version}, '{title}', '{checksum}', '{stamp}')"
             try:
                 conn.executescript(f"BEGIN IMMEDIATE;\n{sql}\n{record};\nCOMMIT;")
                 done.append(name)

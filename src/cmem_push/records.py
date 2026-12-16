@@ -7,6 +7,7 @@ taken out of free text and refused in a name column.
 """
 import contextlib
 import json
+import math
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -21,19 +22,19 @@ KINDS = ("merge", "gaps", "instructions")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FINDING = re.compile(r"\s*\[(\w+)\]\s*(.*)", re.S)
 _FLAGS = ("verified", "named", "caught", "evidence_match", "false_alarm")
+_NUMBERS = ("round", "seconds", "blocking", "minor", "score", "cost", "confidence")
 
 
 @contextlib.contextmanager
 def _ledger(db, what, write=False):
-    """An open, migrated ledger with foreign keys on. A write is one transaction: all of it or none."""
+    """An open, migrated ledger with foreign keys on. A write is one transaction: all of it or none.
+    A read is one too, so an answer built from two queries shows one moment of the ledger."""
     conn = ledger._open(db)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        if write:
-            conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
-        if write:
-            conn.execute("COMMIT")
+        conn.execute("COMMIT")
     except sqlite3.Error as exc:
         raise LedgerError(f"cannot {what}: {exc}") from None
     finally:
@@ -97,6 +98,10 @@ def _where(**equals) -> tuple[str, list]:
 
 
 def _insert(conn, table, **values) -> int:
+    for column in _NUMBERS:  # sqlite would keep "fast" in a number column and turn NaN into "no value"
+        value = values.get(column)
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+            raise LedgerError(f"{column} must be a number, not {value!r}")
     marks = ", ".join("?" * len(values))
     return conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({marks})", list(values.values())).lastrowid
 
@@ -106,7 +111,7 @@ def _finding(item) -> tuple[str, str]:
         found = _FINDING.fullmatch(item)
         if not found or found[1].lower() not in SEVERITIES:
             raise LedgerError(f"a finding must start with [blocking] or [minor]: {item[:80]!r}")
-        severity, text = found[1].lower(), found[2]
+        severity, text = found[1], found[2]
     elif isinstance(item, dict):
         severity, text = item.get("severity"), item.get("text")
     else:
@@ -117,16 +122,23 @@ def _finding(item) -> tuple[str, str]:
     text = _text(text).strip()
     if not text:
         raise LedgerError("a finding with empty text cannot be stored")
-    return _one_of(severity, SEVERITIES, "severity"), text
+    return _one_of(severity.lower() if isinstance(severity, str) else severity, SEVERITIES, "severity"), text
 
 
 def _add_findings(conn, review_id, found) -> list[int]:
-    return [_insert(conn, "findings", review_id=review_id, severity=severity, text=text) for severity, text in found]
+    """Store them and count them again on the review, so its two totals never trail its stored findings."""
+    ids = [_insert(conn, "findings", review_id=review_id, severity=severity, text=text) for severity, text in found]
+    if ids:
+        conn.execute("UPDATE reviews SET blocking = (SELECT count(*) FROM findings WHERE review_id = :id AND "
+                     "severity = 'blocking'), minor = (SELECT count(*) FROM findings WHERE review_id = :id AND "
+                     "severity = 'minor') WHERE id = :id", {"id": review_id})
+    return ids
 
 
 def add_review(repo, pr, sha, reviewer, round=1, model="", routed_by="", seconds=0.0, verdict="", blocking=0,
                minor=0, score=None, cost=0.0, error="", findings=None, run_id=None, db=None) -> int:
-    """One review round. With findings (see add_findings) they are stored with it and counted."""
+    """One review round. With findings (see add_findings; an empty list is "none found") they are stored
+    with it and the totals are their count. blocking and minor are used only when findings is None."""
     found = None if findings is None else [_finding(item) for item in findings]
     if found is not None:
         blocking, minor = (sum(severity == level for severity, _ in found) for level in SEVERITIES)
@@ -141,7 +153,8 @@ def add_review(repo, pr, sha, reviewer, round=1, model="", routed_by="", seconds
 
 def add_findings(review_id, findings, db=None) -> list[int]:
     """Store findings for a review and return their ids. Each is "[blocking] text" or "[minor] text",
-    a (severity, text) pair, or {"severity", "text"}. They start as open."""
+    a (severity, text) pair, or {"severity", "text"}. They start as open, and the review's blocking and
+    minor totals become the count of its stored findings."""
     found = [_finding(item) for item in findings]
     with _ledger(db, "add the findings", write=True) as conn:
         return _add_findings(conn, review_id, found)
@@ -157,7 +170,7 @@ def set_finding_outcome(finding_id, outcome, note="", db=None) -> None:
 
 def reviews(repo=None, pr=None, db=None) -> list[dict]:
     """Review rounds, each with its "findings" list. repo and pr narrow it."""
-    where, params = _where(repo=repo, pr=pr)
+    where, params = _where(repo=repo, pr=None if pr is None else _pr(pr))
     with _ledger(db, "read the reviews") as conn:
         rows = _dicts(conn.execute(f"SELECT * FROM reviews{where} ORDER BY id", params))
         found = _dicts(conn.execute(f"SELECT * FROM findings WHERE review_id IN (SELECT id FROM reviews{where}) "
