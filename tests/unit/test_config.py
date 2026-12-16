@@ -182,6 +182,20 @@ def test_git_failing_to_check_a_branch_name_is_blocked_not_a_bad_name(git_repo, 
     assert caught.value.exit_code == 3 and "branch name" in str(caught.value)
 
 
+@pytest.mark.parametrize("failed", [config.gitio.proc.Result(127, "", "git: not found", missing=True),
+                                    config.gitio.proc.Result(128, "", "fatal: git could not run")])
+def test_git_failing_to_check_the_tag_name_is_blocked_not_a_bad_tag(git_repo, monkeypatch, failed):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"promote": {"tag": "prod-%Y%m%d"}}))
+    real = config.gitio.run
+
+    def run(repo, *args, **kwargs):  # only the tag question fails; the branch names still get git's real answer
+        return failed if str(args[-1]).startswith("refs/tags/") else real(repo, *args, **kwargs)
+    monkeypatch.setattr(config.gitio, "run", run)
+    with pytest.raises(CmemError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 3 and "tag name 'prod-20260102'" in str(caught.value)
+
+
 def test_the_config_file_cannot_set_repo(git_repo):
     """cfg.repo is the repo root the tool found. A "repo" key would give cfg["repo"] another answer."""
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"repo": "/somewhere/else"}))

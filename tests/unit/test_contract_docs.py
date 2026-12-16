@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from cmem_push import config
+from cmem_push import cli, config
 
 ROOT = Path(__file__).resolve().parents[2]
 BLOCK = re.compile(r"^```json\n(.*?)^```", re.M | re.S)
@@ -71,3 +71,17 @@ def test_every_module_is_in_the_contracts_layout():
 def test_fenced_keeps_only_the_blocks_of_one_language():
     text = "```json\n{}\n```\n\n```\nlayout.py\n```\n```sh\nrun\n```\n"
     assert fenced(text, "") == "layout.py\n" and fenced(text, "json") == "{}\n"
+
+
+def called_unbuilt(text: str) -> set[str]:
+    """Each command named alone in backticks in a clause that ends in "not built yet". `eval triage` is
+    one suite of a command, not a command, so it may be called that."""
+    clauses = re.findall(r"[^.:;]*\bnot\s+built\s+yet\b", text)
+    return {name for clause in clauses for name in re.findall(r"`([a-z]+)`", clause)}
+
+
+def test_the_readme_calls_no_command_unbuilt_that_the_cli_has():
+    text = "`pr` uses it; the others (`review`,\n`stage`) are not built\nyet. `eval triage` is not built yet."
+    assert called_unbuilt(text) == {"review", "stage"}
+    wrong = called_unbuilt((ROOT / "README.md").read_text(encoding="utf-8")) & set(cli.build_parser().command_names)
+    assert not wrong, f"README.md says these are not built yet, and the CLI has them: {sorted(wrong)}"
