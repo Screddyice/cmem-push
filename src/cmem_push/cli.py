@@ -56,11 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
             module = importlib.import_module(f"{commands.__name__}.{info.name}")
             if hasattr(module, "register"):  # a file without register is a helper, not a command
                 module.register(subparsers)
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:  # a file that exits while loading is broken too; Ctrl-C still stops
             # Failing to import and failing to register are the same thing to the caller. The command
             # stays in the list and is blocked when asked for, so it can never pass for an unknown or
             # missing command. The others still run, and doctor reports the broken file.
-            why = f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}"
+            why = f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}".rstrip(": ")
             for name in (set(subparsers.names) - before) or {info.name}:  # what it had registered so far
                 if name not in subparsers.names:
                     subparsers.add_parser(name, help="cannot be loaded: run doctor")
@@ -93,7 +93,12 @@ def _run(args, target: Path) -> int:
         args.sha = gitio.run(args.repo, "rev-parse", "--verify", "-q", "HEAD").out.strip()
         args.slug = gitio.parse_slug(gitio.run(args.repo, "config", "--get", "remote.origin.url").out)
         args.config = config.load(args.repo)
-    return int(args.func(args) or 0)
+    code = args.func(args)
+    if code is None:
+        return 0
+    if isinstance(code, bool) or not isinstance(code, int):  # False would otherwise pass for exit 0
+        raise CmemError(f"the {args.command} command returned {code!r}, not an exit code")
+    return code
 
 
 def main(argv=None) -> int:

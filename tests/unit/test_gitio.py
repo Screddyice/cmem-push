@@ -294,3 +294,11 @@ def test_push_refuses_a_target_git_could_read_as_an_option(git_repo, refspec):
         gitio.push(git_repo.path, refspec)
     assert "option" in str(caught.value)
     assert refspec.partition(":")[2] not in git_repo.git("ls-remote", "origin")
+
+
+def test_a_diff_keeps_windows_line_ends(git_repo):
+    (git_repo.path / "win.txt").write_bytes(b"one\r\ntwo\r\n")
+    git_repo.git("add", "win.txt")
+    git_repo.git("commit", "-q", "-m", "windows file")
+    text = gitio.diff_text(git_repo.path, "HEAD~1", "HEAD")
+    assert "+one\r\n+two\r" in text  # gitio drops only the final line feed of git's output
