@@ -2,7 +2,7 @@ diff --git a/app/http/retry.py b/app/http/retry.py
 index 898ef0f..b8c2f02 100644
 --- a/app/http/retry.py
 +++ b/app/http/retry.py
-@@ -1,15 +1,23 @@
+@@ -1,15 +1,25 @@
  """Helpers for honouring upstream rate limits."""
  
 +from datetime import datetime, timezone
@@ -27,6 +27,8 @@ index 898ef0f..b8c2f02 100644
 +        when = parsedate_to_datetime(value)
 +    except (TypeError, ValueError):
          return DEFAULT_WAIT_SECONDS
++    if when.tzinfo is None:
++        when = when.replace(tzinfo=timezone.utc)
 +    now = now or datetime.now(timezone.utc)
 +    seconds = int((when - now).total_seconds())
      return max(0, min(seconds, MAX_WAIT_SECONDS))

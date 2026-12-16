@@ -154,3 +154,26 @@ def test_no_real_looking_secrets(case):
             text = path.read_text(errors="replace")
             for pattern in SECRET_PATTERNS:
                 assert not pattern.search(text), f"{path.relative_to(case)} matches {pattern.pattern}"
+
+
+def test_retry_after_case_has_only_its_labelled_defect(tmp_path):
+    """The case's one known answer is that its tests prove nothing. The change itself must
+    work, or a reviewer who reports a real crash in it is scored as a false alarm."""
+    case = CASES / "test-proves-nothing-retry-after"
+    work = tmp_path / "repo"
+    shutil.copytree(case / "before", work)
+    subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+    subprocess.run(["git", "apply", str(case / "change.diff")], cwd=work, check=True)
+    probe = (
+        "from datetime import datetime, timezone\n"
+        "from app.http.retry import parse_retry_after\n"
+        "now = datetime(2030, 1, 1, tzinfo=timezone.utc)\n"
+        "print(parse_retry_after('Tue, 01 Jan 2030 00:01:00 GMT', now=now))\n"
+        "print(parse_retry_after('Tue, 01 Jan 2030 00:01:00', now=now))\n"
+        "print(parse_retry_after('Tue, 01 Jan 2030 00:01:00 -0000', now=now))\n"
+    )
+    import sys
+    result = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, '.')\n" + probe],
+                            cwd=work, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["60", "60", "60"]
