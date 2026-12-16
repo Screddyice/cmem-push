@@ -1,7 +1,9 @@
 # cmem-push: contract for people and agents
 
 project: cmem-push
-org: Screddyice (personal). CI is GitHub Actions; there is no Crow pipeline for this repo yet.
+org: Screddyice (personal). CI is GitHub Actions on GitHub-hosted runners. The owner decided on
+16 December 2026 that this repo skips self-hosted CI: no Crow pipeline (`.woodpecker.yaml`) and no
+self-hosted runner label in its workflows.
 
 CMEM PUSH takes a change from a branch to production through commands that work in any repo:
 open the PR, review it adversarially, land it on staging, check staging against production,
@@ -152,7 +154,9 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ### `review`: adversarial review with a merge score
 
-1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`. Only a status whose
+1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`. With `--all --force`
+   a head whose blocking or parked status is not settled keeps it and is not reviewed again; name the
+   pull request to review such a head. Only a status whose
    creator `stage` would trust counts (an admin, or a login in `review.trusted_reviewers`); a head with
    only an untrusted one is reviewed, and the note names whose status was not counted.
 2. Route: one JEV `choice` picks the reviewer from the jury's available reviewers by their

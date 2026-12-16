@@ -87,7 +87,7 @@ for Cursor's 5 of 10 is 24% to 76%.
 - A reviewer raises a blocking finding on half to two thirds of clean changes, and each one costs
   a proof. Before `commands.proof`, one proof here was a full run of the suite: the tool's review
   of its own pull request #76 took 28 minutes for one finding.
-- The first promotion's combined review is cut into 101 pieces, reviewed one after another.
+- The first promotion's combined review is cut into 102 pieces, reviewed one after another.
 - Long steps print nothing until they end. A review can sit silent for half an hour.
 - Reviewer cost is not measured anywhere. Only JEV spend and seconds are.
 
@@ -107,6 +107,39 @@ for Cursor's 5 of 10 is 24% to 76%.
 - A trial of that combined review was stopped after 29 minutes. It had asked two reviewers; the
   rest of the time went to two full test runs for proofs (#80).
 
+## The first combined review
+
+Before the first promotion, `promote` asked for a combined review of everything `staging` held
+(`preflight --review`). The data is in [`evals/first-combined-review`](../evals/first-combined-review).
+
+- **The run.** 2,444,095 bytes of diff across 381 files, cut into 102 pieces and read one after
+  another by one reviewer in
+  2 hours 47 minutes. It raised 93 blocking and 250 minor findings and failed.
+- **The proof.** A second model was asked for a failing test for each blocking finding. It wrote one
+  for 12, and each failed, so those 12 were confirmed. For 81 it wrote none, so they were disputed
+  and stopped blocking.
+- **Reading the code.** All 12 findings confirmed by a failing test were real or partly real: 8 as
+  described and 4 in a narrower case. They are fixed in #84, #85, #86 and #88. The 81 disputed ones
+  were read again against the code: 80 not real, and one where the code was right and AGENTS.md
+  disagreed with the README.
+- **What that says.** 13 of the 93 blocking findings pointed at something to change. That matches
+  the earlier measure on single pull requests (2 of 35): most blocking findings from one reviewer
+  are not defects, and the test is what separates them.
+
+What it showed about the pipeline itself:
+
+- **The gate could not settle.** The combined review kept nothing about the pieces that passed
+  (at least 90 of the 102, since 12 findings were confirmed). Each rerun would read all 102 again and, since a reviewer does not answer the same way twice,
+  raise new findings in code that had passed. It now carries passed pieces, as a pull request
+  review does (#87).
+- **A proof could confirm without a test running.** A test file that could not be loaded, or a
+  command that broke first, counted as a failing test (#85).
+- **Nothing was printed for 2 hours 47 minutes** (#83).
+- **The proof and the second reading are not independent.** Both were done by the model family that
+  wrote the code. "None of 81 is real" is that family's reading of its own work. This is the second
+  decision in the list below, and this run is the evidence for it.
+- **The 250 minor findings were not read one by one.** Minor findings do not block.
+
 ## Fixed while doing this review
 
 | PR | What was wrong |
@@ -118,6 +151,12 @@ for Cursor's 5 of 10 is 24% to 76%.
 | #78 | The hourly and daily workflows could overlap and lose each other's ledger rows |
 | #79 | A stop-at-first-failure test command could hide failures in `stage` and `resolve` |
 | #80 | Each proof ran the whole suite. `commands.proof` now also applies to `review` |
+| #83 | Long commands printed nothing until they ended |
+| #84 | `bench` counted a head as not passed when its only blocking finding had been disputed; `policy` ranked a reviewer on a rate with no cases behind it |
+| #85 | A proof confirmed a finding when the test command failed without any test being seen to fail |
+| #86 | `triage` could call a pull request landed from a commit subject alone, and told a contributor the wrong thing about credit |
+| #87 | The combined review kept nothing between runs |
+| #88 | Five edge cases from `pr` to `resolve`: a rule file dropped without a word, a split refused for a branch in use, a branch name read as a git option, a crash on a branch with no commit message, stray files committed by `resolve` |
 
 ## Decisions that are the owner's
 
