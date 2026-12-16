@@ -224,3 +224,18 @@ def test_two_migrations_with_one_number_are_named_as_a_duplicate(tmp_path):
     with pytest.raises(ledger.LedgerError) as caught:
         ledger.migrate(tmp_path / "ledger.db", folder)
     assert "0001" in str(caught.value) and "same number" in str(caught.value)
+    import sqlite3
+    tables = sqlite3.connect(tmp_path / "ledger.db").execute("SELECT name FROM sqlite_master").fetchall()
+    assert ("a",) not in tables, "the first of the two must not be applied before the second is noticed"
+
+
+def test_every_pending_migration_is_checked_before_any_is_applied(tmp_path):
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_fine.sql").write_text("CREATE TABLE fine (x);\n")
+    (folder / "0002_split.sql").write_text("CREATE TABLE later (x);\nCOMMIT;\n")
+    with pytest.raises(ledger.LedgerError):
+        ledger.migrate(tmp_path / "ledger.db", folder)
+    import sqlite3
+    tables = sqlite3.connect(tmp_path / "ledger.db").execute("SELECT name FROM sqlite_master").fetchall()
+    assert ("fine",) not in tables
