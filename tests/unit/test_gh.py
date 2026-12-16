@@ -1,0 +1,204 @@
+import pytest
+
+from cmem_push import gh
+
+SLUG = "acme/widget"
+SHA = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4"
+
+
+def test_current_user_and_default_branch(fake_gh):
+    fake_gh.rule(r"^api user$", {"login": "octo"})
+    fake_gh.rule(r"^api repos/acme/widget$", {"default_branch": "trunk"})
+    assert gh.current_user() == "octo"
+    assert gh.default_branch(SLUG) == "trunk"
+
+
+def test_missing_gh_is_blocked(monkeypatch, tmp_path):
+    monkeypatch.setenv("CMEM_PUSH_GH", str(tmp_path / "no-gh"))
+    with pytest.raises(gh.GhError) as caught:
+        gh.current_user()
+    assert caught.value.missing and caught.value.exit_code == 3
+
+
+def test_a_failed_call_is_not_reported_as_missing(fake_gh):
+    fake_gh.rule(r"^api user$", stderr="HTTP 401: Bad credentials", code=1)
+    with pytest.raises(gh.GhError) as caught:
+        gh.current_user()
+    assert not caught.value.missing and caught.value.code == 1
+    assert "Bad credentials" in str(caught.value) and caught.value.exit_code == 3
+
+
+def test_output_that_is_not_json_is_a_failed_call(fake_gh):
+    fake_gh.rule(r"^api user$", "<html>")
+    with pytest.raises(gh.GhError) as caught:
+        gh.current_user()
+    assert not caught.value.missing
+
+
+def test_a_rule_with_times_answers_differently_later(fake_gh):
+    fake_gh.rule(r"pr view 7 ", {"mergeable": "UNKNOWN"}, times=1)
+    fake_gh.rule(r"pr view 7 ", {"mergeable": "MERGEABLE"})
+    assert [gh.pr_mergeable(SLUG, 7), gh.pr_mergeable(SLUG, 7)] == ["UNKNOWN", "MERGEABLE"]
+    assert [call["rule"] for call in fake_gh.calls()] == [0, 1]
+
+
+def test_pr_view_list_and_labels(fake_gh):
+    pr = {"number": 7, "headRefOid": "abc", "labels": [{"name": "hold"}, {"name": "bug"}]}
+    fake_gh.rule(r"^pr view 7 --repo acme/widget --json \S+$", pr)
+    fake_gh.rule(r"^pr list --repo acme/widget --state open --base staging --json \S+ --limit \d+$", [pr])
+    fake_gh.rule(r"^pr list .*--head feat ", [])
+    assert gh.pr_view(SLUG, 7)["headRefOid"] == "abc"
+    assert gh.pr_labels(SLUG, 7) == ["hold", "bug"]
+    assert gh.pr_list(SLUG, base="staging") == [pr]
+    assert gh.pr_list(SLUG, head="feat") == []
+
+
+def test_a_pr_list_that_hit_the_limit_is_an_error_not_a_short_list(fake_gh, monkeypatch):
+    monkeypatch.setattr(gh, "PR_LIMIT", 2)
+    fake_gh.rule(r"^pr list .*--limit 2$", [{"number": 1}, {"number": 2}])
+    with pytest.raises(gh.GhError) as caught:
+        gh.pr_list(SLUG, base="staging")
+    assert "2" in str(caught.value) and caught.value.exit_code == 3
+
+
+def test_pr_create_edit_comment_send_the_body_on_stdin(fake_gh):
+    fake_gh.rule(r"^pr create ", "https://github.com/acme/widget/pull/9\n")
+    fake_gh.rule(r"^pr (edit|comment) 9 ")
+    url = gh.pr_create(SLUG, "staging", "feat", "Add a thing", "what and why", draft=True)
+    gh.pr_edit(SLUG, 9, title="Better title", body="new body")
+    gh.pr_comment(SLUG, 9, "looks good")
+    created, edited, commented = fake_gh.calls()
+    assert url == "https://github.com/acme/widget/pull/9"
+    assert created["argv"] == ["pr", "create", "--repo", SLUG, "--base", "staging", "--head", "feat",
+                               "--title", "Add a thing", "--body-file", "-", "--draft"]
+    assert created["stdin"] == "what and why"
+    assert edited["argv"] == ["pr", "edit", "9", "--repo", SLUG, "--title", "Better title", "--body-file", "-"]
+    assert edited["stdin"] == "new body"
+    assert commented["argv"] == ["pr", "comment", "9", "--repo", SLUG, "--body-file", "-"]
+    assert commented["stdin"] == "looks good"
+
+
+def test_pr_merge_always_pins_the_head_sha(fake_gh):
+    fake_gh.rule(r"^pr merge ")
+    gh.pr_merge(SLUG, 9, SHA, "rebase")
+    gh.pr_merge(SLUG, 9, SHA)
+    assert [call["argv"][2:] for call in fake_gh.calls()] == [
+        ["9", "--repo", SLUG, "--rebase", "--match-head-commit", SHA],
+        ["9", "--repo", SLUG, "--squash", "--match-head-commit", SHA]]
+    with pytest.raises(ValueError):
+        gh.pr_merge(SLUG, 9, SHA, "fast")
+    for unpinned in ((SLUG, 9), (SLUG, 9, ""), (SLUG, 9, None)):
+        with pytest.raises((TypeError, ValueError)):
+            gh.pr_merge(*unpinned)
+    assert len(fake_gh.calls()) == 2
+
+
+def test_pr_comments_joins_pages(fake_gh):
+    page = '[{"id": %d, "user": {"login": "octo"}, "body": "b%d", "created_at": "t"}]'
+    fake_gh.rule(r"^api repos/acme/widget/issues/9/comments --paginate$", page % (1, 1) + page % (2, 2))
+    assert gh.pr_comments(SLUG, 9) == [
+        {"id": 1, "author": "octo", "body": "b1", "created_at": "t"},
+        {"id": 2, "author": "octo", "body": "b2", "created_at": "t"}]
+
+
+def test_check_runs_and_statuses_for_a_sha(fake_gh):
+    fake_gh.rule(r"^api repos/acme/widget/commits/abc/check-runs\?per_page=100 --paginate$", {"check_runs": [
+        {"name": "test", "status": "completed", "conclusion": "success", "id": 1}]})
+    fake_gh.rule(r"^api repos/acme/widget/commits/abc/statuses\?per_page=100 --paginate$", [
+        {"context": "cmem-push/review", "state": "success", "description": "score 0.91",
+         "creator": {"login": "octo"}, "created_at": "t2", "id": 5},
+        {"context": "cmem-push/review", "state": "pending", "description": None, "creator": None,
+         "created_at": "t1"}])
+    assert gh.check_runs(SLUG, "abc") == [{"name": "test", "status": "completed", "conclusion": "success"}]
+    assert gh.statuses(SLUG, "abc") == [
+        {"context": "cmem-push/review", "state": "success", "description": "score 0.91", "creator": "octo",
+         "created_at": "t2"},
+        {"context": "cmem-push/review", "state": "pending", "description": "", "creator": "",
+         "created_at": "t1"}]
+
+
+def test_check_runs_and_statuses_past_the_first_page_are_not_dropped(fake_gh):
+    run = '{"total_count": 2, "check_runs": [{"name": "%s", "status": "completed", "conclusion": "%s"}]}'
+    status = '[{"context": "%s", "state": "success", "creator": {"login": "octo"}, "created_at": "t"}]'
+    fake_gh.rule(r"/commits/abc/check-runs", run % ("test", "success") + run % ("e2e", "failure"))
+    fake_gh.rule(r"/commits/abc/statuses", status % "one" + status % "two")
+    assert [(r["name"], r["conclusion"]) for r in gh.check_runs(SLUG, "abc")] == [
+        ("test", "success"), ("e2e", "failure")]
+    assert [s["context"] for s in gh.statuses(SLUG, "abc")] == ["one", "two"]
+
+
+def test_set_status_posts_the_fields(fake_gh):
+    fake_gh.rule(r"^api repos/acme/widget/statuses/abc --method POST ", {"id": 1})
+    gh.set_status(SLUG, "abc", "cmem-push/review", "success", "score 0.91")
+    assert fake_gh.calls()[0]["argv"][4:] == ["-f", "state=success", "-f", "context=cmem-push/review",
+                                              "-f", "description=score 0.91"]
+    with pytest.raises(ValueError):
+        gh.set_status(SLUG, "abc", "cmem-push/review", "green")
+
+
+def test_permission_of_a_login(fake_gh):
+    fake_gh.rule(r"^api repos/acme/widget/collaborators/octo/permission$", {"permission": "admin"})
+    assert gh.permission(SLUG, "octo") == "admin"
+
+
+def test_generic_api_sends_typed_fields(fake_gh):
+    fake_gh.rule(r"^api repos/acme/widget/labels ", {"name": "hold"})
+    assert gh.api("repos/acme/widget/labels", "POST", {"name": "hold", "n": 3, "on": True}) == {"name": "hold"}
+    assert fake_gh.calls()[0]["argv"] == ["api", "repos/acme/widget/labels", "--method", "POST",
+                                          "-f", "name=hold", "-F", "n=3", "-F", "on=true"]
+
+
+def test_generic_api_refuses_a_list_or_object_field(fake_gh):
+    fake_gh.rule(r"^api ", {})
+    with pytest.raises(ValueError):
+        gh.api("repos/acme/widget/labels", "POST", {"names": ["a", "b"]})
+    assert fake_gh.calls() == []
+
+
+def test_an_unmatched_call_fails_loudly(fake_gh):
+    with pytest.raises(gh.GhError) as caught:
+        gh.permission(SLUG, "octo")
+    assert "no rule matches" in str(caught.value)
+
+
+def test_no_output_where_json_was_expected_is_a_failed_call_not_an_empty_answer(fake_gh):
+    """A gh that exits 0 and prints nothing has not said "no PRs" or "no statuses"."""
+    fake_gh.rule(r"^pr list ", "")
+    fake_gh.rule(r"/statuses", "  \n")
+    fake_gh.rule(r"/check-runs", "")
+    fake_gh.rule(r"/comments", "")
+    for call in (lambda: gh.pr_list(SLUG, base="staging"), lambda: gh.statuses(SLUG, "abc"),
+                 lambda: gh.check_runs(SLUG, "abc"), lambda: gh.pr_comments(SLUG, 9)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "nothing" in str(caught.value) and caught.value.exit_code == 3
+
+
+def test_an_empty_list_from_gh_is_still_an_empty_answer(fake_gh):
+    fake_gh.rule(r"^pr list ", [])
+    fake_gh.rule(r"/statuses|/comments", "[]")
+    assert gh.pr_list(SLUG) == [] and gh.statuses(SLUG, "abc") == [] and gh.pr_comments(SLUG, 9) == []
+
+
+@pytest.mark.parametrize("ref", ["--admin", "-R", "", None])
+def test_a_pr_ref_gh_would_read_as_a_flag_is_refused(fake_gh, ref):
+    """gh pr merge --admin would merge the current branch's PR past its protections."""
+    fake_gh.rule(r"^pr ", {"labels": [], "mergeable": "MERGEABLE"})
+    for call in (lambda: gh.pr_view(SLUG, ref), lambda: gh.pr_merge(SLUG, ref, SHA),
+                 lambda: gh.pr_edit(SLUG, ref, title="t"), lambda: gh.pr_comment(SLUG, ref, "hi"),
+                 lambda: gh.pr_labels(SLUG, ref), lambda: gh.pr_mergeable(SLUG, ref)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert caught.value.exit_code == 3
+    assert fake_gh.calls() == []
+
+
+def test_a_gh_that_hangs_is_a_failed_call_not_a_hang(monkeypatch, tmp_path):
+    stuck = tmp_path / "stuck-gh"
+    stuck.write_text("#!/bin/sh\nsleep 30\n")
+    stuck.chmod(0o755)
+    monkeypatch.setenv("CMEM_PUSH_GH", str(stuck))
+    monkeypatch.setattr(gh, "TIMEOUT", 0.3)
+    with pytest.raises(gh.GhError) as caught:
+        gh.current_user()
+    assert "timed out" in str(caught.value) and not caught.value.missing and caught.value.exit_code == 3
