@@ -82,11 +82,16 @@ def _ours(checkout: Path) -> Path:
                     "move it away and run install again.")
 
 
-def _branch(checkout: Path, channel: str) -> str:
+def _not_the_tool(checkout: Path, where: str, then: str = "") -> CmemError:
+    origin = gitio.run(checkout, "config", "--get", "remote.origin.url").out.strip()
+    return CmemError(f"{origin or checkout} is not a cmem-push checkout: {where} has no {PACKAGE}/__main__.py{then}",
+                     exit_code=2)
+
+
+def _branch(checkout: Path, channel: str, where: str = "it") -> str:
+    """The branch the channel follows, read from the checkout as it stands. The checkout has to hold the tool."""
     if not (checkout / PACKAGE / "__main__.py").is_file():
-        origin = gitio.run(checkout, "config", "--get", "remote.origin.url").out.strip()
-        raise CmemError(f"{origin or checkout} is not a cmem-push checkout: it has no {PACKAGE}/__main__.py",
-                        exit_code=2)
+        raise _not_the_tool(checkout, where)
     settings = config.load(checkout)
     return settings.base if channel == "staging" else settings.production
 
@@ -97,6 +102,7 @@ def _clone(source: str, checkout: Path, channel: str) -> str:
     try:  # the folder is this run's own until it is a working channel, so a failed install leaves nothing behind
         branch = _branch(checkout, channel)
         gitio.git(checkout, "switch", "-q", branch)
+        _branch(checkout, channel, f"its {branch} branch")  # the default branch held the tool; this one must too
     except BaseException:
         shutil.rmtree(checkout, ignore_errors=True)
         raise
@@ -113,6 +119,9 @@ def _remote_sha(checkout: Path, branch: str) -> str:
 
 def _update(checkout: Path, branch: str) -> None:
     gitio.fetch(checkout)
+    if not gitio.run(checkout, "cat-file", "-e", f"origin/{branch}:{PACKAGE.as_posix()}/__main__.py").ok:
+        left = gitio.head_sha(checkout)[:8]  # moving there would leave a launcher that runs nothing
+        raise _not_the_tool(checkout, f"its {branch} branch now", f". The checkout was left at {left}.")
     try:
         if gitio.branch(checkout) != branch:
             gitio.git(checkout, "switch", "-q", branch)

@@ -10,6 +10,7 @@ Run it in the repo you want to set up:
 ```sh
 cmem-push init                   # detected config, the workflow files, and the recipes that fit
 cmem-push init --recipe NAME     # start from a ready config, for example claude-mem
+cmem-push init --no-workflows    # the config only
 cmem-push init --branches        # one branch or two, and the command that adds staging
 ```
 
@@ -26,7 +27,8 @@ it.
 
 - 0: the files were written, or they were already there and left alone.
 - 1: not used by this command.
-- 2: an unknown recipe name, a wrong flag, or a `.cmem-push.json` that is already there and is
-  not valid. Correct it and run again.
-- 3: blocked. The folder is not a git repo, or this install has no templates or recipes. Run
+- 2: the folder is not a git repo, the recipe name is unknown, a flag is wrong, or the
+  `.cmem-push.json` that is already there is not valid. When it cannot tell which repo the
+  workflows should fetch the tool from, pass `--tool-repo OWNER/NAME` and `--tool-ref REF`.
+- 3: blocked. This install has no templates or recipes, or a file could not be written. Run
   `cmem-push install` again, then init.

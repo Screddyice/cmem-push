@@ -1,0 +1,12 @@
+{
+  "about": "Claude Mem and its forks: squash merges, built bundles kept out of pull requests, the onboarding silo, and a database rehearsal with the app's own code.",
+  "match": {
+    "origin": [
+      "*/claude-mem"
+    ],
+    "files": [
+      ".claude/skills/community-sweep/SKILL.md",
+      "docs/merge-rubric.md"
+    ]
+  }
+}

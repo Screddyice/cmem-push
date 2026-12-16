@@ -57,7 +57,9 @@ PYTHONPATH=src python3 -m cmem_push install --dry-run           # say what would
 - Each channel has its own ledger at `~/.cmem-push/<channel>/ledger.db`. `install` builds it and
   applies the migrations that channel's code ships.
 - A folder already at the channel's path that is not a git checkout is never touched (exit 3). A
-  source that is not this tool is refused (exit 2) and its clone is removed.
+  source that is not this tool is refused (exit 2) and its clone is removed. The channel's own
+  branch has to hold the tool as well: a `staging` branch without it is refused the same way, and
+  an update that would take the tool away leaves the checkout where it was.
 - `--dry-run` reads where the branch is at the source without fetching, and writes nothing.
 
 Every skill in the channel (`skills/<name>/SKILL.md`) is then linked as `skills/<name>` into each
@@ -1085,7 +1087,55 @@ diagnosis in no known shape is a failed attempt, never "nothing to do".
 ### install, init, status, doctor
 
 `install` is described under [Install](#install). `doctor` and `status` are described under
-[Configuration](#configuration). `init` is not built yet.
+[Configuration](#configuration).
+
+`cmem-push init` sets another repo up. Run it in that repo:
+
+```sh
+cmem-push init                   # write the config and the three workflow files
+cmem-push init --no-workflows    # the config only
+cmem-push init --branches        # say which branch model the repo is in; writes nothing
+```
+
+- `.cmem-push.json` gets what was detected: the production branch (the remote's default branch)
+  and the lint, test and e2e commands found in the Makefile, `package.json` or `pyproject.toml`.
+  The base branch is left out so it stays detected: `staging` once `origin/staging` exists, the
+  production branch until then. A command that was not found is left out too and listed, because
+  an empty command in the file means "this repo has none".
+- `.github/workflows/` gets `to-staging.yml`, `staging-to-production.yml` and `pr-check.yml`. They
+  fetch cmem-push from the GitHub repo this copy was cloned from, at its production branch.
+  `--tool-repo OWNER/NAME` and `--tool-ref REF` name another.
+- A file that is already there is never overwritten. It is left as it is and reported as kept.
+- `init` never commits and never creates a branch. In a repo with one long-lived branch,
+  `--branches` prints the one command an admin would run to add `staging`.
+
+Read what it wrote, then send it through a pull request.
+
+A recipe is a ready config for one kind of repo, kept in `recipes/<name>/` with a `README.md` that
+says what it assumes:
+
+```sh
+cmem-push init --recipe NAME     # copy the recipe's config instead of a detected one
+```
+
+- `init` on its own still writes the detected config, and lists the recipes whose `match` block
+  fits the repo (its `owner/name` on GitHub, and files that must exist) with the command to use
+  one.
+- `--recipe` copies the config as it is. A repo that already has a different `.cmem-push.json`
+  is left alone: the run exits 2 and writes nothing. An unknown name exits 2 and lists the names
+  there are.
+- After copying, `init` loads the config the way every command does. A recipe this version does
+  not accept is removed again and the run exits 3.
+
+`recipes/README.md` describes the files in a recipe folder and the `match` block.
+
+`recipes/claude-mem/` is the recipe for Claude Mem and its forks. Its `README.md` lists what it
+assumes, what each setting is for, the four read-only commands to check it against the real repo,
+and its known limits. In a Claude Mem checkout:
+
+```sh
+cmem-push init --recipe claude-mem --no-workflows
+```
 
 Each command has a skill of the same name in `skills/`, and `install` links them into your agents.
 A skill says which command to run, what it does, and what to do for each exit code, so an agent

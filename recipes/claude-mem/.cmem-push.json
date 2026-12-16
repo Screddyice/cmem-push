@@ -1,0 +1,249 @@
+{
+  "production": "main",
+  "merge": {
+    "method": "squash",
+    "subject": "{title} (#{number})"
+  },
+  "commands": {
+    "lint": "",
+    "typecheck": "bun install && npm run typecheck",
+    "test": "bun install && npm run build && env -u CLAUDE_MEM_LLM_TIMEOUT_MS bun scripts/test-lanes.ts fast",
+    "e2e": "",
+    "baseline": true,
+    "failures": "^\\(fail\\) (.+?)(?: \\[[0-9.]+ms\\])?$"
+  },
+  "gates": {
+    "readme": false,
+    "patterns": [
+      {
+        "name": "dated Claude model ID (use the haiku, sonnet or opus alias)",
+        "pattern": "claude-[a-z0-9.-]+-20[0-9]{6}",
+        "paths": [
+          "src/npx-cli/**",
+          "docs/**",
+          "README.md"
+        ]
+      }
+    ]
+  },
+  "paths": {
+    "generated": [
+      "plugin/scripts/claude-mem-launcher.cjs",
+      "plugin/scripts/codex-capture.cjs",
+      "plugin/scripts/context-generator.cjs",
+      "plugin/scripts/context-read-worker.cjs",
+      "plugin/scripts/embedding-host.cjs",
+      "plugin/scripts/ensure-launcher.cjs",
+      "plugin/scripts/hook-service.cjs",
+      "plugin/scripts/mcp-server.cjs",
+      "plugin/scripts/server-service.cjs",
+      "plugin/scripts/transcript-watcher.cjs",
+      "plugin/scripts/work-view-read-worker.cjs",
+      "plugin/scripts/worker-dependencies.cjs",
+      "plugin/scripts/worker-service.cjs",
+      "plugin/scripts/*.cjs.map",
+      "plugin/sqlite/**",
+      "plugin/ui/**",
+      "plugin/package.json",
+      "plugin/hooks/hooks-module.js",
+      "plugin/skills/request-progress/scripts/request-groups.mjs",
+      "plugin/skills/how-it-works/onboarding-explainer.md",
+      "docs/CHANGELOG.md"
+    ],
+    "protected": [
+      {
+        "glob": "src/npx-cli/commands/install.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/install/**",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/installer-provider-choice.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/cmem-memory-credentials.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/cmem-pro-costs.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/commands/sync-setup.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/npx-cli/utils/browser-url.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/ui/my-work/src/setup/**",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/ui/i18n/setup-*.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/services/setup/**",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/shared/setup-*.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      },
+      {
+        "glob": "src/shared/pro-promo.ts",
+        "why": "onboarding silo: the owner maintains the path from install to a started trial in-house",
+        "owners": [
+          "thedotmack"
+        ]
+      }
+    ],
+    "flagged": [
+      {
+        "glob": "src/npx-cli/commands/install.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/npx-cli/cmem-memory-credentials.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/npx-cli/cmem-pro-costs.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/shared/cmem-gateway.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/services/worker/provider-dispatch.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/shared/pro-promo.ts",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "src/services/sync/**",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      },
+      {
+        "glob": "services/sync-api/**",
+        "why": "hosted-service boundary: a pull request may not change how cloud sync or the gateway's sign-in and trial behave"
+      }
+    ]
+  },
+  "review": {
+    "context_files": [
+      "docs/merge-rubric.md",
+      ".claude/skills/community-sweep/SKILL.md"
+    ]
+  },
+  "triage": {
+    "verdicts": {
+      "MERGE": {
+        "means": "Correct, complete and in line with the project. Ready now, or after the base is merged in.",
+        "next": "land"
+      },
+      "MERGE+POSTPLAN": {
+        "means": "Stops a real problem but is not the root fix. It lands, and the follow-up goes in the report.",
+        "next": "land"
+      },
+      "REWORK": {
+        "means": "The intent is right but the change is incomplete or buggy. It is finished on the contributor's branch from a numbered gap list.",
+        "next": "finish"
+      },
+      "TRIM": {
+        "means": "Only part of it adds something. That part stays on the contributor's branch and lands, and the report says what was dropped and why.",
+        "next": "finish"
+      },
+      "CONSOLIDATE": {
+        "means": "Overlaps another open pull request. Its additive part lands as its own trimmed pull request, or it is folded into the other one with credit.",
+        "next": "finish"
+      },
+      "SUPERSEDED": {
+        "means": "The base branch already has the fix. Closed with the commit cited and the credit stated.",
+        "next": "close"
+      },
+      "SILOED": {
+        "means": "Its value is a change to onboarding, which the owner maintains. Left open for the owner.",
+        "next": "hold"
+      },
+      "BOUNDARY": {
+        "means": "As written it changes how the hosted service behaves. That part is reworked out and the rest lands. With nothing left, it is declined.",
+        "next": "finish"
+      },
+      "DECLINE": {
+        "means": "Wrong direction, harmful, not worth finishing, or it changes nothing. Closed with thanks and the reason.",
+        "next": "close"
+      },
+      "SPAM": {
+        "means": "Unrelated to the project, or no code at all (the sweep's SPAM and EMPTY). Closed with one neutral line.",
+        "next": "close"
+      }
+    },
+    "protected_verdict": "SILOED",
+    "import": ".scratch/community/ledger.tsv"
+  },
+  "database": {
+    "engine": "app",
+    "rehearse": {
+      "setup": "bun install",
+      "open": "bun -e \"import { SessionStore } from './src/services/sqlite/SessionStore.ts'; new SessionStore(process.env.CMEM_PUSH_DB).close();\"",
+      "seed": ""
+    },
+    "snapshot": "",
+    "version": {
+      "file": "src/services/sqlite/connection.ts",
+      "pattern": "LATEST_SCHEMA_VERSION = (\\d+)"
+    },
+    "watch": [
+      "src/services/sqlite/**"
+    ]
+  },
+  "gate": {
+    "after_stage": "bun install && npm run typecheck && npm run build && env -u CLAUDE_MEM_LLM_TIMEOUT_MS bun scripts/test-lanes.ts fast"
+  },
+  "promote": {
+    "tag": "",
+    "after": "echo 'Landed on main. A release is a separate step: run the release skill next.'"
+  }
+}
