@@ -72,6 +72,11 @@ def test_findings_come_as_text_pairs_or_objects_and_change_outcome(sandbox):
     (lambda: records.add_pr_action(REPO, 7, "a1", "landed", run_id=99), "cannot record the PR action"),
     (lambda: records.add_review(REPO, 7, "a1", "devin", score=2), "cannot record the review"),
     (lambda: records.add_review(REPO, 7, "a1", ""), "cannot record the review"),
+    (lambda: records.add_resolution(REPO, 7, "a1", "rebase"), "kind"),
+    (lambda: records.add_resolution(REPO, None, "a1", "merge"), "cannot record the resolution"),
+    (lambda: records.start_eval_run("", 1, ["devin"]), "cannot start the eval run"),
+    (lambda: records.add_eval_result(99, "c1", "defect", "devin"), "cannot record the eval result"),
+    (lambda: records.finish_eval_run(99, 0.1), "no eval run 99"),
 ])
 def test_a_bad_value_is_refused_by_name_and_nothing_is_written(sandbox, call, named):
     review = records.add_review(REPO, 7, "a1", "devin", findings=["[minor] one"])
@@ -122,12 +127,67 @@ def test_an_incident_is_open_until_a_later_action_for_that_pr(sandbox):
         (first, 7, "author on base is not the PR author")]
 
 
+def test_resolutions_are_listed_for_one_repo_or_all(sandbox):
+    records.add_resolution(REPO, 7, "a1", "merge", attempt=1, diagnoser="m-a", solver="m-b", seconds=40, reason="tests fail")
+    records.add_resolution(REPO, 7, "a2", "merge", attempt=2, diagnoser="m-a", solver="m-c", seconds=55.5, verified=True)
+    records.add_resolution("acme/other", None, "", "instructions", verified=True)
+    mine = records.resolutions(REPO)
+    assert [(r["attempt"], r["solver"], r["verified"], r["reason"], r["seconds"]) for r in mine] == [
+        (1, "m-b", False, "tests fail", 40.0), (2, "m-c", True, "", 55.5)]
+    assert [(r["repo"], r["pr"], r["kind"]) for r in records.resolutions()][-1] == ("acme/other", None, "instructions")
+    assert [type(r["verified"]) for r in mine] == [bool, bool]
+
+
+def test_a_baseline_is_kept_once_per_repo_sha_and_command(sandbox):
+    assert records.get_baseline(REPO, "a1", "pytest -q") is None
+    records.put_baseline(REPO, "a1", "pytest -q", ["tests/test_a.py::test_x", "tests/test_b.py::test_y"], 31.2)
+    records.put_baseline(REPO, "a1", "npm test", [], 4)
+    got = records.get_baseline(REPO, "a1", "pytest -q")
+    assert (got["failures"], got["seconds"]) == (["tests/test_a.py::test_x", "tests/test_b.py::test_y"], 31.2)
+    assert records.get_baseline(REPO, "a1", "npm test")["failures"] == []
+    assert records.get_baseline(REPO, "a2", "pytest -q") is None and records.get_baseline("acme/other", "a1", "npm test") is None
+    records.put_baseline(REPO, "a1", "pytest -q", ["tests/test_a.py::test_x"], 30)
+    assert records.get_baseline(REPO, "a1", "pytest -q")["failures"] == ["tests/test_a.py::test_x"]
+    assert raw("SELECT count(*) FROM baselines") == [(2,)]
+    with pytest.raises(LedgerError):
+        records.put_baseline(REPO, "a1", "pytest -q", "tests/test_a.py::test_x", 1)  # one name is not a list
+
+
+def test_eval_runs_and_results(sandbox):
+    run = records.start_eval_run("review", 24, ["devin", "codex"])
+    records.add_eval_result(run, "tenant-01", "defect", "devin", category="tenant-scope", model="m-1",
+                            verdict="changes_requested", named=True, caught=True, evidence_match=True, score=0.2, seconds=41)
+    records.add_eval_result(run, "tenant-01", "defect", "codex", error="timed out")
+    records.add_eval_result(run, "move-01", "clean", "devin", category="refactor-move", verdict="approve",
+                            false_alarm=False, noise=2, score=0.9, seconds=20.5)
+    other = records.start_eval_run("triage", ["a", "b", "c"], ["devin"])
+    records.add_eval_result(other, "pr-12", "landed", "devin")
+    assert [(r["id"], r["suite"], r["cases"], r["reviewers"], r["finished_at"], r["jev_cost"])
+            for r in records.eval_runs()] == [(run, "review", 24, ["devin", "codex"], None, None),
+                                              (other, "triage", 3, ["devin"], None, None)]
+    records.finish_eval_run(run, 0.37)
+    done = records.eval_runs("review")[0]
+    assert done["jev_cost"] == 0.37 and done["finished_at"] >= done["started_at"]
+    rows = records.eval_results(run)
+    assert [(r["case_id"], r["reviewer"]) for r in rows] == [("tenant-01", "devin"), ("tenant-01", "codex"), ("move-01", "devin")]
+    assert (rows[0]["named"], rows[0]["caught"], rows[0]["evidence_match"], rows[0]["false_alarm"]) == (True, True, True, None)
+    assert (rows[1]["error"], rows[1]["caught"], rows[1]["score"], rows[1]["suite"]) == ("timed out", None, None, "review")
+    assert (rows[2]["false_alarm"], rows[2]["noise"], rows[2]["category"], rows[2]["seconds"]) == (False, 2, "refactor-move", 20.5)
+    assert rows[0]["named"] is True and rows[0]["caught"] is True and rows[2]["false_alarm"] is False
+    assert len(records.eval_results(suite="review")) == 3 and len(records.eval_results()) == 4
+    assert [r["label"] for r in records.eval_results(other, "triage")] == ["landed"]
+    assert records.eval_results(run, "triage") == [] and records.eval_results(suite="none") == []
+    with pytest.raises(LedgerError):  # one answer per case and reviewer in a run, so a resumed run cannot count twice
+        records.add_eval_result(run, "tenant-01", "defect", "devin")
+
+
 def test_an_email_address_never_reaches_the_ledger(sandbox):
     review = records.add_review(REPO, 7, "a1", "devin", error="auth failed for dev@example.com",
                                 findings=["[minor] thanks to Sam <sam.lee+x@mail.example.org> for the idea"])
     records.add_pr_action(REPO, 7, "a1", "held", note="asked a.b@example.com to rebase")
-    stored = str([raw(f"SELECT * FROM {table}") for table in ("reviews", "findings", "pr_actions")])
-    assert "@" not in stored and stored.count("[email removed]") == 3
+    records.add_resolution(REPO, 7, "a1", "gaps", reason="see c@example.com")
+    stored = str([raw(f"SELECT * FROM {table}") for table in ("reviews", "findings", "pr_actions", "resolutions")])
+    assert "@" not in stored and stored.count("[email removed]") == 4
     with pytest.raises(LedgerError) as caught:  # a name column takes a login or a model name, never an address
         records.add_review(REPO, 7, "a1", "dev@example.com")
     assert "email" in str(caught.value) and review == 1
@@ -138,12 +198,19 @@ def test_a_ledger_that_cannot_be_read_raises_and_is_never_an_empty_answer(tmp_pa
     broken.write_text("this is not a database, " * 200)
     reads = [lambda db: records.reviews_for(REPO, 7, db=db), lambda db: records.open_findings(REPO, 7, db=db),
              lambda db: records.last_pr_action(REPO, 7, db=db), lambda db: records.pr_actions(REPO, db=db),
-             lambda db: records.open_incidents(REPO, db=db), lambda db: records.reviews(db=db)]
+             lambda db: records.open_incidents(REPO, db=db), lambda db: records.resolutions(db=db),
+             lambda db: records.get_baseline(REPO, "a1", "t", db=db), lambda db: records.eval_results(db=db),
+             lambda db: records.eval_runs(db=db), lambda db: records.reviews(db=db)]
     for read in reads:
         with pytest.raises(LedgerError):
             read(broken)
     good = tmp_path / "good.db"
-    assert records.pr_actions(REPO, db=good) == []
+    records.put_baseline(REPO, "a1", "t", ["x"], 1, db=good)
+    with sqlite3.connect(good) as conn:
+        conn.execute("UPDATE baselines SET failures_json = '{not json'")
+    with pytest.raises(LedgerError) as caught:
+        records.get_baseline(REPO, "a1", "t", db=good)
+    assert "damaged" in str(caught.value)
     with sqlite3.connect(good) as conn:
         conn.execute("DROP TABLE pr_actions")
     for read in (lambda: records.pr_actions(REPO, db=good), lambda: records.open_incidents(REPO, db=good),
@@ -152,8 +219,10 @@ def test_a_ledger_that_cannot_be_read_raises_and_is_never_an_empty_answer(tmp_pa
             read()
 
 
-def test_deleting_a_review_takes_its_findings_and_foreign_keys_hold(sandbox):
+def test_deleting_a_review_or_an_eval_run_takes_its_rows_and_foreign_keys_hold(sandbox):
     review = records.add_review(REPO, 7, "a1", "devin", findings=["[minor] one"])
+    run = records.start_eval_run("review", 1, ["devin"])
+    records.add_eval_result(run, "c1", "clean", "devin")
     with sqlite3.connect(ledger.path()) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         with pytest.raises(sqlite3.IntegrityError):
@@ -161,4 +230,5 @@ def test_deleting_a_review_takes_its_findings_and_foreign_keys_hold(sandbox):
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO findings (review_id, severity, text) VALUES (?, 'major', 'x')", (review,))
         conn.execute("DELETE FROM reviews")
-    assert raw("SELECT count(*) FROM findings") == [(0,)]
+        conn.execute("DELETE FROM eval_runs")
+    assert raw("SELECT count(*) FROM findings") == [(0,)] and raw("SELECT count(*) FROM eval_results") == [(0,)]

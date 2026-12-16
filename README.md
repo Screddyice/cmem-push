@@ -42,13 +42,15 @@ _Not built yet._
 ## Records
 
 The ledger keeps what each command needs to know the next time it runs. Migration `0002_records.sql`
-adds seven tables. `cmem_push.records` reads and writes the first three; the functions for
-`resolutions`, `baselines`, `eval_runs` and `eval_results` come in the next PR.
+adds seven tables, and `cmem_push.records` reads and writes them:
 
 | Tables | What they hold | Functions |
 |---|---|---|
 | `reviews`, `findings` | every review round and what it found | `add_review`, `add_findings`, `set_finding_outcome`, `reviews_for`, `open_findings` |
 | `pr_actions` | what was done to each PR; the last row for a PR wins | `add_pr_action`, `last_pr_action`, `pr_actions`, `open_incidents` |
+| `resolutions` | every attempt to finish a PR, and whether it verified | `add_resolution`, `resolutions` |
+| `baselines` | the tests that already fail on a base commit | `put_baseline`, `get_baseline` |
+| `eval_runs`, `eval_results` | reviewer answers on the labelled cases | `start_eval_run`, `add_eval_result`, `finish_eval_run`, `eval_runs`, `eval_results` |
 
 ```python
 from cmem_push import records
@@ -56,6 +58,8 @@ from cmem_push import records
 records.add_review("owner/repo", 12, sha, "devin", score=0.4, findings=["[blocking] deletes by name"])
 records.add_pr_action("owner/repo", 12, sha, "blocked", note="one blocking finding")
 records.open_findings("owner/repo", 12)
+records.put_baseline("owner/repo", base_sha, "python3 -m pytest -q", ["tests/test_a.py::test_x"], 31.2)
+records.get_baseline("owner/repo", base_sha, "python3 -m pytest -q")["failures"]
 ```
 
 The tables are created the next time a command opens the ledger. A write returns the new row's id.
