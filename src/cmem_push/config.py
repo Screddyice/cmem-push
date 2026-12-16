@@ -54,12 +54,14 @@ DEFAULT_VERDICTS = {  # used when the repo names no verdicts of its own; a recip
 }
 # Lists whose items are objects: key -> (fields every item needs, fields it may leave out and their default).
 ITEMS = {
+    "paths.generated": ({"glob": str}, {}),
     "paths.forbidden": ({"glob": str, "why": str}, {}),
     "paths.protected": ({"glob": str, "why": str, "owners": list}, {}),
     "paths.flagged": ({"glob": str, "why": str}, {}),
     "gates.patterns": ({"name": str, "pattern": str}, {"paths": []}),
     "split.pairs": ({"source": str, "tests": str}, {}),
 }
+_PLAIN_GLOB = ("paths.generated", "paths.forbidden")  # an entry of these may also be a plain glob string
 _AT_LEAST_ONE = ("review.max_rounds", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
                  "resolve.max_attempts", "policy.min_cases", "bench.escape_days")  # zero would switch each off
 _SHARES = ("policy.max_unsafe_pass", "policy.max_clean_blocked", "policy.max_error_rate")
@@ -186,7 +188,8 @@ def _check(cfg: Config, root: Path, bad) -> None:
             raise bad(key, f"must be one of {', '.join(allowed)}")
     for key, (needed, optional) in ITEMS.items():
         section, name = key.split(".")
-        cfg[section][name] = [_item(item, f"{key}[{at}]", needed, optional, bad) for at, item in enumerate(value(key))]
+        cfg[section][name] = [_item(item, f"{key}[{at}]", needed, optional, bad, key in _PLAIN_GLOB)
+                              for at, item in enumerate(value(key))]
     for at, entry in enumerate(cfg["gates"]["patterns"]):
         _regex(entry["pattern"], f"gates.patterns[{at}].pattern", bad)
     commands, database = cfg["commands"], cfg["database"]
@@ -213,10 +216,15 @@ def _check(cfg: Config, root: Path, bad) -> None:
             raise bad("promote.tag", "must give a tag name git accepts")
 
 
-def _item(item, where: str, needed: dict, optional: dict, bad) -> Config:
-    """One object in a list such as paths.forbidden: every needed field there, a string or a list of names."""
+def _item(item, where: str, needed: dict, optional: dict, bad, plain: bool = False):
+    """One object in a list such as paths.forbidden: every needed field there, a string or a list of names.
+    With plain, the entry may be a glob string instead, and is kept as one."""
+    if plain and isinstance(item, str):
+        if not item.strip():
+            raise bad(where, "must not be empty")
+        return item
     if not isinstance(item, dict):
-        raise bad(where, "must be an object")
+        raise bad(where, "must be a glob or an object" if plain else "must be an object")
     item = Config({**copy.deepcopy(optional), **item})
     for field, kind in [*needed.items(), *((name, type(default)) for name, default in optional.items())]:
         if not isinstance(item.get(field), kind):
