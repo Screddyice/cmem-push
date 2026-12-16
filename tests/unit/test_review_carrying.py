@@ -11,8 +11,9 @@ def forced(*shas):
         {"beforeCommit": {"oid": sha} if sha else None} for sha in shas]}}}}}
 
 
-def status(state="success", description=f"passed: ok diff:{HASH}", creator="octo", context="cmem-push/review"):
-    return {"context": context, "state": state, "description": description, "creator": {"login": creator}}
+def status(state="success", description=f"passed: ok diff:{HASH}", creator="octo", context="cmem-push/review", at=""):
+    return {"context": context, "state": state, "description": description, "creator": {"login": creator},
+            "created_at": at}
 
 
 @pytest.fixture
@@ -105,3 +106,16 @@ def test_the_commits_below_this_head_are_looked_at_first(cfg, fake_gh):
     fake_gh.rule(rf"commits/{OLDER}/statuses", [status()])
     fake_gh.rule(r"collaborators/octo/permission", {"permission": "admin"})
     assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH, near=[OLDER]) == (OLDER, "pass")
+
+
+@pytest.mark.parametrize("passed_at, failed_at, found", [
+    ("2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z", (OLD, "fail")),
+    ("2026-12-03T10:00:00Z", "2026-12-02T10:00:00Z", (OLDER, "pass"))])
+def test_a_newer_failure_on_the_same_change_wins_over_an_older_pass_below_this_head(cfg, fake_gh, passed_at, failed_at,
+                                                                                    found):
+    """OLDER passed, was force-pushed to OLD with the same change, which `--force` failed; NEW was then pushed on OLDER."""
+    fake_gh.rule(r"^api graphql", forced(OLDER, OLD))
+    fake_gh.rule(rf"commits/{OLD}/statuses", [status("failure", BLOCKED, at=failed_at)])
+    fake_gh.rule(rf"commits/{OLDER}/statuses", [status(at=passed_at)])
+    fake_gh.rule(r"collaborators/octo/permission", {"permission": "admin"})
+    assert carrying.find("acme/widget", cfg, reviewing.Run(), 7, NEW, HASH, near=[OLDER]) == found
