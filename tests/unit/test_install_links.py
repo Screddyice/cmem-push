@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from cmem_push import cli
-from fakes.install_fakes import land, only_sandbox_agents, tool_repo  # noqa: F401
+from fakes.install_fakes import SKILL, land, only_sandbox_agents, tool_repo  # noqa: F401
 
 SKILLS = ("cmem-pr", "cmem-review")
 
@@ -168,3 +168,59 @@ def test_text_output_counts_links_per_agent_folder(tool_repo, agents, capsys):
     assert cli.main(["install", "--channel", "staging", "--source", tool_repo.url]) == 0
     said = capsys.readouterr().out
     assert f"linked 2 skills into {agents / '.claude' / 'skills'}" in said
+
+
+def test_the_launcher_and_a_skill_of_the_same_name_can_share_a_folder(tool_repo, agents, capsys, monkeypatch):
+    land(tool_repo, "staging", "skills/cmem-push/SKILL.md", SKILL.format(name="cmem-push", command="status"))
+    skills = agents / ".claude" / "skills"
+    shared = skills / "cmem-push"
+    monkeypatch.setenv("CMEM_PUSH_BIN", str(skills))
+    code, out = install(capsys, "--source", tool_repo.url)
+    assert code == 0 and shared.is_file() and not shared.is_symlink(), "the launcher is there, not the link"
+    assert [k["path"] for k in out["kept"]] == [str(shared)] and "launcher" in out["kept"][0]["why"]
+    assert str(shared) not in links(out), "a link that is not there is not reported as made"
+    text = shared.read_text()
+    code, out = install(capsys)
+    assert code == 0 and out["actions"] == [] and shared.read_text() == text
+    monkeypatch.delenv("CMEM_PUSH_BIN")  # the launcher goes somewhere else now, and the old one is still install's
+    code, out = install(capsys)
+    assert code == 0 and shared.read_text() == text and [k["path"] for k in out["kept"]] == [str(shared)]
+    code, out = install(capsys, "--uninstall")
+    assert code == 0 and out["kept"] == [] and list(skills.iterdir()) == []
+
+
+def test_an_agent_folder_that_is_a_link_to_another_goes_through_install_twice_and_uninstall(tool_repo, agents,
+                                                                                            capsys):
+    (agents / ".codex").rmdir()
+    (agents / ".codex").symlink_to(agents / ".claude")
+    code, out = install(capsys, "--source", tool_repo.url)
+    assert code == 0 and out["agents"] == [str(agents / ".claude")] and len(links(out)) == 2 and out["kept"] == []
+    code, out = install(capsys)
+    assert code == 0 and out["actions"] == [] and out["kept"] == []
+    code, out = install(capsys, "--uninstall")
+    assert code == 0 and out["kept"] == [] and list((agents / ".claude" / "skills").iterdir()) == []
+    assert (agents / ".codex").is_symlink(), "the folders themselves are the user's"
+
+
+def test_links_made_under_another_name_of_the_same_folder_stay(tool_repo, agents, capsys, monkeypatch):
+    (agents / "team").symlink_to(agents / ".claude")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(agents / "team"))
+    install(capsys, "--source", tool_repo.url)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")  # the same folder is found as ~/.claude now
+    code, out = install(capsys)
+    assert code == 0 and out["actions"] == [] and out["kept"] == []
+    assert all((agents / ".claude" / "skills" / skill / "SKILL.md").is_file() for skill in SKILLS)
+    code, out = install(capsys, "--uninstall")
+    assert code == 0 and out["kept"] == [] and list((agents / ".claude" / "skills").iterdir()) == []
+
+
+def test_an_agent_folder_that_became_a_link_to_another_keeps_the_links(tool_repo, agents, capsys):
+    install(capsys, "--source", tool_repo.url)
+    for skill in SKILLS:
+        (agents / ".codex" / "skills" / skill).unlink()
+    (agents / ".codex" / "skills").rmdir()
+    (agents / ".codex" / "skills").symlink_to(agents / ".claude" / "skills")
+    for _ in range(2):
+        code, out = install(capsys)
+        assert code == 0 and out["actions"] == [] and out["kept"] == []
+        assert all((agents / ".claude" / "skills" / skill / "SKILL.md").is_file() for skill in SKILLS)

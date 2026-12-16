@@ -142,10 +142,15 @@ def _update(checkout: Path, branch: str) -> None:
 
 def _link(plan: Plan, made: installed.Made, link: Path, target: Path, channel: str) -> str | None:
     """Point link at target. Returns why it was left alone, or None when it is (or would be) ours and right."""
+    launcher = "the cmem-push launcher goes there, not the skill"  # CMEM_PUSH_BIN can name a skills folder
+    if installed.real(link) == installed.real(installed.launcher()):
+        return launcher
     if link.is_symlink() or link.exists():
         if not made.ours(link):
             made.drop(link)
             return "it was not made by cmem-push"
+        if not link.is_symlink():  # a launcher from a run with another CMEM_PUSH_BIN: ours, but not a link
+            return launcher
         if os.readlink(link) == str(target):
             return None
     if not plan.dry:
@@ -164,7 +169,9 @@ def _link(plan: Plan, made: installed.Made, link: Path, target: Path, channel: s
 def _link_skills(plan: Plan, made: installed.Made, checkout: Path, channel: str) -> dict:
     """A link per skill in every agent folder found now, and in every folder install linked into before."""
     folders, notes = installed.agent_dirs()
-    places, kept, wanted = [folder / "skills" for folder in folders], [], set()
+    places, kept, wanted = [folder / "skills" for folder in folders], [], {}
+    # A folder can have two names (a link to another agent's folder). A link keeps the name it was recorded under.
+    recorded = {installed.real(old): old for old in made.links() if made.ours(old)}
     seen = {place.resolve() for place in places}
     for old in made.links():  # a folder found through a variable last time is kept up to date without it
         if old.parent.is_dir() and old.parent.resolve() not in seen:
@@ -179,17 +186,19 @@ def _link_skills(plan: Plan, made: installed.Made, checkout: Path, channel: str)
             continue
         before = len(plan.actions)
         for name in names:
-            wanted.add(place / name)
-            why = _link(plan, made, place / name, checkout / "skills" / name, channel)
+            spot = installed.real(place / name)
+            link = wanted[spot] = recorded.get(spot, place / name)
+            why = _link(plan, made, link, checkout / "skills" / name, channel)
             if why:
-                kept.append({"path": str(place / name), "why": why})
+                kept.append({"path": str(link), "why": why})
         count = len(plan.actions) - before
         if count:
             plan.say("link", f"{count} skill{'s' * (count != 1)} into {place}")
     for old in made.links() if known else []:
-        if old in wanted:
+        spot = installed.real(old)
+        if wanted.get(spot) == old:
             continue
-        if made.ours(old):  # the skill left the channel, so its link would point at nothing
+        if spot not in wanted and made.ours(old):  # the skill left the channel, so its link would point at nothing
             if not plan.dry:
                 old.unlink()
             plan.add("unlink", f"{old}: the channel no longer has that skill", path=str(old))
