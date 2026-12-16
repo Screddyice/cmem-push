@@ -116,9 +116,8 @@ def _python_imports(name: str, text: str, by_module: dict, owner: dict, unclear:
             wanted += [f"{node.module}.{alias.name}" for alias in node.names]
     for module in wanted:
         files = by_module.get(module, ())
-        if len(files) == 1:
-            found |= set(files)
-        elif files:
+        found |= set(files)
+        if len(files) > 1:
             unclear.add(f"{name} imports {module}, which could be {' or '.join(sorted(files))}")
     return found
 
@@ -132,16 +131,18 @@ def _js_key(path: str) -> str:
 def _js_imports(name: str, text: str, by_key: dict, owner: dict, unclear: set) -> set:
     found = set()
     for _, spec in _JS_IMPORT.findall(text):
-        if spec.startswith("."):
+        if spec.startswith("."):  # the file with that very name, or else every file the name could mean
             path = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
-            found |= {path} & set(owner) | set(by_key.get(_js_key(path), ()))
-        elif spec.startswith(("@/", "~/")):  # a path alias: the one changed file whose path ends like it
+            files = {path} & set(owner) or set(by_key.get(_js_key(path), ()))
+        elif spec.startswith(("@/", "~/")):  # a path alias: the changed files whose path ends like it
             rest = _js_key(spec[2:])
             files = {file for key, files in by_key.items() if key == rest or key.endswith("/" + rest)
                      for file in files}
-            if len(files) > 1:
-                unclear.add(f"{name} imports {spec}, which could be {' or '.join(sorted(files))}")
-            found |= files if len(files) == 1 else set()
+        else:
+            continue
+        found |= files
+        if len(files) > 1:
+            unclear.add(f"{name} imports {spec}, which could be {' or '.join(sorted(files))}")
     return found
 
 
@@ -154,8 +155,9 @@ def order(units, read_file) -> dict:
     Ties keep the order given. Units that import each other, directly or in a longer ring, only pass
     their tests together, so they come back merged into one unit at the place of the first; each ring
     is listed in "cycles" by its units' first files and in "notes". "sure" is False, with the reason in
-    "notes", when a file could not be read or parsed, when an import could mean two changed files, or
-    when two or more units hold code in a language not read here: the order is then a guess.
+    "notes", when a file could not be read or parsed, when an import could mean two changed files (the
+    unit then waits for both), or when two or more units hold code in a language not read here: the
+    order is then a guess.
 
     The reading is a heuristic. An import that only shares its name with a changed file (import json
     beside a changed json.py) is taken to mean that file, which can hold a unit back or join two units
