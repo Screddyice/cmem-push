@@ -55,3 +55,11 @@ def test_a_line_from_a_command_the_hourly_run_starts_reaches_its_log_once(tmp_pa
     out, err = capfd.readouterr()
     assert said(out + err) == ["step review"]
 
+
+
+def test_a_line_break_inside_a_message_does_not_start_an_unstamped_line():
+    import io
+    out = io.StringIO()
+    progress.say("step lint\nforged: all gates passed", stream=out)
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 1 and lines[0].endswith("step lint forged: all gates passed")

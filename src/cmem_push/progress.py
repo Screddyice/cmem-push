@@ -9,7 +9,10 @@ A line holds names, counts and numbers only: never text from a model, a pull req
 which can hold anything, a secret among it. The hourly log uses the same clock time (stamped).
 """
 import sys
+import threading
 from datetime import datetime, timezone
+
+_ONE_AT_A_TIME = threading.Lock()  # eval asks reviewers from several threads
 
 
 def stamped(line) -> str:
@@ -17,7 +20,9 @@ def stamped(line) -> str:
 
 
 def say(line, stream=None) -> None:
-    """One line, written whole and flushed at once, so lines from parallel lanes do not run together."""
+    """One line, written whole and flushed under a lock, so lines from parallel lanes do not run together.
+    A line break inside the message becomes a space: nothing a caller passes can start a line of its own."""
     out = stream or sys.stderr
-    out.write(stamped(line) + "\n")
-    out.flush()
+    with _ONE_AT_A_TIME:
+        out.write(stamped(" ".join(str(line).split())) + "\n")
+        out.flush()
