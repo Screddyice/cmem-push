@@ -163,6 +163,7 @@ cmem-push review            # the PR of the current branch
 cmem-push review 7          # a PR by number, branch or URL
 cmem-push review 7 --force  # review a head again that already has a cmem-push/review status
 cmem-push review 7 --no-publish   # compute and record, set no status, post no comment
+cmem-push review --dismiss 12 "the caller applies the filter"   # mark finding 12 as dismissed
 ```
 
 `review` reads the PR, makes its diff from the merge base to the head, briefs a reviewer from another
@@ -190,6 +191,22 @@ code.
   the file and line named, and the hosted review is not asked for.
 - A contributor's head that is not in the checkout is fetched from the PR's branch, then from
   `pull/<number>/head`. A head that cannot be fetched is exit 3.
+- A new head is checked against what earlier reviews found (`src/cmem_push/history.py`). Each
+  finding from an earlier head that is still open is put to JEV once, ten to a call, with what
+  changed since that review: does it address the finding? A yes of 0.80 or more marks the finding
+  `fixed` in the ledger; anything else leaves it `open`. Every earlier finding and its outcome is
+  shown to the next reviewer as already raised and to the scorer. A new head starts its rounds
+  from one.
+- `--dismiss ID "why"` marks one finding of this repo as `dismissed` with the reason. Only the
+  ledger changes: the status on the head stays, and `review <pr> --force` reviews the head again
+  with the dismissal on record. Finding ids are in the PR comment and in `--json`.
+- A PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer answered on
+  whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
+  row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
+  ledger with a note that starts `disputed:`.
+- Lockfiles, `limits.exclude` and generated files are not sent to the reviewer, as they are not
+  counted against the size limit. The report names each file left out. The hash in the status is
+  still the hash of the whole diff.
 
 The parts it is made of:
 
@@ -285,6 +302,23 @@ It must be a whole number of 1 or more.
   up to `review.max_rounds`. The outcome is `pass`, `fail` or `unsure`.
 - A finding with no `[blocking]` or `[minor]` label is filed as minor and marked as unlabelled.
 - Nobody answered, or JEV gave no number: exit 3. Neither is ever a pass.
+
+**Pieces.** A diff over `limits.diff_bytes`, or one no reviewer answered on, is cut into pieces of
+at most `limits.piece_bytes` (`pieces.cut`, a source file with its tests) and `judging.py` takes
+them one at a time.
+
+- Each piece leads with its scope note (piece N of M, the others are reviewed separately, report
+  nothing outside the piece as missing) and carries the list of every changed file with a line on
+  what each holds.
+- Each piece is reviewed and scored on its own. The PR's score is its lowest piece score, and a
+  blocking finding in any piece fails the PR.
+- A blocking finding about a file that is only in another piece is asked again once, against that
+  file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
+  not block.
+- A later round asks a different reviewer only about the pieces that did not pass.
+- When nobody answers on a piece either, the diff is cut once more, to half the size. Nobody
+  answering on those is exit 3 with no status. A model that is signed out or out of credits is
+  never asked again with less: that is a skip, not a size problem.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
 

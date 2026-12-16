@@ -9,7 +9,8 @@ a CmemError that says so: a review that did not run is exit 3 and never sets a s
 import re
 from dataclasses import dataclass
 
-from . import CmemError, briefing, context, gh, gitio, judging, lessons, paths, records, routing, steps, verdicts
+from . import (CmemError, briefing, context, gh, gitio, history, judging, lessons, paths, pieces, records, routing,
+               steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
@@ -70,17 +71,22 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
         learned = lessons.find(title, names)
         result.rules, result.lessons, result.threads = rules.to_dict(), learned.to_dict(), len(threads)
         subject = judging.Subject(
-            pr_text=briefing.pr_text(title, pr.get("body")), diff=diff, stat=gitio.diff_stat(repo, start, sha),
+            pr_text=briefing.pr_text(title, pr.get("body")), diff=_sent(repo, cfg, start, sha, diff, result),
+            stat=gitio.diff_stat(repo, start, sha), names=names, pairs=list(cfg.split.pairs),
+            file_map=lambda: pieces.file_map(names, lambda name: _start(repo, sha, name)),
             checks=_checks(slug, sha), rules=rules.text(), lessons=learned.text(), threads=threads, threads_cut=cut,
             flagged=briefing.flagged_text(paths.groups(names, flagged=list(cfg.paths.flagged))["flagged"]))
+    with steps.step(args, "earlier findings"):
+        result.earlier = history.earlier(run, repo, slug, number, sha, diff)
     with steps.step(args, "route"):
         summary = subject.pr_text + "\n\nChanged files:\n" + "\n".join(names[:200])
         route = routing.route(run, cfg, cfg.review.author, summary,
                               {"title": title, "paths": names, "bytes": len(diff.encode("utf-8", "surrogateescape"))})
         result.routed_by = route.routed_by
     with steps.step(args, "review") as step:
-        outcome = judging.judge(run, cfg, route.order, subject, on_round=_recorder(slug, result, run))
+        outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run))
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
+        result.pieces = outcome.pieces
         if result.exit_code:
             step.fail(result.reason)
     _publish(args, cfg, run, result, opts)
@@ -113,8 +119,30 @@ def _recorder(slug, result, run):
             ids = records.add_findings(row, [(item.severity, item.text) for item in part.items])
             for item, ident in zip(part.items, ids):
                 item.id = ident
+                if item.state == judging.DISPUTED:
+                    records.set_finding_outcome(ident, "dismissed", f"disputed: {item.why}")
             result.records.setdefault("reviews", []).append(row)
     return on_round
+
+
+def _sent(repo, cfg, start, sha, diff, result) -> str:
+    """The diff a reviewer is sent: without the files the size count leaves out (lockfiles, limits.exclude,
+    generated files), which are named in the report. Whatever is left out, the hash is of the whole diff."""
+    made = [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated]
+    size = paths.measure(repo, start, sha, [*cfg.limits.exclude, *made])
+    out = {path: why for path, why in size.left_out.items() if why != "binary"}
+    kept = "".join(item.text for item in paths.split_diff(diff) if item.path not in out)
+    if not out or not kept:
+        return diff
+    result.notes.append("Left out of what the reviewer was sent: "
+                        + "; ".join(f"{path} ({why})" for path, why in out.items()) + ".")
+    return kept
+
+
+def _start(repo, sha, name):
+    """The first lines of a changed file at the head, for the list of files that goes with every piece."""
+    shown = gitio.run(repo, "show", f"{sha}:{name}")
+    return "\n".join(shown.out.splitlines()[:20]) if shown.ok else None
 
 
 def _has(repo, sha) -> bool:

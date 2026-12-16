@@ -46,8 +46,8 @@ def test_a_clean_pr_passes_and_the_status_comment_and_hosted_request_go_on_its_h
     assert run["outcome"] == "ok" and run["detail"]["run"]["jev_calls"] == 2
     assert run["detail"]["pulls"] == [{"pr": 7, "sha": sha, "outcome": "pass", "score": 0.93,
                                        "records": data["records"]}]
-    assert [step["name"] for step in run["detail"]["steps"]] == ["pull request", "diff", "brief", "route", "review",
-                                                                  "publish"]
+    assert [step["name"] for step in run["detail"]["steps"]] == [
+        "pull request", "diff", "brief", "earlier findings", "route", "review", "publish"]
 
 
 def test_a_blocking_finding_fails_the_pr_and_every_finding_is_recorded(run_cli, scene, fake_jury, fake_jev):

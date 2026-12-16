@@ -49,6 +49,8 @@ class Result:
     rules: dict = field(default_factory=dict)    # context.Rules.to_dict()
     lessons: dict = field(default_factory=dict)  # lessons.Lessons.to_dict()
     threads: int = 0
+    pieces: int = 0             # how many pieces the diff was reviewed in; 0 when it went whole
+    earlier: list = field(default_factory=list)  # history.earlier(): findings of earlier reviews
     notes: list = field(default_factory=list)
     records: dict = field(default_factory=dict)  # ledger ids written for this pull request
 
@@ -78,7 +80,9 @@ class Result:
                 "outcome": self.outcome, "reason": self.reason, "score": self.score, "threshold": self.threshold,
                 "routed_by": self.routed_by, "diff_hash": self.diff_hash, "mode": self.mode,
                 "published": self.published, "already": self.already, "rounds": rounds, "findings": [item.to_dict() for item in self.items],
-                "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "notes": self.notes,
+                "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces,
+                "earlier": self.earlier,
+                "notes": self.notes,
                 "records": self.records}
 
 
@@ -94,25 +98,37 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+def _finding(item) -> str:
+    where = f"{item.reviewer}, round {item.round}" + (f", piece {item.piece}" if item.piece else "") + (
+        f", finding {item.id}" if item.id else "")
+    why = item.why[:1].upper() + item.why[1:]
+    tail = f". Disputed, so it does not block: {item.why}." if item.state == "disputed" else f". {why}." if why else ""
+    return f"- {item.label()} ({where}){tail}"
+
+
 def markdown(result: Result, run) -> str:
     """The PR comment: reviewers, models, rounds, score, findings, and what was skipped or left out."""
     lines = [f"## cmem-push review: {WORDS.get(result.outcome, result.outcome)}", "",
              f"Head `{result.sha[:12]}` into `{result.base}`. {result.reason[:1].upper()}{result.reason[1:]}."]
     if result.rounds:
         score = "none" if result.score is None else f"{result.score:.2f}"
-        lines += [f"Merge score {score} (passes at {result.threshold:.2f}), {_plural(len(result.rounds), 'round')}.", "",
+        lines += [f"Merge score {score} (passes at {result.threshold:.2f}), {_plural(len(result.rounds), 'round')}."
+                  + (f" Reviewed in {result.pieces} pieces: the score is the lowest piece score." if result.pieces else ""),
+                  "",
                   "| Round | Reviewer | Model | Routed by | Score | Blocking | Minor | Seconds |",
                   "|---|---|---|---|---|---|---|---|"]
         for current in result.rounds:
             for part in current.parts:
                 blocking = sum(item.severity == "blocking" for item in part.items)
-                lines.append(f"| {current.number} | {part.review.reviewer} | {part.review.model or 'default'} | "
+                where = f"{current.number}" + (f", piece {part.index} of {part.total}" if part.total else "")
+                lines.append(f"| {where} | {part.review.reviewer} | {part.review.model or 'default'} | "
                              f"{result.routed_by} | {'none' if part.score is None else format(part.score, '.2f')} | "
                              f"{blocking} | {len(part.items) - blocking} | {part.review.seconds:g} |")
         lines += ["", "### Findings", ""]
-        ordered = sorted(result.items, key=lambda item: item.severity != "blocking")
-        lines += [f"- {item.label()} ({item.reviewer}, round {item.round}"
-                  + (f", finding {item.id}" if item.id else "") + ")" for item in ordered] or ["No findings."]
+        ordered = sorted(result.items, key=lambda item: 0 if item.blocks else 2 if item.state == "disputed" else 1)
+        lines += [_finding(item) for item in ordered] or ["No findings."]
+    if result.earlier:
+        lines += ["", "### Earlier findings", "", *(f"- {line}" for line in result.earlier)]
     lines += ["", "### What the review used", ""]
     files = [entry["path"] for entry in result.rules.get("files", [])]
     skipped = [f"{entry['path']} ({entry['why']})" for entry in result.rules.get("skipped", [])]
