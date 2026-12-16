@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from cmem_push import CmemError, jev, secrets
+from cmem_push import CmemError, jev, proc, secrets
 from fakes.model_fakes import fake_jev  # noqa: F401
 
 CHOICE = {"reviewer": {"type": "choice", "criteria": {"devin": "big refactors", "codex": "logic errors"},
@@ -180,3 +180,10 @@ def test_probability_is_a_number_from_zero_to_one_or_nothing():
     assert jev.probability({"noul": 0}) == 0.0
     for broken in (None, {}, {"noul": "0.9"}, {"noul": True}, {"noul": 1.2}, {"noul": -0.1}, {"noul": math.nan}, 0.9):
         assert jev.probability(broken) is None
+
+
+@pytest.mark.parametrize("text", [None, 7, ["x"]])
+def test_a_reply_part_whose_text_is_not_text_is_blocked_not_a_crash(text):
+    reply = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": text}]}})
+    with pytest.raises(jev.JevError, match="not JSON"):
+        jev._result(proc.Result(0, reply, ""))
