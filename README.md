@@ -1754,8 +1754,17 @@ GitHub evicted after 7 days unused) the run goes on and warns that the ledger st
 log and its summary, so nobody reads its result as "no earlier failures". When the restore step
 itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
 earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
-every later run restores. Run the workflow again. Two runs that overlap each save their own copy and
-the newer one wins.
+every later run restores. Run the workflow again.
+
+The two workflows share one concurrency group, `cmem-push-ledger`, so they never run at the same
+time in one repo. Without it, both could restore the same ledger, and whichever saved last would drop
+the other's rows, an open incident or an unfinished deploy among them. A run that starts while the
+other is going waits for it and is never cancelled. GitHub keeps at most one waiting run per group,
+which is enough for an hourly and a daily job that each stop within 30 minutes; a run started by hand
+while another waits takes the waiting one's place. When a promote run in CI has the variable named by
+`database.production_url_env` set, the backup it makes goes under `CMEM_PUSH_HOME`, which in CI is the
+cached folder, so the backup lives in the Actions cache and can be evicted with it: keep a copy
+elsewhere if the backup matters.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a

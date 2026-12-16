@@ -320,6 +320,11 @@ Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions 
 `if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
 warns that the ledger started empty. A restore that errors stops the job before the command runs, and
 that run saves nothing, so an empty ledger never replaces the good one.
+Both workflows use one concurrency group, `cmem-push-ledger`, with `cancel-in-progress: false`, so
+they never run at once and neither saves over the other's rows; the second waits. A configured sqlite
+production database is backed up under `CMEM_PUSH_HOME` before a promotion migrates it (`backup.py`),
+and in CI that folder is the cached one, so the backup lives in the Actions cache and can be evicted
+with it: keep a copy elsewhere if the backup matters.
 
 CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
 and `promote`, which only read statuses that a person's machine set.
