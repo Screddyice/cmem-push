@@ -70,7 +70,7 @@ def load(repo) -> Config:
     """The repo's config. Missing keys get defaults; base and commands are detected when not set."""
     root = gitio.root(repo)
     path, data = root / FILE, {}
-    if path.exists():
+    if path.exists() or path.is_symlink():  # a link that points nowhere is there, and cannot be read
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except OSError as exc:  # a folder of that name, or a file this user may not read
@@ -79,6 +79,10 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: invalid JSON ({exc})") from None
         if not isinstance(data, dict):
             raise ConfigError(f"{path}: must be a JSON object")
+    commands = data.get("commands") if isinstance(data.get("commands"), dict) else {}
+    for where, name in [("", name) for name in data] + [("commands.", name) for name in commands]:
+        if hasattr(dict, name):  # cfg.commands.items would read back as the dictionary's own method
+            raise ConfigError(f'{path}: "{where}{name}" cannot be used as a name here; pick another')
     if "repo" in data:  # cfg.repo is the root this tool found; the file must not offer a second answer
         raise ConfigError(f'{path}: "repo" cannot be set; it is always the repository the command runs in')
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
@@ -133,7 +137,7 @@ def _read(path: Path) -> str:
     if path.is_dir():  # a folder of that name is not "no such file": detection must not pass over it
         raise ConfigError(f"{path}: is a folder, not a file")
     try:
-        return path.read_text(encoding="utf-8") if path.is_file() else ""
+        return path.read_text(encoding="utf-8") if path.is_file() or path.is_symlink() else ""
     except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
         raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
     except UnicodeDecodeError:  # a command read from half-decoded text would be a guess
