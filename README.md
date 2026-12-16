@@ -1753,8 +1753,9 @@ only update the parts, do not comment again. `pr --no-split` fails the change on
 Each part's description says which part it is, lists its files and shows the commands as they ran
 on that part. The red-first proof is shown on the last part, which is the whole change. A part that
 is still over the limit, because it is one unit or because parts had to be joined, says that review
-will take it in pieces. If no part passes on its own, the change is opened as one pull request
-with a warning. Run `pr` again after a fix and the parts are updated in place; a part left on
+will take it in pieces. If the whole change passes but no smaller part passes on its own, the
+change is opened as one pull request over the limit, with a warning that gives its size and the
+limits; `pr --check` sets `cmem-push/size` to failure on it, so it cannot land unnoticed. Run `pr` again after a fix and the parts are updated in place; a part left on
 origin by an earlier, longer split is named in a warning so you can close it.
 
 Each part carries its own piece of your `README.md` change, because the `readme` gate holds for every
