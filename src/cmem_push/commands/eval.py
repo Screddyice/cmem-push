@@ -45,7 +45,7 @@ def run(args) -> int:
     author, into = settings["review"]["author"], settings["base"] or "staging"
     with steps.step(args, "cases"):
         cases = evalcases.select(evalcases.load(evalcases.folder(args.repo)), args.cases, args.limit)
-        earlier = _earlier(len(cases)) if args.resume else None
+        earlier = _earlier([case.id for case in cases]) if args.resume else None
     models = reviewing.Run()
     with steps.step(args, "reviewers"):
         order = jury.reviewers(author, models)
@@ -104,16 +104,23 @@ def run(args) -> int:
     return 0
 
 
-def _earlier(cases: int) -> dict:
-    """The newest review run and its results, for --resume."""
+def _earlier(case_ids: list[str]) -> dict:
+    """The newest review run and its results, for --resume. The selection must be the run's: the same
+    number of cases, and every case the run already holds a result for. Otherwise the run would end up
+    measuring its reviewers on different cases and its numbers would compare nothing."""
     runs = records.eval_runs("review")
     if not runs:
         raise CmemError("no eval run to resume; run `cmem-push eval review` first", exit_code=2)
     run = runs[-1]
-    if run["cases"] != cases:
-        raise CmemError(f"eval run {run['id']} was started on {run['cases']} cases and this command selects {cases}; "
-                        "pass the same --cases and --limit as that run", exit_code=2)
-    return {**run, "rows": records.eval_results(run_id=run["id"])}
+    if run["cases"] != len(case_ids):
+        raise CmemError(f"eval run {run['id']} was started on {run['cases']} cases and this command selects "
+                        f"{len(case_ids)}; pass the same --cases and --limit as that run", exit_code=2)
+    rows = records.eval_results(run_id=run["id"])
+    other = sorted({row["case_id"] for row in rows} - set(case_ids))
+    if other:
+        raise CmemError(f"eval run {run['id']} holds results for cases this command does not select "
+                        f"({', '.join(other[:3])}); pass the same --cases and --limit as that run", exit_code=2)
+    return {**run, "rows": rows}
 
 
 def _out(models) -> list[str]:
@@ -176,10 +183,13 @@ def _one(models, lock, eval_run, case, reviewer, author, into):
             try:
                 result.update(asdict(evalscore.judge(models, case, review, into)))
             except (jev.JevError, reviewing.ReviewBlocked) as exc:
-                if not (isinstance(exc, reviewing.ReviewBlocked) or exc.refused):
-                    return str(exc)  # JEV did not answer: asking again later can work
-                # The answer itself may not go to JEV (a secret pattern, or too long to read whole). Live review
-                # could not use it either, and asking again would not change that, so it is this reviewer's error.
+                # Only an answer that was never sent is this reviewer's error: one that matches the secret pattern
+                # (refused) or is too long for JEV to read whole (blocked with no JEV error behind it). Live review
+                # could not use it either, and asking again would not change that. Anything else is JEV failing,
+                # including a reply without a number for the merge score: asking again later can work.
+                sent = exc.__cause__ if isinstance(exc, reviewing.ReviewBlocked) else exc
+                if isinstance(sent, jev.JevError) and not sent.refused:
+                    return str(exc)
                 result["error"] = f"the answer could not be judged: {exc}"
         stored = {key: value for key, value in result.items() if key != "unsure"}
         records.add_eval_result(eval_run, stored.pop("case_id"), stored.pop("label"), stored.pop("reviewer"), **stored)
