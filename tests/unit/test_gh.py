@@ -390,3 +390,25 @@ def test_a_permission_gh_does_not_have_is_an_error(fake_gh, answer):
     fake_gh.rule(r"/collaborators/", answer)
     with pytest.raises(gh.GhError):
         gh.permission(SLUG, "octocat")
+
+
+@pytest.mark.parametrize("answer", ["[]", "[1, 2]", '"oops"', '{"total_count": 0}'])
+def test_check_runs_in_a_shape_github_does_not_send_are_an_error_not_no_checks(fake_gh, answer):
+    fake_gh.rule(r"/check-runs", answer)
+    with pytest.raises(gh.GhError) as caught:
+        gh.check_runs(SLUG, "abc")
+    assert "unexpected" in str(caught.value)
+
+
+@pytest.mark.parametrize("context", ["", "  ", "cmem-push/review\nstate=success", "a\tb"])
+def test_a_status_name_that_is_empty_or_holds_a_line_break_is_refused(fake_gh, context):
+    with pytest.raises(gh.GhError):
+        gh.set_status(SLUG, "abc", context, "success", "fine")
+    assert fake_gh.calls() == []
+
+
+def test_a_status_description_is_sent_as_one_line(fake_gh):
+    fake_gh.rule(r"/statuses/", {})
+    gh.set_status(SLUG, "abc", "cmem-push/review", "success", "score 0.91\nsecond line")
+    sent = " ".join(fake_gh.calls(r"/statuses/")[0]["argv"])
+    assert "description=score 0.91 second line" in sent

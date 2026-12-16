@@ -217,8 +217,11 @@ def pr_mergeable(slug, number) -> str:
 def check_runs(slug, sha) -> list[dict]:
     """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
     pages = api(f"repos/{_repo(slug)}/commits/{_seg(sha, 'the commit')}/check-runs?per_page=100", paginate=True)
+    pages = pages if isinstance(pages, list) else [pages]
+    if not pages or not all(isinstance(page, dict) and isinstance(page.get("check_runs"), list) for page in pages):
+        raise GhError("gh gave an unexpected answer for check runs: not an object with a check_runs list")
     with _shape("check runs"):
-        runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
+        runs = [run for page in pages for run in page["check_runs"]]
         return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
 
 
@@ -234,8 +237,11 @@ def statuses(slug, sha) -> list[dict]:
 def set_status(slug, sha, context, state, description="") -> None:
     if state not in STATUS_STATES:
         raise ValueError(f"status state must be one of {STATUS_STATES}")
+    context = "" if context is None else str(context)
+    if not context.strip() or any(c in "\r\n\t" or ord(c) < 32 for c in context):
+        raise GhError(f"refusing the status name {context!r}: empty, or it holds a line break")
     api(f"repos/{_repo(slug)}/statuses/{_seg(sha, 'the commit')}", "POST",
-        {"state": state, "context": context, "description": description[:140]})
+        {"state": state, "context": context, "description": " ".join(str(description).split())[:140]})
 
 
 def permission(slug, login) -> str:

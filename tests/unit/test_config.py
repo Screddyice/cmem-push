@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from cmem_push import CmemError
+
 from cmem_push import config
 
 
@@ -427,9 +429,31 @@ def test_a_git_failure_while_finding_the_default_branch_is_not_read_as_none(git_
             return config.gitio.proc.Result(128, "", "fatal: bad ref store")
         return real(repo, *args, **kwargs)
     monkeypatch.setattr(config.gitio, "run", run)
-    with pytest.raises(config.ConfigError) as caught:
+    with pytest.raises(CmemError) as caught:
         config.load(git_repo.path)
     assert "default branch" in str(caught.value)
+    assert caught.value.exit_code == 3, "git failing is a blocked run, not a mistake in the config"
+
+
+def test_git_failing_to_check_a_branch_name_is_blocked_not_a_bad_name(git_repo, monkeypatch):
+    real = config.gitio.run
+
+    def run(repo, *args, **kwargs):
+        if args[:1] == ("check-ref-format",):
+            return config.gitio.proc.Result(127, "", "git: not found", missing=True)
+        return real(repo, *args, **kwargs)
+    monkeypatch.setattr(config.gitio, "run", run)
+    with pytest.raises(CmemError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 3 and "branch name" in str(caught.value)
+
+
+def test_the_config_file_cannot_set_repo(git_repo):
+    """cfg.repo is the repo root the tool found. A "repo" key would give cfg["repo"] another answer."""
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"repo": "/somewhere/else"}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert '"repo"' in str(caught.value)
 
 
 def test_a_command_of_only_spaces_is_not_a_command(git_repo):
