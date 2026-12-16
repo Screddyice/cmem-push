@@ -6,16 +6,17 @@ ASK_SECONDS.
 
     run = jury.Run()                                 one per command run; it remembers who is out
     order = jury.reviewers(author, run)              who can review this author's work, in order
-    result = jury.ask(peer, instructions, content, author, run=run)
+    result = jury.ask(peer, instructions, content, author, run)
         -> Answer(peer, model, verdict, summary, findings, seconds)
         -> Failure(peer, model, kind, reason, seconds)
 
-A Failure's kind says what the caller does next:
+The run is not optional in either call, so a skip or a timeout is always recorded somewhere a
+report can read it. A Failure's kind says what the caller does next:
     skipped    signed out, out of credits, over a quota or usage limit, in an outage, or not
-               installed. It is out for the rest of the run: ask(run=run) records it in run.skipped
-               and does not ask that reviewer again.
-    timed_out  the reviewer is there but the input was too big for the time allowed. ask(run=run)
-               adds it to run.timed_out; ask again with less.
+               installed. It is out for the rest of the run: ask records it in run.skipped and
+               does not ask that reviewer again.
+    timed_out  the reviewer is there but the input was too big for the time allowed. ask adds it
+               to run.timed_out; ask again with less.
     failed     anything else. Try the next reviewer.
 None of the three is a pass. A jury that cannot be run at all raises JuryError (exit 3).
 """
@@ -107,18 +108,21 @@ def classify(reason: str) -> str:
     return SKIPPED if _SKIP.search(reason or "") else FAILED
 
 
-def reviewers(author: str, run: Run | None = None) -> list[str]:
+def reviewers(author: str, run: Run) -> list[str]:
     """The reviewers for this author's work, in the jury's order. Never the author or a reviewer on
-    the author's model family. A reviewer that is out is left out, and run records why."""
+    the author's model family. A reviewer that is out is left out, and run records why. When the
+    author's family is not known, only the author itself can be left out, and run.notes says so."""
     listed = _bridge({"op": "reviewers", "author": author}, LIST_SECONDS)
     if listed is None:
         raise JuryError(f"the jury did not list its reviewers in {LIST_SECONDS}s")
-    run = Run() if run is None else run
     try:
         order, models, out = list(listed["chain"]), dict(listed["models"]), dict(listed["outages"])
     except (KeyError, TypeError, ValueError):
         raise JuryError(f"the jury bridge listed reviewers in an unknown shape: {str(listed)[:200]}") from None
     marks, mine = _availability(run), family(author)
+    unknown = f"the author {author} has no known model family, so only {author} itself was left out"
+    if mine is None and unknown not in run.notes:
+        run.notes.append(unknown)
     for peer in order:
         if peer in out:
             run.skip(peer, "the jury lists it as in an outage")
@@ -128,19 +132,19 @@ def reviewers(author: str, run: Run | None = None) -> list[str]:
             and (mine is None or family(models.get(peer) or peer) != mine)]
 
 
-def ask(peer: str, instructions: str, content: str, author: str, timeout: float = ASK_SECONDS,
-        run: Run | None = None) -> Answer | Failure:
-    """One reviewer's answer to instructions + content, or how it failed. Given the run, this keeps
-    its books: a reviewer the run already skipped is not asked again, a skip is recorded for the rest
-    of the run and each timeout is added to run.timed_out."""
+def ask(peer: str, instructions: str, content: str, author: str, run: Run,
+        timeout: float = ASK_SECONDS) -> Answer | Failure:
+    """One reviewer's answer to instructions + content, or how it failed. It keeps the run's books:
+    a reviewer the run already skipped is not asked again, a skip is recorded for the rest of the
+    run and each timeout is added to run.timed_out."""
     if has_secret(instructions) or has_secret(content):
         raise JuryError(f"the text for reviewer {peer} matches a secret pattern; nothing was sent")
-    if run is not None and peer in run.skipped:
+    if peer in run.skipped:
         return Failure(peer, None, SKIPPED, run.skipped[peer], 0.0)
     result = _ask(peer, instructions, content, author, timeout)
-    if run is not None and isinstance(result, Failure) and result.kind == SKIPPED:
+    if isinstance(result, Failure) and result.kind == SKIPPED:
         run.skip(peer, result.reason)
-    elif run is not None and isinstance(result, Failure) and result.kind == TIMED_OUT:
+    elif isinstance(result, Failure) and result.kind == TIMED_OUT:
         run.timed_out.append(peer)
     return result
 
