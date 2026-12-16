@@ -17,3 +17,7 @@ def test_the_pass_mark_compares_a_measured_probability():
     marks = {"threshold": OWN["review"].get("threshold", config.DEFAULTS["review"]["threshold"]), "calibration": points}
     assert calibration.passes(marks, 0.62), "a score like a clean approval's passes"
     assert not calibration.passes(marks, 0.03), "a score like a blocked change's gets another review"
+
+
+def test_a_proof_runs_only_the_test_files_it_added():
+    assert OWN["commands"]["proof"] == "python3 -m pytest -q {files}"

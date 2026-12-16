@@ -16,6 +16,9 @@ and a time limit:
 On a head whose tests already fail, a test that fails proves something only when commands.failures can
 name it, it is not one that fails without it, and it fails twice. Anything less is unproven.
 
+With commands.proof set, only the files the model added run, in place of {files}. A failure then confirms
+without asking whether the head was red already: no older test was in the run.
+
 Nothing the model changes in an existing file is used, whether left in the tree, staged or committed:
 only the files it added are run.
 
@@ -25,6 +28,7 @@ runner may: the finding stays unproven, which blocks, and the report says why.
 """
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from pathlib import Path
@@ -69,7 +73,8 @@ class Prover:
                 self._clean()  # nothing of one proof is left for the next
 
     def _prove(self, item) -> tuple:
-        command = self.cfg.commands.test
+        only = self.cfg.commands.get("proof", "")  # holds {files}: runs just the files the model added
+        command = only or self.cfg.commands.test
         if self.barred:
             return UNPROVEN, ("the head is on a fork, and a fork's code is not run on this machine (set "
                               f"{FORKS}=1 where that is safe)"), ""
@@ -81,7 +86,8 @@ class Prover:
             if failed:
                 return UNPROVEN, failed, ""
             there = set(self._untracked(tree))  # what the setup command left
-            written = self._write(tree, item, command)
+            written = self._write(tree, item, f"{only} (with the new file's path in place of {{files}})"
+                                  if only else command)
         except (router.RouterError, gitio.GitError) as stop:
             return UNPROVEN, str(stop), ""
         if not written.ok:
@@ -95,16 +101,21 @@ class Prover:
         odd = [name for name in added if (tree / name).is_symlink() or not (tree / name).is_file()]
         if odd:  # a link could put any file of this machine in a public comment
             return UNPROVEN, f"{model} added something that is not a plain file ({', '.join(odd)}), so it was not run", ""
+        if only:
+            command = only.replace("{files}", " ".join(shlex.quote(name) for name in added))
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         if done.timed_out:
             return UNPROVEN, f"the test command did not finish in {self.seconds}s with the test {model} wrote", ""
         if done.ok:
             return DISPUTED, f"the test {model} wrote for it ({', '.join(added)}) passes on this head", ""
+        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
+        if only:  # only the new files ran, so no older failing test can be in this run
+            return (CONFIRMED, f"a test written by {model} fails on this head when the proof command runs it: "
+                    f"{(said or ['no output'])[-1][:200]}", self._keep(tree, added))
         if self.red is None:  # asked once: would the command fail on this head anyway?
             self._without(tree, added, command)
         if self.red:
             return self._beside(tree, added, command, model, done)
-        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
         return (CONFIRMED, f"a test written by {model} fails on this head: {(said or ['no output'])[-1][:200]}",
                 self._keep(tree, added))
 
