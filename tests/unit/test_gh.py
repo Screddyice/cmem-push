@@ -202,3 +202,19 @@ def test_a_gh_that_hangs_is_a_failed_call_not_a_hang(monkeypatch, tmp_path):
     with pytest.raises(gh.GhError) as caught:
         gh.current_user()
     assert "timed out" in str(caught.value) and not caught.value.missing and caught.value.exit_code == 3
+
+
+def test_fewer_check_runs_than_github_counted_is_an_error(fake_gh):
+    """A page lost on the way would otherwise hide a failing check."""
+    fake_gh.rule(r"/check-runs", {"total_count": 3, "check_runs": [
+        {"name": "a", "status": "completed", "conclusion": "success"},
+        {"name": "b", "status": "completed", "conclusion": "success"}]})
+    with pytest.raises(gh.GhError) as caught:
+        gh.check_runs(SLUG, "abc")
+    assert "2 of 3" in str(caught.value)
+
+
+def test_a_status_without_a_description_sends_an_empty_one_not_the_word_none(fake_gh):
+    fake_gh.rule(r"/statuses/", {})
+    gh.set_status(SLUG, SHA, "cmem-push/review", "success", description=None)
+    assert "description=None" not in " ".join(fake_gh.calls()[-1]["argv"])

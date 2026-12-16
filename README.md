@@ -143,8 +143,8 @@ gate should never do by accident:
 
 - A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
   `--output=x`, and git or `gh` would read it as an option.
-- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`) or forces
-  one (`+source:branch`). With `lease="branch:sha"` it pushes only if the remote branch is still at
+- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`), forces
+  one (`+source:branch`), or whose target is not one branch name. With `lease="branch:sha"` it pushes only if the remote branch is still at
   `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git
   checks a lease on that branch alone.
 - `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
