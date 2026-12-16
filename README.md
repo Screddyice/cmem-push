@@ -573,9 +573,66 @@ bare origin, and really merges there, so a test sees what a merge leaves behind.
 
 ### preflight
 
-`cmem-push preflight` will check staging against production before a promotion and answer three
-questions: is the schema right, will the data migrate, and what could fail. It is being built in
-parts, and the command itself is not there yet. What exists so far:
+`cmem-push preflight` checks staging against production before a promotion and answers three
+questions: is the schema right, will the data migrate, and what could fail. It prints the report,
+sets the `cmem-push/preflight` commit status and exits 0 (can go), 1 (something blocks) or 3 (a
+check could not run). The `sqlite` and `postgres` engines are in; the `app` engine is not yet.
+
+```sh
+cmem-push preflight                      # origin's staging against origin's production
+cmem-push preflight --pr 7               # one pull request's head against production
+cmem-push preflight --from main --to v1.4.0   # any two refs, read-only
+cmem-push preflight --no-publish --out report.md
+```
+
+| Way of running | What is checked | Where the status goes |
+|---|---|---|
+| no flags | `origin/<base>` against `origin/<production>`, both fetched first | the staging head |
+| `--pr N` | the pull request's head as it would be once merged into production | the pull request's head |
+| `--from A --to B` | ref `A` as the candidate, ref `B` as production; nothing is fetched | nowhere |
+
+- In a repo with one branch (`base` equals `production`) there is no staging to check, so plain
+  `preflight` is a usage error (exit 2) that tells you to name a pull request with `--pr`.
+- `--no-publish` runs every check and sets no status. `--out FILE` also writes the report to a file.
+- Before any work the command reads what the person running it may do on the repo. Someone who
+  cannot write still gets the full report and the exit code, and nothing is posted. A permission
+  that cannot be read is exit 3.
+- A run that ends with exit 3 sets no status at all, neither success nor failure. If the checks ran
+  but the status could not be set, the report is still printed and the run ends with exit 3.
+- `--pr` refuses a pull request that is not open (exit 2), and stops with exit 3 if the head moved
+  while it was being fetched.
+- With `--json` the one object on stdout holds `ok`, `blocking`, `warnings`, `sections`, `from`,
+  `to`, `status` and `summary`; the report text goes to stderr.
+
+**The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
+both call. It takes the candidate (staging) and production, and returns a report with four sections: what was checked, "Is the schema right?", "Will
+the data migrate?" and "What could fail?". Anything in its blocking list fails the gate.
+
+1. Both refs are resolved to commits. The same commit on both sides passes with nothing to promote.
+2. Production must already be part of the candidate, because promotion is a fast-forward. If it is
+   not, that blocks and nothing else is checked. A pull request is different: with `merge=True` a head
+   that production has moved past is read as its merge into production, so a migration added to
+   production in the meantime is not mistaken for one the pull request removed. A merge with
+   conflicts blocks.
+3. The migration set is compared, then the engine in `database.engine` runs: the `sqlite` rehearsal
+   and live checks, or the `postgres` drift check. The `app` engine is not in yet and says so with
+   exit 3.
+4. `.env.example` on the candidate is compared with production's. A setting only the candidate
+   declares is a warning that names it, because the tool cannot see whether production has it set.
+
+Settings it reads from `database` in `.cmem-push.json`:
+
+| Key | What it does |
+|---|---|
+| `migrations` | The folder of `.sql` files. `""` means the repo has no database and nothing is checked. A folder that is on neither side passes with a warning; one that is gone from the candidate blocks. |
+| `seed` | A SQL file in the repo that adds rows before the rehearsal. Read from production, so it fits production's schema. A file that is on neither side is a config error (exit 2). |
+| `data_checks` | Tables that are allowed to lose rows. |
+| `production_url_env`, `staging_url_env` | Names of the environment variables that hold each live database. Not set means that database is not read, and the report says so. |
+| `snapshot` | For `sqlite`: the production database file to copy when the variable is not set. |
+| `applied` | A query that lists applied migrations, one per row. `postgres` has a default; `sqlite` checks applied migrations only when this is set. |
+
+Everything is read from git objects and copied into a temporary folder that is removed afterwards.
+Nothing is written to a real database.
 
 **Database files.** Every sqlite check reads a database through `engines/dbfile.py`.
 
@@ -645,6 +702,23 @@ only the live database has, such as the table a migration tool keeps its own rec
 warning. Drift that production already had is reported once and is not blamed on the upgrade. A hand-made
 index that makes a new `CREATE INDEX IF NOT EXISTS` do nothing is caught, because the upgraded copy
 then differs from a fresh build. A live database that cannot be read is exit 3.
+
+**postgres.** `engines/postgres.py` reads a live postgres database through `psql`, and only to ask
+which migrations it has applied. The answer is compared with the ref that database should be at:
+staging with the candidate's migrations, production with production's. A migration the database
+applied that the ref does not have blocks, and so does one the ref has that was never applied.
+
+- The query is `database.applied` in `.cmem-push.json`, one applied migration per row in the first
+  column. Without it the query is `SELECT version FROM schema_migrations ORDER BY 1`. A value
+  matches a file by its number however it is padded (`2` and `0002` are `0002_posts.sql`), by its
+  name, or by its name without `.sql`.
+- `psql` runs that one query inside a read-only transaction. A password in the URL is passed in
+  `PGPASSWORD` and not on the command line, and neither the URL nor the password is ever printed.
+- A database whose URL is not set is skipped, with a warning that says which variable is missing. A
+  URL that is set and cannot be read is exit 3: `psql` missing, a refused connection, a failed query
+  or no answer within 60 seconds. `CMEM_PUSH_PSQL` names another `psql` binary.
+- The migrations are not rehearsed. There is no copy of a postgres database to run them on, so the
+  report says "not known" to "will the data migrate?" and warns that they should run on staging first.
 
 ### promote
 

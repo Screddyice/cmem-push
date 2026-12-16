@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Fake psql for tests. It answers from a state file and connects to nothing.
+
+State file (JSON, path in CMEM_PUSH_FAKE_PSQL_STATE):
+    {"answers": [{"match": "<regex searched in the argv joined by spaces>", "stdout": "", "stderr": "",
+                  "code": 0, "sleep": 0}]}
+
+The first answer whose regex matches is used; a call none matches exits 2 like a refused connection.
+Every call is appended to a JSONL log (<state file>.log) as {"argv", "password", "options"}: the last
+two are PGPASSWORD and PGOPTIONS as psql would have seen them.
+"""
+import json
+import os
+import re
+import sys
+import time
+
+
+def main() -> int:
+    path = os.environ.get("CMEM_PUSH_FAKE_PSQL_STATE")
+    if not path:
+        sys.stderr.write("fake psql: CMEM_PUSH_FAKE_PSQL_STATE is not set\n")
+        return 2
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    argv = sys.argv[1:]
+    with open(path + ".log", "a", encoding="utf-8") as log:
+        log.write(json.dumps({"argv": argv, "password": os.environ.get("PGPASSWORD"),
+                              "options": os.environ.get("PGOPTIONS")}) + "\n")
+    for answer in state.get("answers", []):
+        if re.search(answer["match"], " ".join(argv)):
+            time.sleep(answer.get("sleep", 0))
+            sys.stdout.write(answer.get("stdout", ""))
+            sys.stderr.write(answer.get("stderr", ""))
+            return answer.get("code", 0)
+    sys.stderr.write("psql: error: connection to server failed: Connection refused\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
