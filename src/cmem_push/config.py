@@ -23,7 +23,7 @@ DEFAULTS = {
     "limits": {"diff_bytes": 35000, "files": 50, "exclude": [], "piece_bytes": 28000},
     "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
                "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
-               "context_files": [], "context_chars": 40000},
+               "context_files": [], "context_chars": 40000, "max_heads": 4},
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                  "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL",
                  "rehearse": {"setup": "", "open": "", "seed": ""}, "snapshot": "",
@@ -62,7 +62,7 @@ ITEMS = {
     "split.pairs": ({"source": str, "tests": str}, {}),
 }
 _PLAIN_GLOB = ("paths.generated", "paths.forbidden")  # an entry of these may also be a plain glob string
-_AT_LEAST_ONE = ("review.max_rounds", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
+_AT_LEAST_ONE = ("review.max_rounds", "review.max_heads", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
                  "resolve.max_attempts", "policy.min_cases", "bench.escape_days")  # zero would switch each off
 _SHARES = ("policy.max_unsafe_pass", "policy.max_clean_blocked", "policy.max_error_rate")
 _WEIGHTS = ("policy.false_alarm_weight", "policy.seconds_weight")

@@ -19,7 +19,7 @@ def test_every_version_2_key_has_the_contract_default(git_repo):
     assert cfg.split == {"pairs": []} and cfg.gates == {"readme": True, "patterns": []}
     assert cfg.paths == {"generated": [], "forbidden": [], "protected": [], "flagged": []}
     assert cfg.gate.after_stage == "" and cfg.stage.retarget is True
-    assert (cfg.review.context_files, cfg.review.context_chars) == ([], 40000)
+    assert (cfg.review.context_files, cfg.review.context_chars, cfg.review.max_heads) == ([], 40000, 4)
     assert (cfg.triage.protected_verdict, cfg.triage["import"]) == ("HOLD", "")
     assert cfg.resolve == {"host": "claude", "max_attempts": 2}
     assert cfg.promote == {"tag": "prod-%Y%m%d-%H%M%S", "after": ""}
@@ -124,6 +124,8 @@ PATTERN = {"name": "n", "pattern": "x"}
     ({"paths": {"protected": [{"glob": "x", "why": "w"}]}}, '"paths.protected[0].owners" must be a list'),
     ({"paths": {"protected": [{"glob": "x", "why": "w", "owners": [""]}]}}, '"paths.protected[0].owners" must be a list of names'),
     ({"review": {"context_chars": -1}}, '"review.context_chars" must be 0 or more'),
+    ({"review": {"max_heads": 0}}, '"review.max_heads" must be 1 or more'),
+    ({"review": {"max_heads": "4"}}, '"review.max_heads" must be a whole number'),
     ({"review": {"context_files": [3]}}, '"review.context_files" must be a list of names'),
     ({"triage": {"verdicts": {"SHIP": "land"}}}, '"triage.verdicts.SHIP" must be an object'),
     ({"triage": {"verdicts": {"SHIP": {"means": "ok", "next": "merge"}, "HOLD": {"means": "h", "next": "hold"}}}},
