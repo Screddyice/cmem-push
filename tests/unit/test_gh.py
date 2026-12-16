@@ -3,6 +3,7 @@ import pytest
 from cmem_push import gh
 
 SLUG = "acme/widget"
+SHA = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4"
 
 
 def test_current_user_and_default_branch(fake_gh):
@@ -79,13 +80,13 @@ def test_pr_create_edit_comment_send_the_body_on_stdin(fake_gh):
 
 def test_pr_merge_always_pins_the_head_sha(fake_gh):
     fake_gh.rule(r"^pr merge ")
-    gh.pr_merge(SLUG, 9, "abc", "rebase")
-    gh.pr_merge(SLUG, 9, "abc")
+    gh.pr_merge(SLUG, 9, SHA, "rebase")
+    gh.pr_merge(SLUG, 9, SHA)
     assert [call["argv"][2:] for call in fake_gh.calls()] == [
-        ["9", "--repo", SLUG, "--rebase", "--match-head-commit", "abc"],
-        ["9", "--repo", SLUG, "--squash", "--match-head-commit", "abc"]]
+        ["9", "--repo", SLUG, "--rebase", "--match-head-commit", SHA],
+        ["9", "--repo", SLUG, "--squash", "--match-head-commit", SHA]]
     with pytest.raises(ValueError):
-        gh.pr_merge(SLUG, 9, "abc", "fast")
+        gh.pr_merge(SLUG, 9, SHA, "fast")
     for unpinned in ((SLUG, 9), (SLUG, 9, ""), (SLUG, 9, None)):
         with pytest.raises((TypeError, ValueError)):
             gh.pr_merge(*unpinned)
@@ -183,7 +184,7 @@ def test_an_empty_list_from_gh_is_still_an_empty_answer(fake_gh):
 def test_a_pr_ref_gh_would_read_as_a_flag_is_refused(fake_gh, ref):
     """gh pr merge --admin would merge the current branch's PR past its protections."""
     fake_gh.rule(r"^pr ", {"labels": [], "mergeable": "MERGEABLE"})
-    for call in (lambda: gh.pr_view(SLUG, ref), lambda: gh.pr_merge(SLUG, ref, "abc"),
+    for call in (lambda: gh.pr_view(SLUG, ref), lambda: gh.pr_merge(SLUG, ref, SHA),
                  lambda: gh.pr_edit(SLUG, ref, title="t"), lambda: gh.pr_comment(SLUG, ref, "hi"),
                  lambda: gh.pr_labels(SLUG, ref), lambda: gh.pr_mergeable(SLUG, ref)):
         with pytest.raises(gh.GhError) as caught:
@@ -293,7 +294,7 @@ def test_every_reader_turns_an_unexpected_shape_into_a_gh_error(fake_gh):
 def test_every_pr_call_refuses_a_repo_that_is_not_owner_slash_name(fake_gh, slug):
     calls = (lambda: gh.pr_view(slug, 7), lambda: gh.pr_list(slug), lambda: gh.pr_edit(slug, 7, title="t"),
              lambda: gh.pr_create(slug, "staging", "feat/x", "t", "b"), lambda: gh.pr_comment(slug, 7, "b"),
-             lambda: gh.pr_merge(slug, 7, "a" * 40))
+             lambda: gh.pr_merge(slug, 7, SHA))
     for call in calls:
         with pytest.raises(gh.GhError):
             call()
@@ -320,3 +321,50 @@ def test_a_null_comment_list_is_an_error_not_no_comments(fake_gh):
 def test_a_pr_url_in_capitals_is_still_a_url(fake_gh):
     fake_gh.rule(r"^pr create", "HTTPS://github.com/acme/widget/pull/3\n")
     assert gh.pr_create(SLUG, "staging", "feat/x", "t", "b").endswith("/pull/3")
+
+
+@pytest.mark.parametrize("sha", ["--admin", "-", "main", "abc 123", "HEAD~1", "a", "abc1234"])
+def test_merge_refuses_a_head_that_is_not_a_commit_id(fake_gh, sha):
+    with pytest.raises(gh.GhError):
+        gh.pr_merge(SLUG, 9, sha)
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("title", ["--draft", "-R other/repo", "", "  "])
+def test_a_title_gh_could_read_as_a_flag_is_refused(fake_gh, title):
+    for call in (lambda: gh.pr_create(SLUG, "staging", "feat/x", title, "b"), lambda: gh.pr_edit(SLUG, 9, title=title)):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+def test_list_refuses_a_state_gh_does_not_have(fake_gh):
+    with pytest.raises(gh.GhError):
+        gh.pr_list(SLUG, state="--web")
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("path", ["--method=DELETE", "repos/acme/widget/../../user", "repos/acme/widget pulls",
+                                  "https://example.invalid/x", ""])
+def test_api_refuses_a_path_that_is_not_a_plain_api_path(fake_gh, path):
+    with pytest.raises(gh.GhError):
+        gh.api(path)
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("head", ["someone:main", "feat~1", "feat^", "a..b"])
+def test_a_head_or_base_that_names_another_repo_or_a_revision_is_refused(fake_gh, head):
+    for call in (lambda: gh.pr_create(SLUG, "staging", head, "t", "b"), lambda: gh.pr_list(SLUG, head=head),
+                 lambda: gh.pr_create(SLUG, head, "feat/x", "t", "b")):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+def test_a_mergeable_state_or_default_branch_that_is_not_text_is_an_error(fake_gh):
+    fake_gh.rule(r"^pr view 7 .*--json mergeable", {"mergeable": None})
+    fake_gh.rule(r"^api repos/acme/widget$", {"default_branch": None})
+    for call in (lambda: gh.pr_mergeable(SLUG, 7), lambda: gh.default_branch(SLUG)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "unexpected" in str(caught.value)
