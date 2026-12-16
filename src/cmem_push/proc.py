@@ -48,8 +48,13 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
             out, err = child.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired:
             _stop(child)
-            return Result(124, "", f"timed out after {timeout}s", timed_out=True)
+            try:  # what it said before the timeout often says why it hung
+                out, err = child.communicate(timeout=5)
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                out, err = "", ""
+            said = (err or "").rstrip("\n")
+            return Result(124, out or "", f"{said}\n" * bool(said) + f"timed out after {timeout}s", timed_out=True)
         except BaseException:  # Ctrl-C reaches only this process, so pass it on by hand
             _stop(child)
             raise
-    return Result(child.returncode, out, err, missing=shell and child.returncode == 127)
+    return Result(child.returncode, out, err, missing=shell and child.returncode == 127 and "not found" in err.lower())  # the shell says so
