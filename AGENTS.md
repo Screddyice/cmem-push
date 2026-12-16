@@ -48,11 +48,23 @@ stdout, human text on stderr).
 | `CMEM_PUSH_HOME` | `~/.cmem-push` | State: ledgers, channel checkouts |
 | `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
 | `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
-| `CMEM_PUSH_DEVIN` | newest Devin CLI found | Devin CLI binary |
+| `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary: a path, or a name on the `PATH` |
 | `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV stdio MCP launcher |
-| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (`ask_peer`, `PEER_STRENGTHS`, `chain`, `model_for`) |
+| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (see "Jury bridge rules" for the names it must have) |
 | `CMEM_PUSH_JURY_PYTHON` | the `python` beside the `llmjury` path in `~/.config/llmjury/local-council.json` | Interpreter that can import the jury module |
-| `CMEM_PUSH_ACTOR` | `gh api user` login, or `GITHUB_ACTOR` in CI | Who is running the command |
+| `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else the `gh` login | Who is running the command |
+| `CMEM_PUSH_ROUTER` | `route-model` on the `PATH`, else `~/.local/bin/route-model` | Model router for `resolve`, the proof of a blocking finding and the split order |
+| `CMEM_PUSH_AVAILABILITY` | `~/.local/state/model-routing/availability.json` | The router's availability file; a model it marks out is skipped for the run |
+| `CMEM_PUSH_LESSONS_CORPUS` | unset: the source is reported as not set up | Command line that starts the lesson corpus MCP server (tool `corpus_search`) |
+| `CMEM_PUSH_LESSONS_MEM` | unset: the source is reported as not set up | Command line that starts the claude-mem MCP server (tool `search`) |
+| `CMEM_PUSH_PSQL` | `psql` | `psql` binary for the `postgres` engine |
+| `CMEM_PUSH_PROVE_FORKS` | unset | `1` lets this machine run a fork's code to prove a blocking finding; otherwise that finding stays unproven and blocks |
+| `CMEM_PUSH_SCHEDULED` | unset | `1` marks a run a schedule started (the hourly review sets it); recorded as `scheduled`, never a permission |
+| `CMEM_PUSH_BIN` | `~/.local/bin` | Folder `install` writes the `cmem-push` launcher into |
+| `CMEM_PUSH_AGENT_DIRS` | unset | More agent config folders for `install` to link skills into, separated like `PATH`; added to `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the usual folders under home |
+| `CMEM_PUSH_LAUNCHCTL` | `launchctl` | `launchctl` binary for `install --schedule` on macOS |
+| `CMEM_PUSH_SYSTEMCTL` | `systemctl` | `systemctl` binary for `install --schedule` on Linux (run with `--user`) |
+| `CMEM_PUSH_DB` | not read: `preflight` sets it | The scratch database file the `app` engine's `rehearse` commands open; never a real database |
 
 ## Layout
 
@@ -91,6 +103,8 @@ Commit statuses (context names are fixed):
 | `cmem-push/review` | `review` | PR head SHA | No blocking finding and merge score at or above the threshold |
 | `cmem-push/staging` | `stage` | `staging` head SHA | Staging checks and smoke passed after the merge |
 | `cmem-push/preflight` | `preflight`, `promote` | `staging` head SHA | Staging can go to production |
+| `cmem-push/size` | `pr --check` | PR head SHA | The size gate passed (the other diff gates still set the exit code) |
+| `cmem-push/integration` | `preflight --review` | `staging` head SHA | The combined review of production to staging passed |
 
 The label `hold` on a PR keeps `stage` from merging it.
 
@@ -127,7 +141,8 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
    over it the change is split, and only `--no-split` or `--check` makes size a failure),
    secret patterns, debug residue, and `README.md` touched.
 5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
-   test output. If a PR already exists, update it.
+   test output. If a PR already exists, update it. `--title`, `--what` and `--why` replace the text
+   taken from the commits; `--base` names another base.
 6. Record timings per step and print the total.
 
 ### `review`: adversarial review with a merge score
@@ -194,7 +209,9 @@ left a draft only because the part under it had not landed (`staging.split_draft
 ready for review right before it lands it, bottom of a stack first, and `review --all` reviews it. A
 fork's draft, a draft with `hold`, a part 1 and a draft a person opened stay drafts. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
-and why each skipped PR was skipped. CI runs this hourly.
+and why each skipped PR was skipped. CI runs this hourly. `--close-incident N --why "..."` is the way
+out of an incident whose cause will not go away: an admin closes it, the reason goes in the ledger,
+and nothing else is done.
 
 ### `preflight`: staging-to-production review
 
@@ -213,6 +230,9 @@ could fail.
 - Config: settings named in `.env.example` on staging that production does not declare.
 
 Engines: `sqlite` in full; `postgres` through `psql` for the migration set and live drift.
+
+`--from REF --to REF` checks one ref against another: nothing is fetched and no status is set.
+`--no-publish` sets no status. `--out FILE` also writes the report to a file.
 
 `preflight --review` is the combined review in place of the checks (`integration.py`). It pins the
 staging and production SHAs, reviews the production-to-staging diff once through the code `review`
@@ -236,13 +256,28 @@ the repo. `--dry-run` reports without changing anything.
 
 ### `install`, `init`, `status`, `doctor`
 
-- `install [--channel staging|production] [--dry-run] [--uninstall]`: user-wide. Keeps a checkout
-  of the channel's branch under `CMEM_PUSH_HOME/channels/<channel>`, links every skill into each
-  agent config directory that exists on the machine, puts `cmem-push` on the PATH, and migrates
-  that channel's ledger. It never replaces a file or link it did not create.
-- `init`: in another repo, writes a detected `.cmem-push.json` and the two workflow templates. It
-  never overwrites.
-- `status`: recent runs, how long PRs took to open, the last staging and production runs.
+- `install [--channel staging|production] [--dry-run] [--source URL-or-path] [--uninstall]`:
+  user-wide (default channel `production`). Keeps a checkout of the channel's branch under
+  `CMEM_PUSH_HOME/channels/<channel>`, links every skill into each agent config directory that
+  exists on the machine, writes the `cmem-push` launcher into `CMEM_PUSH_BIN`, and migrates that
+  channel's ledger. It never replaces a file or link it did not create. `--uninstall` removes only
+  what install made and still is as it left it, keeps the ledger, and turns that channel's
+  schedules off first.
+- `install --schedule --repo PATH` turns on the hourly review of that repo on this machine: a
+  launchd agent on macOS, a systemd user timer on Linux (any other system is exit 3). It needs write
+  access to the repo (exit 3 without it). Each run is `hourly.py`: `resolve --pr N --push` for the
+  PRs `resolve --all --own` would take, then `review --all`. The timer runs the copy that set it up
+  and gets `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `CMEM_PUSH_*` settings that name tools,
+  never a token. A schedule that cannot be loaded is removed again (exit 3). With `--dry-run` it
+  says whether the schedule is on. `--unschedule --repo PATH` turns it off, stops a run that is
+  going and removes its files. A file it did not write, or one edited since, is left alone (exit 3).
+- `init`: in another repo, writes a detected `.cmem-push.json` and three workflow files
+  (`to-staging.yml`, `staging-to-production.yml`, `pr-check.yml`). It never overwrites and never
+  commits. `--no-workflows` writes the config only; `--recipe NAME` copies a recipe's config;
+  `--branches` says which branch model the repo is in and writes nothing; `--tool-repo` and
+  `--tool-ref` name where the workflows fetch the tool from.
+- `status`: recent runs, how long PRs took to open, the last staging and production runs, and the
+  parked PRs, which it asks GitHub for.
 - `doctor`: which tools are present and signed in.
 
 ## Config: `.cmem-push.json` (every key optional)
@@ -856,11 +891,11 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
-  "stage": {"retarget": true},
+  "stage": {"retarget": true, "ci_account": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7}
@@ -904,10 +939,31 @@ src/cmem_push/
   router.py         the model router: run(host, task, cwd, read_only, escalate) -> RouterResult
   policy.py         rank(config, ledger, reviewers, change) -> Ranking | None
   engines/app.py    the app-migration rehearsal
+  engines/          sqlite.py, postgres.py (through psql), dbfile.py (sqlite copies and facts), migrations.py
   commands/         triage.py, resolve.py, eval.py, bench.py, policy.py
+  assets.py         the checkout this code runs from and the files that ship beside it
+  pr:               gates.py (diff gates), proof.py (clean worktree, red-first), opening.py (the PR text and
+                    push), splitting.py, readme.py (each part's README share), landed.py (parts already merged)
+  review:           pullreview.py (one PR start to finish), briefing.py, routing.py, judging.py (rounds,
+                    pieces), proving.py (a blocking finding put to a test), calibration.py, changes.py (the
+                    hash a pass belongs to), carrying.py, history.py, remembered.py, parking.py, handoff.py
+                    (ours over the limit goes to `pr --split`), verdicts.py (status and comment)
+  stage:            staging.py (what an open PR is waiting for, trust), rules.py, stacks.py, restack.py,
+                    trial.py (trial merge), landing.py, staged.py (deploy and smoke after the last merge),
+                    incidents.py
+  preflight:        preflight.py (run_preflight), integration.py (the combined review, `preflight --review`)
+  promote:          promotion.py (pinned commits, reasons to refuse, overlap), backup.py
+  triage:           triage_stock.py, triage_facts.py, triage_landed.py, triage_verdict.py, triage_apply.py
+  resolve:          resolve_tree.py, resolve_loop.py, resolve_push.py, resolve_instructions.py
+  eval, bench:      evalcases.py, evalscore.py, evalstats.py, benchstats.py, benchreview.py, benchflow.py,
+                    benchescapes.py
+  policy:           policymarks.py (pass mark, calibration, size limit)
+  install, init:    installed.py (what install made, agent folders), schedule.py (launchd or systemd timer),
+                    hourly.py (one unattended run: resolve our own branches, then `review --all`),
+                    recipes.py
 recipes/claude-mem/ the Claude Mem config and helpers
 evals/review/       the labelled review cases
-skills/             cmem-triage, cmem-resolve, cmem-eval, cmem-bench
+skills/             cmem-triage, cmem-resolve, cmem-eval, cmem-bench, cmem-policy
 ```
 
 `/cmem-push` runs the path in this order and stops at the first gate that fails: triage, resolve,

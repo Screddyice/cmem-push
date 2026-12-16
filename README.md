@@ -1648,7 +1648,7 @@ are the defaults:
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
@@ -1953,7 +1953,7 @@ there, and every key is optional:
   "commands": {"lint": "", "test": "", "e2e": ""},
   "limits": {"diff_bytes": 35000, "files": 50},
   "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true,
-             "trusted_reviewers": [], "reviewers": {}},
+             "trusted_reviewers": [], "reviewers": {}, "calibration": []},
   "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
   "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}
@@ -1984,7 +1984,10 @@ dictionary already uses (`items`, `keys`, `get` and the like), which is refused.
 file that is a link pointing nowhere is an error, not a missing file.
 
 The environment settings are named in `.env.example` (names only). A test fails when a setting
-written out in the source is missing from it. These environment variables change where things live:
+written out in the source is missing from it, when a `CMEM_PUSH_*` name in it is missing from the
+environment table in `AGENTS.md`, which says what each one does, or when a setting in
+`config.DEFAULTS` is missing from the config blocks here or in `AGENTS.md`. These environment
+variables change where things live:
 
 | Variable | Default | Purpose |
 |---|---|---|
