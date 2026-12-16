@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""A small stand-in for GitHub behind the gh command line, for the stage and promote tests.
+
+Unlike tests/fakes/gh it keeps state. Pull requests, checks, statuses and permissions live in a JSON
+file (CMEM_PUSH_HUB_STATE). Heads are read from the bare origin repo, "mergeable" is worked out with
+git, and `pr merge` really merges there, so what a command reads after a merge is what a merge leaves
+behind. Tests drive it through the `hub` fixture in stage_fakes.py, which documents the state keys.
+Every call is logged to <state>.log as {"argv", "joined", "stdin"}. A call it does not know exits 1.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+class Refused(Exception):
+    pass
+
+
+def git(cwd, *args, check=True):
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if check and done.returncode:
+        raise Refused(f"git {' '.join(args[:2])} failed: {done.stderr.strip()}")
+    return done.stdout.strip() if check else done
+
+
+def identity(state, login):
+    return state.get("people", {}).get(login) or f"{login} <{login}@example.invalid>"
+
+
+def login_of(state, email):
+    for login, person in state.get("people", {}).items():
+        if f"<{email}>" in person:
+            return login
+    return email.removesuffix("@example.invalid") if email.endswith("@example.invalid") else None
+
+
+def head(state, pr):
+    return git(state["origin"], "rev-parse", f"refs/pull/{pr['number']}/head")
+
+
+def mergeable(state, pr):
+    if pr.get("mergeable"):
+        return pr["mergeable"]
+    tried = git(state["origin"], "merge-tree", "--write-tree", f"refs/heads/{pr['base']}", head(state, pr), check=False)
+    return {0: "MERGEABLE", 1: "CONFLICTING"}.get(tried.returncode, "UNKNOWN")
+
+
+def view(state, pr):
+    return {"number": pr["number"], "title": pr["title"], "body": pr.get("body", ""), "url": pr.get("url", ""),
+            "state": pr["state"], "isDraft": pr["draft"], "author": {"login": pr["author"]},
+            "baseRefName": pr["base"], "headRefName": pr["head"], "headRefOid": head(state, pr),
+            "mergeable": mergeable(state, pr), "labels": [{"name": name} for name in pr["labels"]],
+            "isCrossRepository": pr["fork"], "mergeCommit": {"oid": pr["merge_commit"]} if pr.get("merge_commit") else None,
+            "closingIssuesReferences": [{"number": number} for number in pr.get("closes", [])]}
+
+
+def chosen(found, argv):
+    fields = argv[argv.index("--json") + 1].split(",")
+    return {field: found[field] for field in fields}
+
+
+def merge(state, pr, argv):
+    if "--admin" in argv:
+        state["admin_used"] = True
+    sha = argv[argv.index("--match-head-commit") + 1]
+    if pr["state"] != "OPEN":
+        raise Refused(f"Pull request #{pr['number']} is already {pr['state'].lower()}")
+    if sha != head(state, pr):
+        raise Refused("Head branch was modified. Review and try the merge again.")
+    if mergeable(state, pr) != "MERGEABLE":
+        raise Refused("Pull request is not mergeable: the merge commit cannot be cleanly created.")
+    asked = next(flag[2:] for flag in argv if flag in ("--merge", "--squash", "--rebase"))
+    method = state.get("merge_as") or asked  # merge_as: GitHub doing something else than it was asked to
+    subject = argv[argv.index("--subject") + 1] if "--subject" in argv else f"{pr['title']} (#{pr['number']})"
+    with tempfile.TemporaryDirectory() as work:
+        git(work, "clone", "-q", state["origin"], ".")
+        git(work, "checkout", "-q", pr["base"])
+        git(work, "fetch", "-q", "origin", f"refs/pull/{pr['number']}/head")
+        if method == "merge":
+            git(work, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{pr['number']} from {pr['head']}", sha)
+        elif method == "squash":
+            git(work, "merge", "-q", "--squash", sha)
+            author = identity(state, state.get("squash_author") or pr["author"])
+            git(work, "commit", "-q", "-m", subject, "--author", author)
+        else:
+            for commit in git(work, "rev-list", "--reverse", "--no-merges", f"{pr['base']}..{sha}").split():
+                git(work, "cherry-pick", commit)
+        git(work, "push", "-q", "origin", f"HEAD:refs/heads/{pr['base']}")
+        pr["state"], pr["merge_commit"] = "MERGED", git(work, "rev-parse", "HEAD")
+    return ""
+
+
+def api(state, argv, stdin):
+    path = argv[1]
+    fields = dict(argv[at + 1].split("=", 1) for at, flag in enumerate(argv) if flag in ("-f", "-F"))
+    method = argv[argv.index("--method") + 1] if "--method" in argv else "GET"
+    if path == "user":
+        return {"login": state["user"]}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/collaborators/([^/]+)/permission", path)
+    if found:
+        if found[1] not in state["permissions"]:
+            raise Refused("gh: Not Found (HTTP 404)")
+        return {"permission": state["permissions"][found[1]]}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/check-runs\?per_page=100", path)
+    if found:
+        runs = state["checks"].get(found[1], state.get("default_checks", []))
+        return {"total_count": len(runs), "check_runs": runs}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/statuses\?per_page=100", path)
+    if found:
+        return [{**status, "creator": {"login": status["creator"]}} for status in state["statuses"].get(found[1], [])]
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/statuses/([0-9a-f]+)", path)
+    if found and method == "POST":
+        state["statuses"].setdefault(found[1], []).insert(0, {**fields, "creator": state["user"]})
+        return {}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)", path)
+    if found:
+        email = git(state["origin"], "log", "-1", "--format=%ae", found[1])
+        who = login_of(state, email)
+        return {"sha": found[1], "author": {"login": who} if who else None}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/issues/(\d+)", path)
+    if found:
+        return {"number": int(found[1]), "state": state.get("issues", {}).get(found[1], "open")}
+    raise Refused(f"stage_hub: no such API call: {method} {path}")
+
+
+def answer(state, argv, stdin):
+    for rule in state.get("fail", []):  # a failure a test asked for: {"match", "stderr", "times"}
+        if re.search(rule["match"], " ".join(argv)) and rule.get("times") != 0:
+            if rule.get("times"):  # no "times" means every time
+                rule["times"] -= 1
+            raise Refused(rule.get("stderr", "gh: refused"))
+    if argv[0] == "api":
+        return api(state, argv, stdin)
+    if argv[:2] == ["pr", "list"]:
+        return [chosen(view(state, pr), argv) for pr in state["prs"].values() if pr["state"] == "OPEN"]
+    pr = state["prs"].get(argv[2]) if len(argv) > 2 and argv[0] == "pr" else None
+    if pr is None:
+        raise Refused(f"stage_hub: no such call or pull request: {' '.join(argv[:3])}")
+    if argv[1] == "view":
+        return chosen(view(state, pr), argv)
+    if argv[1] == "merge":
+        return merge(state, pr, argv)
+    if argv[1] == "comment":
+        state.setdefault("comments", {}).setdefault(argv[2], []).append(stdin)
+        return ""
+    if argv[1] == "edit" and "--base" in argv:
+        pr["base"] = argv[argv.index("--base") + 1]
+        return ""
+    raise Refused(f"stage_hub: no such call: {' '.join(argv[:3])}")
+
+
+def main() -> int:
+    path, argv = os.environ["CMEM_PUSH_HUB_STATE"], sys.argv[1:]
+    stdin = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    with open(path + ".log", "a", encoding="utf-8") as log:
+        log.write(json.dumps({"argv": argv, "joined": " ".join(argv), "stdin": stdin}) + "\n")
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    try:
+        out, code = answer(state, argv, stdin), 0
+    except Refused as refused:
+        sys.stderr.write(f"{refused}\n")
+        out, code = "", 1
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=1)
+    sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

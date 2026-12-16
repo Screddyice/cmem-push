@@ -1,0 +1,145 @@
+"""What stage reads about an open pull request, and the reasons it may not land yet."""
+import time
+
+from . import gh, records
+
+REVIEW, STAGING, PREFLIGHT, INTEGRATION = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
+                                                                           "integration"))
+HOLD, PARKED = "hold", "parked"
+PR_FIELDS = "number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository"
+GREEN = ("success", "neutral", "skipped")  # check-run conclusions that are not a failure
+ASKS, WAIT = 3, 3.0  # how often an unknown "mergeable" is asked again, and the seconds between two asks
+
+
+class Trust:
+    """Whether a status set by this account counts: an admin on the repo, or a login listed in
+    review.trusted_reviewers. Anyone with write access can post a status, so the name alone proves nothing.
+    Calling it gives True, False, or None when GitHub would not say (it refuses the question to an
+    account without push access, which is who runs a dry run on someone else's repo)."""
+
+    def __init__(self, slug, listed=()):
+        self.slug, self.known = slug, {str(login).lower(): True for login in listed}
+
+    def __call__(self, login):
+        key = str(login or "").lower()
+        if not key:
+            return False
+        if key not in self.known:
+            try:
+                self.known[key] = gh.permission(self.slug, login) == "admin"
+            except gh.GhError as refused:
+                if "HTTP 404" in refused.stderr:  # not a collaborator at all, a bot for one
+                    self.known[key] = False
+                elif "HTTP 403" in refused.stderr:
+                    self.known[key] = None
+                else:
+                    raise
+        return self.known[key]
+
+
+def checks(runs, statuses) -> dict:
+    """Check runs and commit statuses on one commit as names under green, failing, running and waiting.
+
+    Some CI reports with a commit status, so one counts as a check; this tool's own cmem-push/ statuses
+    do not. Statuses come newest first, and the newest of a context is the one that counts. Waiting
+    means a person has to approve the run on GitHub; stage lists those and never approves one.
+    """
+    found, seen = {"green": [], "failing": [], "running": [], "waiting": []}, set()
+    for run in runs:
+        if run["conclusion"] == "action_required" or run["status"] == "waiting":
+            kind = "waiting"
+        elif run["status"] != "completed":
+            kind = "running"
+        else:
+            kind = "green" if run["conclusion"] in GREEN else "failing"
+        found[kind].append(run["name"])
+    for status in statuses:
+        context = status["context"]
+        if context in seen or context.startswith("cmem-push/"):
+            continue
+        seen.add(context)
+        found[{"success": "green", "pending": "running"}.get(status["state"], "failing")].append(context)
+    return found
+
+
+def verdict(statuses, context, trust) -> dict:
+    """The newest status of this context that a trusted account set. state is None when there is none.
+    ignored lists accounts whose status did not count, unchecked those GitHub would not answer about."""
+    found = {"state": None, "creator": "", "description": "", "ignored": [], "unchecked": []}
+    for status in statuses:
+        if status["context"] != context:
+            continue
+        trusted = trust(status["creator"])
+        if trusted:
+            return {**found, "state": status["state"], "creator": status["creator"],
+                    "description": status["description"]}
+        skipped = found["unchecked" if trusted is None else "ignored"]
+        if status["creator"] not in skipped:
+            skipped.append(status["creator"])
+    return found
+
+
+def look(slug, pr, trust, sleep=time.sleep) -> dict:
+    """One open PR (an entry of gh.pr_list with PR_FIELDS) with what stage needs to decide about it.
+    A draft is not asked about any further: checks and review stay None."""
+    with gh._shape("an open pull request"):
+        facts = {"number": pr["number"], "title": pr["title"], "url": pr.get("url") or "",
+                 "author": (pr.get("author") or {}).get("login") or "", "draft": bool(pr["isDraft"]),
+                 "labels": [label["name"] for label in pr["labels"]], "base": pr["baseRefName"],
+                 "head": pr["headRefName"], "sha": pr["headRefOid"], "fork": bool(pr.get("isCrossRepository")),
+                 "mergeable": pr["mergeable"], "checks": None, "review": None}
+    if facts["draft"]:
+        return facts
+    statuses = gh.statuses(slug, facts["sha"])
+    facts["review"] = verdict(statuses, REVIEW, trust)
+    facts["checks"] = checks(gh.check_runs(slug, facts["sha"]), statuses)
+    for _ in range(ASKS):  # GitHub works this out in the background and says UNKNOWN until it has
+        if facts["mergeable"] != "UNKNOWN":
+            break
+        sleep(WAIT)
+        facts["mergeable"] = gh.pr_mergeable(slug, facts["number"])
+    return facts
+
+
+def parked_why(repo, number) -> str:
+    """What the ledger says about why this PR was parked: the note of its last record when that is a
+    blocked one. Empty when this machine's ledger does not know."""
+    last = records.last_pr_action(repo, number)
+    return last["note"] if last and last["action"] == "blocked" else ""
+
+
+def _status_reasons(found: dict, context: str, sha: str) -> list[str]:
+    if found["state"] == "success":
+        return []
+    if found["state"]:
+        return [f"{context} is {found['state']} on {sha}" + (f" ({found['description']})" if found["description"] else "")]
+    reasons = [f"the {context} status is from {who}, who is neither an admin nor a trusted reviewer"
+               for who in found["ignored"]]
+    reasons += [f"cannot tell whether {who} may set {context}: GitHub refused the permission question"
+                for who in found["unchecked"]]
+    return reasons or [f"no {context} status on {sha}"]
+
+
+def why_not(facts: dict, base: str) -> list[str]:
+    """Every reason this PR cannot land on base now, in plain words. An empty list means it is ready."""
+    if facts["draft"]:
+        return ["is a draft"]
+    labels, sha, reasons = {label.lower() for label in facts["labels"]}, facts["sha"][:8], []
+    if HOLD in labels:
+        reasons.append("has the hold label")
+    if PARKED in labels:
+        reasons.append("is parked" + (f": {facts['parked']}" if facts.get("parked") else ""))
+    if facts["base"] != base:
+        reasons.append(f"targets {facts['base']}, not {base}")
+    if facts["mergeable"] == "CONFLICTING":
+        reasons.append(f"conflicts with {base}: left for resolve")
+    elif facts["mergeable"] != "MERGEABLE":
+        reasons.append(f"GitHub has not said whether it can be merged (asked {ASKS} more times)")
+    found = facts["checks"]
+    if not any(found.values()):
+        reasons.append(f"has no checks on {sha}")
+    for kind, said in (("failing", "checks failing"), ("running", "checks still running"),
+                       ("waiting", "checks waiting for a maintainer's approval")):
+        if found[kind]:
+            reasons.append(f"{said}: {', '.join(found[kind])}")
+    return reasons + _status_reasons(facts["review"], REVIEW, sha)

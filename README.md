@@ -432,7 +432,51 @@ next round asks a different reviewer.
 
 ### stage
 
-_Not built yet._
+`cmem-push stage` lands every open pull request that is ready on the base branch, one at a time,
+lowest number first. `cmem-push stage --dry-run` only says which would land and why each other one
+would not. A dry run changes nothing, so anyone who can read the repo can run it. A real run needs
+write permission: an account that may only read is stopped with exit 3 before anything is touched.
+
+Each merge is pinned to the head commit that was checked (`gh pr merge --match-head-commit`), so a
+commit pushed after the checks is never merged. The method is `merge.method`, and for a squash
+`merge.subject` is the title format: it may name `{title}`, `{number}` and `{author}`. `stage` never
+uses an admin bypass. A merge GitHub refuses (a missing approval, a head that moved) is a skip with
+GitHub's reason, and the rest of the queue still lands. After a merge the run writes a `landed`
+record and one comment on the pull request. The comment says the change is on staging and reaches
+users at the next promotion. It never says released.
+
+A pull request is ready when all of these hold:
+
+- it targets the base branch, is not a draft, and has neither the `hold` nor the `parked` label;
+- GitHub says it can be merged. A conflict is left for `resolve`. "Unknown" is asked again three
+  times, a few seconds apart, before it is reported;
+- its head commit has at least one check, and none is failing, still running or waiting for a
+  maintainer's approval. A commit status from other CI counts as a check; this tool's own
+  `cmem-push/` statuses do not;
+- the newest `cmem-push/review` status on that same commit is a success set by a trusted account:
+  an admin on the repo, or a login in `review.trusted_reviewers`. A status from anyone else is
+  named in the report and does not count.
+
+Stacks. A pull request whose base is another open pull request's head branch is stacked on it. The
+parent lands first, and the report shows the child as landing after it, once it is retargeted to
+the base branch. A pull request that cannot land holds up only what is stacked on it: the rest of
+the queue goes on. That holds for a parked one too, and its line says why it was parked when this
+machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
+are reported and never land.
+
+Every reason is listed, not only the first. The report also names the pull requests that still
+have no review status, because `stage` never asks a model: reviews are done by `cmem-push review`
+on a person's machine. Check runs that a maintainer must approve are listed and never approved.
+
+`--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
+`skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval` and `warnings`.
+
+In this part of the stack a pull request stacked on one that just landed is not retargeted yet. It
+is skipped and says so.
+
+The stage and promote tests run against `tests/fakes/stage_hub`, a stand-in for GitHub behind the
+`gh` command. It keeps pull requests, checks and statuses in a file, reads heads from the test's
+bare origin, and really merges there, so a test sees what a merge leaves behind.
 
 ### preflight
 
