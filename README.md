@@ -158,8 +158,40 @@ How each part works:
 
 ### review
 
-The `review` command is being built in parts. The command itself is not there yet. What it will use
-is described here as each part lands.
+```sh
+cmem-push review            # the PR of the current branch
+cmem-push review 7          # a PR by number, branch or URL
+cmem-push review 7 --force  # review a head again that already has a cmem-push/review status
+cmem-push review 7 --no-publish   # compute and record, set no status, post no comment
+```
+
+`review` reads the PR, makes its diff from the merge base to the head, briefs a reviewer from another
+model family, scores the result and publishes it. It asks nobody anything: every outcome is an exit
+code.
+
+| Exit | Meaning |
+|---|---|
+| 0 | No blocking finding and a merge score at or over `review.threshold`. The status is `success`. |
+| 1 | A blocking finding, or the score stayed under the threshold. The status is `failure`. |
+| 2 | Usage: no such PR, a closed PR, a PR that changes nothing. |
+| 3 | The review could not run: no reviewer answered, every reviewer was skipped, JEV could not be reached or gave no number, or the head could not be fetched. No status is set. |
+
+- A head that already has a `cmem-push/review` status is not reviewed again; the command exits with
+  what that status says. A new commit is a new head and gets a new review.
+- Every round is written to the ledger as it ends (a `reviews` row and one `findings` row per
+  finding), so a run that is cut short keeps what it learned. The run row holds what happened to
+  each model (`run`) and the ids of the records written (`pulls`).
+- `--json` prints the outcome, score, rounds, findings with their ledger ids, the rule files used,
+  lessons, and the models skipped or timed out.
+- Advisory mode (the actor has read or triage permission only): the review still runs, scores and
+  is recorded, and nothing is posted. `--comment` posts the report as one PR comment, with no
+  status. A permission that cannot be read is exit 3.
+- A diff that matches the secret pattern is sent to no reviewer and no scorer. The PR fails with
+  the file and line named, and the hosted review is not asked for.
+- A contributor's head that is not in the checkout is fetched from the PR's branch, then from
+  `pull/<number>/head`. A head that cannot be fetched is exit 3.
+
+The parts it is made of:
 
 **Repo rules.** `src/cmem_push/context.py` reads the repo's own rules for the reviewer from the PR's
 base branch, never from the PR's head, so a PR cannot rewrite the rules it is judged by.
@@ -242,6 +274,28 @@ instructions, content = briefing.build(
 
 `review.max_heads` (default 4) is how many heads of one PR get a review before the PR is parked.
 It must be a whole number of 1 or more.
+
+**Rounds.** `src/cmem_push/judging.py` judges one head of one PR:
+`judging.judge(run, cfg, order, Subject(pr_text=..., diff=..., stat=..., checks=...), earlier)`.
+
+- Each round asks the first reviewer in the order that answers, then asks JEV once for that
+  round's merge score.
+- A blocking finding fails the head whatever the score. A score at or over `review.threshold`
+  passes. Under it, the next round asks a different reviewer and shows it what was said so far,
+  up to `review.max_rounds`. The outcome is `pass`, `fail` or `unsure`.
+- A finding with no `[blocking]` or `[minor]` label is filed as minor and marked as unlabelled.
+- Nobody answered, or JEV gave no number: exit 3. Neither is ever a pass.
+
+**The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
+
+- The `cmem-push/review` status goes on the PR's head: `success` for a pass, `failure` otherwise.
+  Its description says why in at most 140 characters and always ends with `diff:<hash>`, a
+  16-character hash of the diff that was reviewed.
+- One PR comment lists each round with its reviewer, model, how the reviewer was chosen, score and
+  finding counts, then every finding with its ledger id, then what the review used: the repo rule
+  files read and skipped, the lessons given and the sources that were down, the threads already on
+  the PR, the models skipped or timed out this run, and the JEV calls and cost.
+- With `review.hosted` on, a second comment, `/devin review`, asks for Devin's hosted review.
 
 ### stage
 
