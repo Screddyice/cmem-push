@@ -107,8 +107,8 @@ def ask_review(run: Run, reviewers, instructions: str, content: str, author: str
             slow.append(peer)
     if not reviewers and not run.skipped:
         raise ReviewBlocked("no reviewer to ask: the jury listed none for this author")
-    # jury.reviewers leaves a skipped reviewer out of its list, so an empty list can mean all were skipped
-    why = [f"{peer}: {reason}" for peer, reason in run.skipped.items() if peer in reviewers or not reviewers]
+    # jury.reviewers leaves a skipped reviewer out of its list, so the reasons come from the whole run
+    why = [f"{peer}: {reason}" for peer, reason in run.skipped.items()]
     why += [f"{t['peer']}: {t['reason']}" for t in tried if t["outcome"] != jury.SKIPPED]
     every = all(peer in run.skipped for peer in reviewers)
     raise ReviewBlocked(("every reviewer was skipped" if every else "no reviewer answered") + ": " + "; ".join(why),
@@ -131,6 +131,8 @@ def evidence(pr_text: str, checks: str, stat: str, review: Review, earlier) -> s
     if groups["unlabelled"]:
         tail += (f"\n\nFindings the reviewer gave no severity ({len(groups['unlabelled'])}). Judge each on what "
                  "it says:\n" + "\n".join(groups["unlabelled"]))
+    if review.verdict != "approve" and not review.findings:  # the jury bridge refuses such an answer
+        tail += "\n\nThe reviewer did not sign off on the change and listed no finding. Count that as an open concern."
     tail += ("\n\nFindings from earlier rounds and what was done about each:\n"
              + "\n".join(str(item) for item in earlier or ["none"]))
     frame = "{}\n\nChecks on head:\n{}\n\nDiff stat:\n{}\n\n"

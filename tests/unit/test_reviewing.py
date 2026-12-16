@@ -87,6 +87,18 @@ def test_reviewers_all_skipped_before_anyone_was_asked_says_who_and_why(fake_jur
     assert "codex: the jury lists it as in an outage" in str(stop.value) and "devin: the jury" in str(stop.value)
 
 
+def test_a_reviewer_skipped_earlier_in_the_run_is_named_when_the_rest_do_not_answer(fake_jury):
+    fake_jury.set(chain=["codex", "devin"], outages={"codex": 9e12},
+                  peers={"devin": {"fail": "reply was not a valid review"}})
+    run = reviewing.Run()
+    order = jury.reviewers("claude", run)
+    assert order == ["devin"]  # codex is out, so the jury's list leaves it out
+    with pytest.raises(reviewing.ReviewBlocked, match="no reviewer answered") as stop:
+        ask(run, order)
+    assert "codex: the jury lists it as in an outage" in str(stop.value)
+    assert "devin: reply was not a valid review" in str(stop.value)
+
+
 def test_reviewers_given_as_a_generator_are_still_named_when_nobody_answers(fake_jury):
     fake_jury.set(peers={"codex": {"fail": "reply was not a valid review"}, "devin": LIMIT})
     with pytest.raises(reviewing.ReviewBlocked, match="no reviewer answered") as stop:
@@ -143,6 +155,16 @@ def test_evidence_splits_findings_by_severity_and_leaves_the_verdict_word_out():
                  "what was done about each:\n[blocking] old.py:1 race (fixed in abc123)"):
         assert part in text
     assert text.index("Blocking findings") < text.index("Minor findings") < text.index("no severity")
+
+
+def test_evidence_of_a_review_that_wants_changes_but_lists_none_is_not_shown_as_clean():
+    # The jury bridge refuses such an answer, so this is a Review built some other way. It must
+    # still never read like a clean review to the scorer.
+    text = reviewing.evidence("Fix typo.", "", "", review_of([], verdict="changes_requested", summary="Hm."), [])
+    assert "did not sign off on the change and listed no finding" in text
+    assert "changes_requested" not in text and "approve" not in text
+    clean = reviewing.evidence("Fix typo.", "", "", review_of([], verdict="approve", summary="Fine."), [])
+    assert "did not sign off" not in clean
 
 
 def test_evidence_of_a_clean_review_says_none_and_still_no_verdict_word():
