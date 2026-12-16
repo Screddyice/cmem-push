@@ -202,3 +202,12 @@ def test_a_yes_no_answer_without_a_probability_is_no_answer(fake_jev, answer):
 def test_settled_refuses_a_choice_that_is_not_the_likeliest_label():
     assert jev.settled({"choice": "devin", "confidence": 0.95, "probabilities": {"codex": 0.91, "devin": 0.09}}) is None
     assert jev.settled({"choice": "ghost", "confidence": 0.95, "probabilities": {"codex": 0.91, "devin": 0.09}}) is None
+
+
+def test_would_cut_says_when_the_request_is_over_the_byte_limit_and_sends_nothing(fake_jev):
+    question = {"q": {"type": "noul", "criteria": {"true": "yes", "false": "no"}, "instructions": "?"}}
+    assert jev.would_cut("short", question) is False
+    assert jev.would_cut("e" * (jev.TEXT_LIMIT + 1), question) is True  # over the character limit
+    assert jev.would_cut("\u8bc4" * 26_000, question) is True  # inside it, but over the bytes of the request
+    assert jev.would_cut("short", question, context="c" * (jev.CONTEXT_LIMIT + 1)) is True
+    assert fake_jev.sent() == []

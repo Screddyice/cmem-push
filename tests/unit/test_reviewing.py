@@ -236,6 +236,18 @@ def test_evidence_too_long_to_score_whole_is_blocked_and_not_sent(fake_jev):
     assert fake_jev.sent() == []
 
 
+def test_evidence_that_fits_in_characters_but_not_in_bytes_is_blocked_and_not_sent(fake_jev):
+    """JEV's request limit is in bytes. Evidence in a script that takes several bytes a character
+    was cut to fit, without a word, and a finding at the end was gone before the change was scored."""
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.99}})
+    evidence = "\u8bc4" * 26_000 + "\n[blocking] the gate passes a failing test"
+    assert len(evidence) <= jev.TEXT_LIMIT
+    with pytest.raises(reviewing.ReviewBlocked, match="nothing was sent") as stop:
+        reviewing.merge_score(reviewing.Run(), evidence)
+    assert stop.value.exit_code == 3
+    assert fake_jev.sent() == []
+
+
 def test_evidence_with_a_secret_is_blocked_and_not_sent(fake_jev):
     fake_jev.set(answers={"safe_to_merge": {"noul": 0.99}})
     run = reviewing.Run()
