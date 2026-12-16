@@ -177,8 +177,7 @@ gate should never do by accident:
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
 
-Reddy Review, the owner's QA bot, also reviews each pull request. `.shawns-qa.toml` tells it how to
-run the tests and not to merge. It edits only pull requests that are ready for review, so ours stay
-drafts until they are about to land.
+Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
+requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).
