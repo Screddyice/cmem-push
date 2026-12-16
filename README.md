@@ -74,6 +74,12 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
 Commands reach git and GitHub only through the wrappers in `src/cmem_push/`, and those refuse what a
 gate should never do by accident:
 
+- A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
+  `--output=x`, and git or `gh` would read it as an option.
+- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`) or forces
+  one (`+source:branch`). With `lease="branch:sha"` it pushes only if the remote branch is still at
+  `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git
+  checks a lease on that branch alone.
 - Command output comes back byte for byte as UTF-8 text: line ends are not rewritten, so a diff of
   a file with Windows line ends still shows them.
 
