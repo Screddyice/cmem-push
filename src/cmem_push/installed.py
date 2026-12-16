@@ -69,6 +69,11 @@ def on_path(folder: Path) -> bool:
     return any(Path(entry).expanduser().resolve() == folder.resolve() for entry in entries)
 
 
+def real(path: Path) -> Path:
+    """The one name of a link or file, whichever way its folder was reached. The path itself is not followed."""
+    return path.parent.resolve() / path.name
+
+
 def digest(path: Path) -> str:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()

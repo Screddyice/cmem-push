@@ -75,11 +75,14 @@ agent config folder that exists on the machine:
 
 An agent that is not on the machine gets no folder. A folder that was linked once stays up to date
 on later runs, also from a shell that does not set its variable. The links follow the channel
-installed last, and a skill that leaves the channel loses its link.
+installed last, and a skill that leaves the channel loses its link. Two agent folders that are one
+place through a link get one set of links, whichever of the two names a run finds.
 
 Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
-`CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
-Python that ran `install`. It follows the channel installed last, and it tells Python not to write
+`CMEM_PUSH_BIN` names. If that is an agent's `skills` folder, the launcher takes the place of the
+`cmem-push` skill link there, and the run lists that path as kept.
+
+The launcher is a short shell script that runs the channel's code with the Python that ran `install`. It follows the channel installed last, and it tells Python not to write
 its cache files, so running the tool never adds a file to its own checkout. If the folder is not on
 your `PATH`, the run says so; it never edits a shell profile.
 
@@ -1961,7 +1964,8 @@ origin by an earlier, longer split is named in a warning so you can close it.
 
 Each part carries its own piece of your `README.md` change, because the `readme` gate holds for every
 pull request. `cmem_push/readme.py` cuts the change into paragraphs (and into list items and table
-rows when there are fewer paragraphs than parts) and gives each to the part whose files it names. The
+rows when there are fewer paragraphs than parts) and gives each to the part whose files it names. A
+table's header, its line of dashes and its first row always go to one part together. The
 last part ends with exactly your README. Nothing is written for you: when there is too little to go
 round, the parts left without one are named in a warning, and so is any part that fails another diff
 gate on its own, because `pr --check` will fail on it.

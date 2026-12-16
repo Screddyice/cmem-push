@@ -16,6 +16,7 @@ from pathlib import PurePosixPath
 _LINES = re.compile(r"[^\n]*\n|[^\n]+")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
 _ITEM = re.compile(r"^(?:[-*+]\s|\d+[.)]\s|\|)")
+_RULE = re.compile(r"\|[\s:|]*-[\s:|-]*$")  # the line of dashes under a table's header
 _HEADER = 120  # bytes of a file's diff header, a little more than git writes
 
 
@@ -25,11 +26,13 @@ def _size(lines) -> int:
 
 def _blocks(lines: list, fine: bool) -> list[list]:
     """Inserted lines cut into paragraphs, each with the blank lines after it. A heading stays with what
-    follows it and a code fence is never cut. fine also cuts between list items and table rows."""
+    follows it and a code fence is never cut. fine also cuts between list items and table rows, but a
+    table's header, its line of dashes and its first row stay together."""
     blocks, fenced, blank, heading, table = [[]], False, False, False, 0
-    for line in lines:
+    for at, line in enumerate(lines):
         table = table + 1 if line.startswith("|") else 0
-        item = fine and _ITEM.match(line) and not (table and table <= 3 and any("--" in row for row in lines[:3]))
+        rule = at - table + 2  # where the line of dashes is when this table has one
+        item = fine and _ITEM.match(line) and not (0 < table <= 3 and rule < len(lines) and _RULE.match(lines[rule]))
         if any(map(str.strip, blocks[-1])) and not fenced and line.strip() and not heading and (blank or item):
             blocks.append([])
         if line.strip():

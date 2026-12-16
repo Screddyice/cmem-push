@@ -58,6 +58,20 @@ def test_list_items_and_table_rows_are_cut_only_when_there_are_too_few_paragraph
         "\n| file | does |\n|---|---|\n| alpha | sorts |\n", "| beta | prints |\n"]
 
 
+@pytest.mark.parametrize("text", ["\n", "\nAlpha sorts the files.\n\nBeta prints them.\n\n", "\nUse alpha -- it sorts.\n\n"])
+def test_a_tables_first_three_lines_stay_together_wherever_the_table_is(text):
+    head, more = "| file | does |\n| :--- | ---: |\n| alpha | sorts |\n", ["| beta | prints |\n", "| gamma | stops |\n"]
+    found = ["".join(lines) for _, _, lines in readme.bits(BEFORE, BEFORE + text + head + "".join(more), fine=True)]
+    assert "".join(found) == text + head + "".join(more)
+    assert found[-3].endswith(head) and found[-2:] == more
+
+
+def test_rows_added_to_a_table_are_cut_apart_even_after_a_line_with_dashes():
+    rows = ["| alpha | sorts -- fast |\n", "| beta | prints |\n", "| gamma | stops |\n"]
+    table = BEFORE + "\n| file | does |\n|---|---|\n"
+    assert ["".join(lines) for _, _, lines in readme.bits(table, table + "".join(rows), fine=True)] == rows
+
+
 def test_a_readme_change_too_small_to_go_round_is_said_not_made_up():
     parts = [part("alpha.py"), part("beta.py")]
     notes = share(parts, after=BEFORE + "\nNow with beta.\n")
