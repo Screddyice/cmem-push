@@ -64,7 +64,8 @@ Also in `cmem_push/paths.py`, for the size gate and the `gates.patterns` rules:
 - `paths.diff(repo, base, head)` is the diff byte for byte, the same on every machine.
 - `paths.added_lines(diff)` lists every added line with its file and line number, and
   `paths.pattern_hits(diff, patterns)` reports each added line a `gates.patterns` regex does not
-  allow. Removed and unchanged lines never count.
+  allow. Removed and unchanged lines never count. A pattern that matches an empty line is a config
+  error (exit 2), because it would flag every added line.
 - `paths.measure(repo, base, head, exclude)` gives the bytes and file count of the diff a reviewer
   reads, and `size_gate` compares them with `limits.diff_bytes` and `limits.files`. Pass the merge
   base as `base` to measure a branch the way its pull request shows it.

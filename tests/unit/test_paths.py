@@ -295,6 +295,15 @@ def test_a_broken_pattern_entry_is_a_config_error(entry):
     assert caught.value.exit_code == 2 and "gates.patterns" in str(caught.value)
 
 
+@pytest.mark.parametrize("pattern", ["x*", "", "^", r"\s*$", "(?:TODO)?", "a|"])
+def test_a_pattern_that_matches_an_empty_line_is_a_config_error(pattern):
+    with pytest.raises(CmemError) as caught:  # it would flag every added line
+        paths.pattern_hits(DIFF, [{"name": "too wide", "pattern": pattern}])
+    assert caught.value.exit_code == 2 and "gates.patterns" in str(caught.value)
+    if pattern:
+        assert "too wide" in str(caught.value) and "empty line" in str(caught.value)
+
+
 def _wc(repo, base, head, *names):
     """What the size rule says to run: git diff --no-ext-diff --unified=3 BASE HEAD | wc -c."""
     done = subprocess.run(["git", "diff", "--no-ext-diff", "--unified=3", base, head, "--", *names],

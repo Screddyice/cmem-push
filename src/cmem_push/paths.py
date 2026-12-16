@@ -227,6 +227,7 @@ def pattern_hits(diff_text: str, patterns) -> list[dict]:
     """gates.patterns: each {"name", "pattern", "paths"} is a regex that may not appear in an added line.
 
     "paths" (optional globs) limits the rule to those files. A hit is {"name", "path", "line", "text"}.
+    A pattern that matches an empty line is a config error: it would flag every added line.
     """
     rules = []
     for entry in patterns or []:
@@ -237,6 +238,9 @@ def pattern_hits(diff_text: str, patterns) -> list[dict]:
             regex = re.compile(entry["pattern"])
         except re.error as exc:
             raise _config(f'gates.patterns: "{entry["name"]}" is not a valid regex: {exc}') from None
+        if regex.search(""):
+            raise _config(f'gates.patterns: "{entry["name"]}" matches an empty line, so it would flag every '
+                          "added line")
         rules.append((entry["name"], regex, _globs(entry.get("paths") or [], "gates.patterns paths")))
     return [{"name": name, "path": path, "line": number, "text": text}
             for path, number, text in (added_lines(diff_text) if rules else [])
