@@ -1450,8 +1450,9 @@ review (pass mark 0.80)
   instead of a dollar figure.
 
 - A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
-  finding, and its last round scored at or over `review.threshold`. "Heads to pass" counts the commits
-  a PR needed before one passed.
+  finding that blocked, and its last round scored at or over `review.threshold`. As in `review`, a
+  disputed finding (`dismissed`, note `disputed:`) does not block, here or in "later rounds".
+  "Heads to pass" counts the commits a PR needed before one passed.
 - "Later rounds" are rounds two and up on one head: how often one raised the head's first blocking
   finding, and how often the head's result after them differs from its result after round one.
 - A reviewer's timeouts are its review rows whose error says so, or its entries in the `timed_out`
@@ -1615,15 +1616,16 @@ utility = catch rate - false_alarm_weight x false-alarm rate - seconds_weight x 
   reviewer cannot look good by failing on the hard cases. The false-alarm rate is over the clean cases
   it answered. Both are smoothed as (hits + 1) / (cases + 2).
 - Median seconds and the error rate use the eval answers and the live reviews together.
-- A reviewer needs `policy.min_cases` (16) cases to be ranked. One whose error rate is over
-  `policy.max_error_rate` (0.30) is not ranked.
+- A reviewer needs `policy.min_cases` (16) cases to be ranked, with at least one defect case and one
+  answered clean case. A rate with no case under it is `null`, not 0.5, and the reviewer is `not enough
+  data`. One whose error rate is over `policy.max_error_rate` (0.30) is not ranked.
 
 `rank` returns `None` when fewer than two of the reviewers can be ranked, and the caller keeps the
 order it had. Otherwise `order` holds every reviewer it was given: the ranked ones by utility, then the
 ones with too little data in the order they came, then the ones over the error limit. No reviewer is
 dropped, so `review` never ends up with fewer reviewers than it started with. `detail` gives each
 reviewer's numbers and its status: `ranked`, `not enough data` (with the cases it has and the cases it
-needs) or `error rate over the limit`.
+needs, and in `why` what is short) or `error rate over the limit`.
 
 ## Records
 

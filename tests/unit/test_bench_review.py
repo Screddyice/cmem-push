@@ -32,6 +32,21 @@ def test_a_blocking_finding_fails_a_head_whatever_the_score_and_a_round_counts_i
                                         "heads_to_pass": {"passed": 0, "median": None, "max": None, "not_passed": 0}}
 
 
+def test_a_disputed_blocking_finding_does_not_block_a_head_as_review_decided_it():
+    disputed = {"severity": "blocking", "outcome": "dismissed", "note": "disputed: the test written for it passes"}
+    later = {"severity": "blocking", "outcome": "dismissed", "note": "a person dismissed it after the review"}
+    rows = [review(1, "s1", 1, blocking=1, score=0.6), review(1, "s1", 2, "codex", score=0.9),  # passed in round 2
+            review(2, "t1", 1, blocking=1, score=0.9),                                       # passed in round 1
+            review(3, "u1", 1, blocking=1, score=0.9),                                       # failed: it blocked then
+            review(4, "v1", 1, score=0.6), review(4, "v1", 2, "codex", blocking=1, score=0.9)]  # passed in round 2
+    for row, finding in ((rows[0], disputed), (rows[2], disputed), (rows[3], later), (rows[5], disputed)):
+        row["findings"] = [finding]
+    assert benchreview.prs(rows, 0.8)["heads_to_pass"] == {"passed": 3, "median": 1, "max": 1, "not_passed": 1}
+    assert benchreview.later_rounds(rows, 0.8) == {"heads": 2, "rounds": 2, "new_blocking": 0, "changed_decision": 2,
+                                                   "seconds": 60.0}
+    assert benchreview.round_payoff(rows, 0.8)[2]["new_blocking"] == 0
+
+
 def test_later_rounds_say_what_they_found_and_whether_they_changed_the_decision():
     rows = [review(1, "s1", 1, score=0.6), review(1, "s1", 2, "codex", score=0.9, seconds=50.0),        # flipped to a pass
             review(2, "t1", 1, score=0.6), review(2, "t1", 2, "codex", blocking=2, score=0.1, seconds=70.0),  # new blocking
