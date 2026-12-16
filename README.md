@@ -1187,11 +1187,14 @@ verdict from `triage.verdicts`, gives its evidence, lists the gaps when work is 
 the PR it overlaps. JEV then answers one choice over the same verdicts from the facts and that
 evidence. JEV agreeing with confidence at or above `review.threshold` settles it. Otherwise the
 next reviewer looks, up to `review.max_rounds`. Still unsettled means no verdict: both opinions
-are kept, and nothing is closed on it.
+are kept, and nothing is closed on it. A reviewer that says the PR can land and also lists something
+that must change first settles nothing, even when JEV agrees: the next reviewer looks. A finding it
+labels `[minor]` does not hold the PR back and is printed as a note; one with no label counts as a gap.
 
 Two cases ask no model. A PR that touches a `paths.protected` path without an owner's sign-off
 gets `triage.protected_verdict`. A PR whose diff or description matches a secret pattern is sent
-nowhere and stays without a verdict until its author removes it.
+nowhere and stays without a verdict until its author removes it. All of both is checked, also the
+part past what a reviewer is shown.
 
 ### resolve
 

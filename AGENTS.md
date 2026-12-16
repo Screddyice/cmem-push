@@ -585,7 +585,10 @@ size at which reviewers still answered at least nine times in ten.
    numbered gap list when the verdict asks for more work, and the PR it overlaps if any. JEV then
    answers one `choice` over the same verdicts from that evidence. JEV agreeing with confidence at
    or above the threshold settles it. Otherwise a second reviewer on a different model looks, up
-   to `review.max_rounds`. Still unsettled: the PR is recorded `blocked` with both opinions.
+   to `review.max_rounds`. A `land` verdict with a gap in its list contradicts itself and settles
+   nothing, whatever JEV says; only a finding labelled `[minor]` is not a gap there. The whole diff
+   and description are checked for a secret before either is cut to fit.
+   Still unsettled: the PR is recorded `blocked` with both opinions.
    Nothing is ever closed on an unsettled verdict.
 5. Record one `pr_actions` row per PR (action `triaged`, verdict, confidence, head SHA) and print
    the table: number, author, verdict, confidence, one-line reason, may edit, mergeable, CI.
