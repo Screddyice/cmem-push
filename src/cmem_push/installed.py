@@ -48,7 +48,10 @@ def launcher_text(checkout: Path, channel: str) -> str:
     """A shell script that runs the channel's code with the python that installed it.
 
     -P keeps the folder it is run from off the import path, so a cmem_push or json.py in a repo
-    under review is never loaded in place of the real one.
+    under review is never loaded in place of the real one. PYTHONDONTWRITEBYTECODE keeps python,
+    and every command the tool starts, from writing its cache into the checkout: uninstall keeps a
+    checkout that holds a file git does not know, and must not take the tool's own cache for
+    someone's work.
     """
     if not sys.executable:
         raise CmemError("cannot tell which python is running, so no launcher can be written")
@@ -56,7 +59,8 @@ def launcher_text(checkout: Path, channel: str) -> str:
             f"# cmem-push, {channel} channel. Written by `cmem-push install`: run that again to update it, or\n"
             "# with --uninstall to remove it. A copy someone edited is left alone from then on.\n"
             f"PYTHONPATH={shlex.quote(str(checkout / 'src'))}${{PYTHONPATH:+:$PYTHONPATH}}\n"
-            "export PYTHONPATH\n"
+            "PYTHONDONTWRITEBYTECODE=1\n"
+            "export PYTHONPATH PYTHONDONTWRITEBYTECODE\n"
             f'exec {shlex.quote(sys.executable)} -P -m cmem_push "$@"\n')
 
 

@@ -54,10 +54,14 @@ def test_the_installed_launcher_runs_the_channel_and_uninstall_takes_it_away(run
     (trap / "cmem_push").mkdir(parents=True)
     (trap / "cmem_push" / "__init__.py").write_text("raise SystemExit('loaded the wrong cmem_push')\n")
     (trap / "json.py").write_text("raise SystemExit('loaded the wrong json')\n")
-    env = {**os.environ, "PYTHONPATH": ""}
+    # The launcher is run as on a machine that lets python write its cache: it must still leave no file in
+    # its own checkout, or uninstall would take that cache for someone's work and keep the checkout.
+    env = {**{name: value for name, value in os.environ.items() if name != "PYTHONDONTWRITEBYTECODE"},
+           "PYTHONPATH": ""}
     ran = subprocess.run([str(launcher), "install", "--channel", "staging", "--dry-run", "--json"], cwd=trap,
                          env=env, capture_output=True, text=True, timeout=60)
     assert ran.returncode == 0, ran.stderr
+    assert not list((home / "channels" / "staging").rglob("__pycache__")), "the launcher wrote into its checkout"
     assert json.loads(ran.stdout)["actions"] == [] and "up to date" in ran.stderr
     with sqlite3.connect(home / "staging" / "ledger.db") as db:  # the launcher's runs go to its own channel's ledger
         assert db.execute("SELECT command, outcome FROM runs").fetchall() == [("install", "ok")]
