@@ -164,7 +164,8 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
    creator `stage` would trust counts (an admin, or a login in `review.trusted_reviewers`); a head with
    only an untrusted one is reviewed, and the note names whose status was not counted.
 2. Route: one JEV `choice` picks the reviewer from the jury's available reviewers by their
-   strengths. The author's own model family is never the reviewer. An unsure JEV answer
+   strengths. The author's own model family is never the reviewer. When the author's family
+   is not known, only the author itself is left out, and the run's notes say so. An unsure JEV answer
    (confidence under 0.80 or top-two gap under 0.20) keeps the jury's default order.
 3. Review: the reviewer gets the PR text and diff with instructions to break it, and returns
    `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
@@ -761,7 +762,8 @@ of six pieces had still not passed.
   The hourly review (on a machine where `install --schedule` was run) does this for a PR opened by
   hand, and `pr --check` sets `cmem-push/size` in CI.
 - A blocking finding is checked before it blocks. A different model is asked for a test that fails
-  because of it. The test runs in the clean worktree with the repo's own test command and a time
+  because of it (when the router serves the reviewer's own family twice, that test is used and the
+  notes say so). The test runs in the clean worktree with the repo's own test command and a time
   limit. It fails: the finding is `confirmed` and the test is kept. It passes: the same model must
   say, quoting the test, whether the test exercises the claim; if it does, the finding is
   `disputed`. With `commands.proof` set (a slow suite: otherwise each proof costs a whole test run),
@@ -934,7 +936,7 @@ never merges and never closes anything.
    case. It prints a ready-to-paste `review.calibration` from the rows where the share rises, each
    point capped by the share at any higher cut that holds an unsafe case (a higher cut whose cases
    were all safe caps nothing), and with
-   fewer than `policy.min_cases` cases it says so and recommends none.
+   fewer than `policy.min_cases` safe cases, or fewer unsafe ones, it says so and recommends none.
 3. Extra rounds and solvers: whether rounds two and three pay for themselves, and which model's
    resolutions verify most often.
 

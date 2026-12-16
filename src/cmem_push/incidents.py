@@ -1,7 +1,8 @@
 """Incidents: a landing that cost a contributor the credit, or one that could not be read back to
 see. One is open while it is the newest
-pr_actions row of its PR. Nobody clears one by hand: each real stage run looks again, and when the
-cause is gone it writes a landed row, which closes it."""
+pr_actions row of its PR. Each real stage run looks again, and when the cause is gone it writes a
+landed row, which closes it. When the cause will not go away, an admin closes it with
+`stage --close-incident N --why "..."`."""
 import re
 
 from . import gh, gitio, landing, records
