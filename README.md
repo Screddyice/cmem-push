@@ -43,6 +43,19 @@ _Not built yet._
 
 _Not built yet._
 
+## Path rules
+
+`cmem_push/paths.py` decides which changed files a rule is about. The commands that use it (`pr`,
+`review`, `stage`, `triage`) are not built yet; today it is a library with tests.
+
+- Globs start at the repo root. `*` and `?` stay inside one folder name, `**` is any number of
+  folders, and `dist/` or `dist/**` is everything under `dist`. `README.md` means the one at the
+  root; write `**/README.md` for all of them.
+- `paths.groups(names, generated, forbidden, protected, flagged)` says which changed files fall under
+  which `paths` rule, with each rule's `why` (and `owners` for protected files).
+- `readme_gate`, `forbidden_gate` and `protected_gate` each return a list of failures in plain words
+  that name the rule, or an empty list when the change passes.
+
 ## Configuration
 
 A repo needs no config to start. `cmem-push` reads `.cmem-push.json` from the repo root when it is

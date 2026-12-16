@@ -1,0 +1,122 @@
+import pytest
+
+from cmem_push import CmemError, paths
+
+
+@pytest.mark.parametrize("path, glob, wanted", [
+    ("README.md", "README.md", True),
+    ("docs/README.md", "README.md", False),           # a glob starts at the repo root
+    ("docs/README.md", "**/README.md", True),
+    ("README.md", "**/README.md", True),              # ** is any number of folders, none included
+    ("a/b/c/x.py", "a/**/x.py", True),
+    ("a/x.py", "a/**/x.py", True),
+    ("ab/x.py", "a/**/x.py", False),
+    ("src/x.py", "src/*.py", True),
+    ("src/sub/x.py", "src/*.py", False),              # * stops at a slash
+    ("src/sub/x.py", "src/*/x.py", True),
+    ("src/a/b/x.py", "src/*/x.py", False),
+    ("dist/a/b.js", "dist/", True),                   # a trailing slash is everything under the folder
+    ("dist/a/b.js", "dist/**", True),
+    ("dist", "dist/**", False),
+    ("distant/a.js", "dist/", False),
+    ("dist/a.js", "dist", False),                     # a bare name is one file, not a folder
+    ("anything/at/all", "**", True),
+    ("a/b.lock", "**/*.lock", True),
+    ("a/b.lock", "*.lock", False),
+    ("x.py", "?.py", True),
+    ("xy.py", "?.py", False),
+    ("a/b", "a?b", False),                            # ? is not a slash either
+    ("v1.txt", "v[0-9].txt", True),
+    ("va.txt", "v[!0-9].txt", True),
+    ("v1.txt", "v[!0-9].txt", False),
+    ("a/b", "a[!x]b", False),                         # nor is "anything but x"
+    ("a[1].txt", "a[1].txt", False),
+    ("a[.txt", "a[.txt", True),                       # a [ that never closes is itself
+    ("a+b(1).txt", "a+b(1).txt", True),               # regex characters are plain text
+    ("ab.txt", "a+b(1).txt", False),
+    ("src/x.py", "./src/x.py", True),
+    ("src/x.py", "/src/x.py", True),
+    ("./src/x.py", "src/x.py", True),
+    ("src/x.PY", "src/x.py", False),                  # case counts
+    ("a/b/c", "a/**b/c", True),                       # ** inside a name is a plain *
+    ("a/x/b/c", "a/**b/c", False),
+    ("a/b/c/d", "a/**/**/d", True),
+    ("src/a\nb.py", "src/*.py", True),                # a newline in a name does not end the match
+])
+def test_matches_one_glob(path, glob, wanted):
+    assert paths.matches(path, [glob]) is wanted
+
+
+def test_matches_any_glob_in_the_list_and_none_in_an_empty_list():
+    assert paths.matches("b.txt", ["a.txt", "b.txt"])
+    assert not paths.matches("b.txt", [])
+
+
+@pytest.mark.parametrize("bad", ["", "   ", None, 7, "/", "./", "[z-a]"])
+def test_a_glob_that_is_empty_or_not_text_is_a_config_error(bad):
+    with pytest.raises(CmemError) as caught:
+        paths.matches("a.txt", [bad])
+    assert caught.value.exit_code == 2
+
+
+def test_a_single_string_instead_of_a_list_of_globs_is_a_config_error():
+    with pytest.raises(CmemError) as caught:
+        paths.matches("abc", "abc")  # would otherwise be read as the globs "a", "b" and "c"
+    assert caught.value.exit_code == 2
+
+
+NAMES = ["dist/app.js", "src/app.py", "LICENSE", "onboarding/intro.md", "src/cloud/sync.py"]
+
+
+def test_groups_keep_why_and_owners_per_entry():
+    found = paths.groups(
+        NAMES, generated=["dist/"], forbidden=[{"glob": "LICENSE", "why": "legal text"}],
+        protected=[{"glob": "onboarding/**", "why": "owner's voice", "owners": ["ada"]}],
+        flagged=[{"glob": "src/cloud/**", "why": "hosted boundary"}, {"glob": "src/**", "why": "core"}])
+    assert found["generated"] == [{"path": "dist/app.js", "glob": "dist/", "why": ""}]
+    assert found["forbidden"] == [{"path": "LICENSE", "glob": "LICENSE", "why": "legal text"}]
+    assert found["protected"] == [{"path": "onboarding/intro.md", "glob": "onboarding/**",
+                                   "why": "owner's voice", "owners": ["ada"]}]
+    assert [(hit["path"], hit["why"]) for hit in found["flagged"]] == [
+        ("src/app.py", "core"), ("src/cloud/sync.py", "hosted boundary"), ("src/cloud/sync.py", "core")]
+
+
+def test_groups_with_no_rules_are_all_empty():
+    assert paths.groups(NAMES) == {"generated": [], "forbidden": [], "protected": [], "flagged": []}
+
+
+@pytest.mark.parametrize("entry", [{"why": "no glob"}, 5, {"glob": ""}, {"glob": "a", "owners": "ada"}])
+def test_a_broken_group_entry_is_a_config_error(entry):
+    with pytest.raises(CmemError) as caught:
+        paths.groups(NAMES, protected=[entry])
+    assert caught.value.exit_code == 2 and "paths.protected" in str(caught.value)
+
+
+def test_readme_gate():
+    assert paths.readme_gate(["src/a.py", "README.md"]) == []
+    assert paths.readme_gate(["src/a.py", "Readme.md"]) == []
+    assert paths.readme_gate(["src/a.py"], required=False) == []
+    assert paths.readme_gate([]) == []  # nothing changed, nothing to describe
+    failures = paths.readme_gate(["src/a.py", "docs/README.md"])
+    assert len(failures) == 1 and "gates.readme" in failures[0]
+
+
+def test_forbidden_gate_names_the_rule_the_file_and_the_reason():
+    failures = paths.forbidden_gate(NAMES, forbidden=[{"glob": "LICENSE", "why": "legal text"}],
+                                    generated=["dist/"])
+    assert len(failures) == 2
+    assert "paths.forbidden" in failures[0] and "LICENSE" in failures[0] and "legal text" in failures[0]
+    assert "paths.generated" in failures[1] and "dist/app.js" in failures[1]
+    assert paths.forbidden_gate(["src/app.py"], forbidden=[{"glob": "LICENSE", "why": "x"}]) == []
+
+
+def test_protected_gate_lets_an_owner_or_an_approved_pr_through():
+    rules = [{"glob": "onboarding/**", "why": "owner's voice", "owners": ["Ada"]}]
+    assert paths.protected_gate(NAMES, rules, author="ada", approved=False) == []  # logins ignore case
+    assert paths.protected_gate(NAMES, rules, author="bob", approved=True) == []
+    assert paths.protected_gate(["src/app.py"], rules, author="bob", approved=False) == []
+    failures = paths.protected_gate(NAMES, rules, author="bob", approved=False)
+    assert len(failures) == 1
+    for word in ("paths.protected", "onboarding/intro.md", "bob", "Ada", "owner's voice"):
+        assert word in failures[0]
+    assert paths.protected_gate(NAMES, rules, author=None, approved=False)  # an unknown author owns nothing
