@@ -108,6 +108,9 @@ with what was typed after it; asking for `--help` adds none.
 not signed in, or a command file cannot load. Each tool it asks gets 30 seconds; one that hangs is
 reported as a failed call.
 
+`cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
+`pr` runs that ended ok count), and the last `stage` and `promote`.
+
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
