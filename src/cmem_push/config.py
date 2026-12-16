@@ -11,6 +11,9 @@ from . import CmemError, gh, gitio
 
 FILE = ".cmem-push.json"
 CHANNELS = ("dev", "staging", "production")
+# A branch name as git accepts it: no leading dash, no revision syntax (.. ~ ^ : @{), no glob or space.
+_BRANCH = re.compile(r"^(?!-)(?!.*(?:\.\.|@\{|//))[^\s~^:?*\[\\]+(?<![./])$")
+
 DEFAULTS = {
     "base": "",
     "production": "main",
@@ -78,8 +81,8 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: must be a JSON object")
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
     cfg.repo = root  # an attribute, not a key: the settings stay JSON and a key in the file cannot replace it
-    for key in ("base", "production"):  # these become git arguments, so they must not read as options
-        if cfg[key].startswith("-") or re.search(r"\s", cfg[key]) or not (cfg[key] or key == "base"):
+    for key in ("base", "production"):  # these become git arguments: a branch name, not an option or a revision
+        if not (_BRANCH.match(cfg[key]) or (key == "base" and cfg[key] == "")):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
     if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
         raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
@@ -100,7 +103,10 @@ def _detect_base(root: Path, production: str) -> str:
 
 
 def _read(path: Path) -> str:
-    return path.read_text(errors="replace") if path.is_file() else ""
+    try:
+        return path.read_text(errors="replace") if path.is_file() else ""
+    except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
+        raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
 
 
 def _npm(root: Path) -> dict[str, str]:
@@ -163,7 +169,9 @@ def _path(variable: str, default: str) -> Path:
 def devin_bin() -> str | None:
     """CMEM_PUSH_DEVIN (a path, or a name on the PATH), else devin on the PATH. None when there is none."""
     name = os.environ.get("CMEM_PUSH_DEVIN")
-    return shutil.which(name or "devin") or name or None
+    if name and (os.sep in name or name.startswith("~")):
+        return str(Path(name).expanduser())  # a path is returned as given: doctor says whether it runs
+    return shutil.which(name or "devin")
 
 
 def jev_launcher() -> Path:
@@ -180,6 +188,7 @@ def jury_python() -> Path | None:
         return _path("CMEM_PUSH_JURY_PYTHON", "")
     try:
         llmjury = json.loads(_path("", "~/.config/llmjury/local-council.json").read_text())["llmjury"]
-        return Path(llmjury).expanduser().parent / "python"
+        beside = Path(llmjury).expanduser()
+        return beside.parent / "python" if beside.is_absolute() else None  # a bare name has no folder to look in
     except (OSError, ValueError, KeyError, TypeError):
         return None

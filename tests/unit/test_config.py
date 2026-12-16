@@ -58,6 +58,11 @@ def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
     ({"deploy": {"smoke": {"staging": []}}}, '"deploy.smoke.staging" must be a string'),
     ({"base": "--output=/tmp/x"}, '"base" must be a branch name'),
     ({"base": "two words"}, '"base" must be a branch name'),
+    ({"base": "HEAD~1"}, '"base" must be a branch name'),
+    ({"base": "a..b"}, '"base" must be a branch name'),
+    ({"base": "@{u}"}, '"base" must be a branch name'),
+    ({"production": "main:staging"}, '"production" must be a branch name'),
+    ({"production": "main^"}, '"production" must be a branch name'),
     ({"production": ""}, '"production" must be a branch name'),
     ({"review": {"threshold": 0}}, '"review.threshold" must be above 0 and at most 1'),
     ({"review": {"threshold": -1}}, '"review.threshold" must be above 0 and at most 1'),
@@ -313,3 +318,33 @@ def test_jury_python_is_the_one_beside_llmjury_in_the_jurys_own_config(sandbox, 
     assert config.jury_python() == sandbox / "venvs/jury/bin/python"
     monkeypatch.setenv("CMEM_PUSH_JURY_PYTHON", "~/other/python")
     assert config.jury_python() == sandbox / "other/python"
+
+
+def test_branch_names_with_slashes_dots_and_dashes_are_accepted(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": "release/1.2-next", "production": "main"}))
+    assert config.load(git_repo.path)["base"] == "release/1.2-next"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_a_makefile_that_cannot_be_read_is_a_config_error_naming_it(git_repo):
+    makefile = git_repo.path / "Makefile"
+    makefile.write_text("test:\n\tpytest\n")
+    makefile.chmod(0)
+    try:
+        with pytest.raises(config.ConfigError) as caught:
+            config.load(git_repo.path)
+    finally:
+        makefile.chmod(0o644)
+    assert "Makefile" in str(caught.value) and caught.value.exit_code == 2
+
+
+def test_jury_python_is_none_when_the_jury_config_names_no_folder(sandbox):
+    council = sandbox / ".config" / "llmjury" / "local-council.json"
+    council.parent.mkdir(parents=True, exist_ok=True)
+    council.write_text(json.dumps({"llmjury": "llmjury"}))
+    assert config.jury_python() is None
+
+
+def test_a_devin_override_that_is_a_bare_name_not_on_the_path_is_none(monkeypatch):
+    monkeypatch.setenv("CMEM_PUSH_DEVIN", "no-such-devin-binary")
+    assert config.devin_bin() is None

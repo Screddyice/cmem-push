@@ -233,3 +233,21 @@ def test_pages_separated_by_newlines_are_joined_too(fake_gh):
 def test_a_comment_from_a_deleted_account_or_without_a_body_is_kept(fake_gh):
     fake_gh.rule(r"/comments", [{"id": 3, "user": None, "body": None, "created_at": "t"}])
     assert gh.pr_comments(SLUG, 9) == [{"id": 3, "author": "", "body": "", "created_at": "t"}]
+
+
+def test_pr_create_that_prints_no_url_is_a_failed_call(fake_gh):
+    fake_gh.rule(r"^pr create ", "\n")
+    with pytest.raises(gh.GhError) as caught:
+        gh.pr_create(SLUG, "staging", "feat", "Add a thing", "what and why")
+    assert "URL" in str(caught.value)
+
+
+def test_an_answer_in_an_unexpected_shape_is_a_gh_error_not_a_crash(fake_gh):
+    fake_gh.rule(r"/check-runs", {"message": "Not Found"})
+    fake_gh.rule(r"/statuses", [{"id": 1}])
+    fake_gh.rule(r"/permission", {"message": "Not Found"})
+    for call in (lambda: gh.check_runs(SLUG, "abc"), lambda: gh.statuses(SLUG, "abc"),
+                 lambda: gh.permission(SLUG, "octo")):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "unexpected" in str(caught.value)

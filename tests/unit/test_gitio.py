@@ -269,3 +269,28 @@ def test_a_lease_on_another_branch_than_the_one_pushed_is_refused(git_repo):
     assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == old
     gitio.push(repo, f"{sha}:refs/heads/main", lease=f"refs/heads/main:{old}")
     assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
+
+
+def test_a_repo_git_cannot_read_is_not_a_detached_head_or_a_missing_origin(git_repo):
+    """A git that fails says nothing about the branch or the remote: both raise, exit 3."""
+    (git_repo.path / ".git" / "config").write_text("[broken\n")
+    for call in (lambda: gitio.branch(git_repo.path), lambda: gitio.origin_slug(git_repo.path)):
+        with pytest.raises(gitio.GitError) as caught:
+            call()
+        assert caught.value.exit_code == 3 and "bad config" in str(caught.value)
+
+
+def test_git_missing_is_not_a_detached_head_or_a_missing_origin(git_repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    for call in (lambda: gitio.branch(git_repo.path), lambda: gitio.origin_slug(git_repo.path)):
+        with pytest.raises(gitio.GitError) as caught:
+            call()
+        assert str(caught.value) == "git not found" and caught.value.exit_code == 3
+
+
+@pytest.mark.parametrize("refspec", ["main:--output=leak.txt", "main:-x"])
+def test_push_refuses_a_target_git_could_read_as_an_option(git_repo, refspec):
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(git_repo.path, refspec)
+    assert "option" in str(caught.value)
+    assert refspec.partition(":")[2] not in git_repo.git("ls-remote", "origin")

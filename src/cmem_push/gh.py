@@ -2,6 +2,7 @@
 
 Repos are named by slug ("owner/name"), so no call depends on the current directory.
 """
+import contextlib
 import json
 import os
 
@@ -37,6 +38,15 @@ def run(args, input=None) -> str:
         raise GhError(f"gh {shown} failed ({result.code}): {result.err.strip()}", code=result.code,
                       stderr=result.err)
     return result.out
+
+
+@contextlib.contextmanager
+def _shape(what):
+    """gh answered with JSON, but not the JSON this call reads: that is a failed call, not a crash."""
+    try:
+        yield
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise GhError(f"gh gave an unexpected answer for {what}: {type(exc).__name__} {exc}") from None
 
 
 def _json(text: str):
@@ -101,7 +111,10 @@ def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[
 def pr_create(slug, base, head, title, body, draft=False) -> str:
     """Open a PR and return its URL."""
     args = ["pr", "create", "--repo", slug, "--base", base, "--head", head, "--title", title, "--body-file", "-"]
-    return run(args + (["--draft"] if draft else []), input=body).strip()
+    url = run(args + (["--draft"] if draft else []), input=body).strip()
+    if not url.startswith("http"):  # gh exits 0 and prints the URL: nothing printed is not a PR
+        raise GhError("gh printed no URL after opening the PR, so no PR is known to exist")
+    return url
 
 
 def pr_edit(slug, number, title=None, body=None) -> None:
@@ -140,15 +153,18 @@ def pr_mergeable(slug, number) -> str:
 def check_runs(slug, sha) -> list[dict]:
     """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
     pages = api(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", paginate=True)
-    runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
-    return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
+    with _shape("check runs"):
+        runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
+        return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
 
 
 def statuses(slug, sha) -> list[dict]:
     """Commit statuses for sha, newest first, each with the login that created it."""
-    return [{"context": s["context"], "state": s["state"], "description": s.get("description") or "",
-             "creator": (s.get("creator") or {}).get("login", ""), "created_at": s.get("created_at", "")}
-            for s in api(f"repos/{slug}/commits/{sha}/statuses?per_page=100", paginate=True)]
+    found = api(f"repos/{slug}/commits/{sha}/statuses?per_page=100", paginate=True)
+    with _shape("commit statuses"):
+        return [{"context": s["context"], "state": s["state"], "description": s.get("description") or "",
+                 "creator": (s.get("creator") or {}).get("login", ""), "created_at": s.get("created_at", "")}
+                for s in found]
 
 
 def set_status(slug, sha, context, state, description="") -> None:
@@ -160,4 +176,6 @@ def set_status(slug, sha, context, state, description="") -> None:
 
 def permission(slug, login) -> str:
     """admin, write, read or none."""
-    return api(f"repos/{slug}/collaborators/{login}/permission")["permission"]
+    found = api(f"repos/{slug}/collaborators/{login}/permission")
+    with _shape("the permission"):
+        return found["permission"]

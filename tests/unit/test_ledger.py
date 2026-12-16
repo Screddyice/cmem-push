@@ -162,3 +162,13 @@ def test_a_ledger_that_cannot_be_read_is_an_error_not_an_empty_history(tmp_path)
         assert "cannot read the ledger" in str(caught.value) and caught.value.exit_code == 3
     with pytest.raises(ledger.LedgerError):
         ledger.record_run("pr", "acme/widget", "feat", "a2", "2026-01-01T00:00:00+00:00", 1, "ok", db=db)
+
+
+def test_a_run_whose_detail_is_damaged_is_a_ledger_error_not_a_crash(tmp_path):
+    db = tmp_path / "ledger.db"
+    ledger.record_run("pr", "acme/widget", "feat", "a1", "2026-01-01T00:00:00+00:00", 1, "ok", db=db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE runs SET detail_json = '{'")
+    with pytest.raises(ledger.LedgerError) as caught:
+        ledger.recent_runs(db=db)
+    assert caught.value.exit_code == 3 and "detail" in str(caught.value)

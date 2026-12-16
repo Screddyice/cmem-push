@@ -51,16 +51,25 @@ def parse_slug(url: str) -> str | None:
     return f"{found[1]}/{found[2]}" if found else None
 
 
+def _answer(result, what) -> str:
+    """stdout of a git question whose exit 1 means "no": anything else that failed is an error, not a no."""
+    if result.missing:
+        raise GitError("git not found")
+    if result.code not in (0, 1):
+        raise GitError(f"cannot read {what}: {result.err.strip()}")
+    return result.out.strip() if result.ok else ""
+
+
 def origin_slug(repo) -> str:
-    slug = parse_slug(run(repo, "config", "--get", "remote.origin.url").out)
+    slug = parse_slug(_answer(run(repo, "config", "--get", "remote.origin.url"), "the origin remote"))
     if not slug:
         raise GitError(f"no origin remote with an owner/name URL in {repo}", exit_code=2)
     return slug
 
 
 def branch(repo) -> str | None:
-    """The current branch, or None on a detached HEAD."""
-    return run(repo, "symbolic-ref", "--short", "-q", "HEAD").out.strip() or None
+    """The current branch, or None on a detached HEAD. A git that failed is an error, never "detached"."""
+    return _answer(run(repo, "symbolic-ref", "--short", "-q", "HEAD"), "the current branch") or None
 
 
 def head_sha(repo, ref="HEAD") -> str:
@@ -131,8 +140,8 @@ def push(repo, refspec, remote="origin", lease=None) -> None:
     replace history, so the source must contain sha or nothing is pushed. git checks a lease only on
     the branch it names, so that must be the branch being pushed to.
     """
-    _plain(remote, refspec)
     source, _, target = refspec.partition(":")
+    _plain(remote, source, target)
     if not source or source.startswith("+"):
         raise GitError(f"refusing to push {refspec!r}: it would delete or overwrite a branch")
     options = []

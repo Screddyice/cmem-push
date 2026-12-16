@@ -106,8 +106,11 @@ def recent_runs(limit=20, command=None, repo=None, outcome=None, db=None) -> lis
                                 (*wanted.values(), limit)).fetchall()
         except sqlite3.Error as exc:
             raise LedgerError(f"cannot read the ledger: {exc}") from None
-    return [{**{k: row[k] for k in row.keys() if k != "detail_json"}, "detail": json.loads(row["detail_json"])}
-            for row in rows]
+    try:
+        return [{**{k: row[k] for k in row.keys() if k != "detail_json"}, "detail": json.loads(row["detail_json"])}
+                for row in rows]
+    except (ValueError, TypeError) as exc:
+        raise LedgerError(f"cannot read the ledger: a run's detail is damaged ({exc})") from None
 
 
 def last(command, outcome=None, repo=None, db=None) -> dict | None:
