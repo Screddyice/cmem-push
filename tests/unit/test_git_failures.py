@@ -180,6 +180,16 @@ def test_a_command_stops_when_git_could_not_read_the_origin_or_the_commit(git_re
     assert ran(capsys, "pr", "--check", "--repo", git_repo.path)[0] == 3
 
 
+def test_a_head_whose_commit_is_missing_is_not_read_as_a_repo_with_no_commit(git_repo, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(pr, "run", lambda args: seen.update(sha=args.sha) or 0)
+    sha = git_repo.git("rev-parse", "HEAD")
+    (git_repo.path / ".git" / "objects" / sha[:2] / sha[2:]).unlink()
+    (git_repo.path / config.FILE).write_text('{"base": "main"}')
+    assert cli.main(["pr", "--check", "--repo", str(git_repo.path)]) == 0
+    assert seen == {"sha": sha}, "the command gets the id, and its own git calls then fail loudly"
+
+
 def test_init_does_not_guess_the_production_branch_or_the_tools_repo(git_repo, capsys, monkeypatch, break_git):
     monkeypatch.setattr(assets, "checkout", lambda: git_repo.path)
     break_git("symbolic-ref")
