@@ -54,9 +54,11 @@ def calibration(settings: dict, eval_rows) -> dict:
     """The review.calibration the eval answers support. eval_rows are one eval run's results; the scored
     ones (no error, a score) are the cases. For each raw cut, the cases scored at or over it and how many
     were safe, with the smoothed share (safe + 1) / (cases + 2); a cut with no case has no share. The
-    points are built from the rows with a share, each made no higher than any share at a higher cut and
-    rounded down to two places, so no point says more than its rows show; a point is kept where that
-    number changes. Fewer than policy.min_cases cases recommends none."""
+    points are built from the rows with a share, rounded down to two places. A point is made no higher
+    than the share at any higher cut whose cases include an unsafe one, so no point says more than the
+    scores above it show. A higher cut whose cases were all safe lowers nothing: its smaller share only
+    says there were fewer cases, and its point is the one under it. A point is kept where the number
+    rises. Fewer than policy.min_cases cases recommends none."""
     scored = [row for row in eval_rows if not row["error"] and row["score"] is not None]
     rows = []
     for cut in CUTS:
@@ -67,11 +69,16 @@ def calibration(settings: dict, eval_rows) -> dict:
     out = {"enough": len(scored) >= settings["min_cases"], "cases": len(scored), "needed": settings["min_cases"],
            "rows": rows, "recommended": None}
     if out["enough"]:
-        capped, low = [], 1.0
+        capped, low = [], 1.0  # low: the smallest share at this cut or over it among cuts that hold an unsafe case
         for row in reversed([row for row in rows if row["share"] is not None]):
-            low = min(low, row["share"])
-            capped.insert(0, [row["cut"], math.floor(low * 100) / 100])
-        out["recommended"] = [point for at, point in enumerate(capped) if not at or point[1] != capped[at - 1][1]] or None
+            if row["safe"] < row["cases"]:
+                low = min(low, row["share"])
+            capped.insert(0, [row["cut"], math.floor(min(low, row["share"]) * 100) / 100])
+        points = []
+        for cut, share in capped:
+            if not points or share > points[-1][1]:
+                points.append([cut, share])
+        out["recommended"] = points or None
     return out
 
 

@@ -1523,7 +1523,7 @@ calibration (eval run 2, 48 scored answers; a case is safe when it is clean or a
   0.35     16     16    0.94
   0.95     0      0     -, no case
   ready to paste: "calibration": [[0.05, 0.34], [0.35, 0.94]]
-  each point is no higher than any share at a higher cut, rounded down, so none says more than its rows show
+  each point is rounded down and is no higher than the share at any higher cut that holds an unsafe case; a higher cut whose cases were all safe lowers nothing
   configured review.calibration: none, so the raw score is what is compared
 
 recommended size limit: 20,000 bytes, the largest size at which at least 90% of the asks were answered
@@ -1551,8 +1551,11 @@ solvers: swe-2 verifies most often
   to 0.95: how many cases scored at or over it, how many of those were safe to merge (labelled clean,
   or a defect of severity minor), and the smoothed share (safe + 1) / (cases + 2). A cut with no case
   shows no share. The ready-to-paste `review.calibration` is built from the rows where the share
-  changes, each point lowered to the smallest share at any higher cut and rounded down, so no point
-  says more than its rows show and the list always passes the config check. With fewer than
+  rises, each point rounded down. A point is lowered to the share at any higher cut that holds an
+  unsafe case, so no point says more than the scores above it show. A higher cut whose cases were
+  all safe lowers nothing: its share is smaller only because it has fewer cases, and without this a
+  handful of safe cases at the top would keep every point under the pass mark. The list always
+  passes the config check. With fewer than
   `policy.min_cases` (16) scored answers it prints the table and says no calibration is recommended.
 - Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
