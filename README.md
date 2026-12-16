@@ -109,6 +109,9 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
   answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
   was run. The rules are data, so `tests/fakes/gh` itself never needs editing.
 
+The ledger schema changes only through a new numbered file in `src/cmem_push/migrations/`. A
+migration that already ran is never edited, and one that holds its own `COMMIT` is refused.
+
 Commands reach git and GitHub only through the wrappers in `src/cmem_push/`, and those refuse what a
 gate should never do by accident:
 
