@@ -104,6 +104,9 @@ with what was typed after it; asking for `--help` adds none.
 `cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is
 not signed in. Each tool it asks gets 30 seconds; one that hangs is reported as a failed call.
 
+`cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
+`pr` runs that ended ok count), and the last `stage` and `promote`.
+
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
@@ -116,6 +119,7 @@ Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing t
 ```sh
 python3 -m pip install pytest
 python3 -m pytest -q                 # everything
+python3 -m pytest -q tests/e2e       # only the end-to-end tests
 PYTHONPATH=src python3 -m cmem_push doctor
 ```
 
