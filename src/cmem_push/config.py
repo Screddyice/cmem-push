@@ -143,7 +143,7 @@ def load(repo) -> Config:
                               f'set "base" in {FILE}')
     given = data.get("commands", {})
     for name, command in cfg["commands"].items():
-        if isinstance(DEFAULTS["commands"].get(name), bool):  # baseline is a yes/no setting, not a command line
+        if name in ("baseline", "failures"):  # a yes/no setting and a pattern: neither is a command line to trim
             continue
         if not isinstance(command, str):  # a command the defaults do not name is still a command line
             raise ConfigError(f'{path}: "commands.{name}" must be a string')
@@ -193,6 +193,8 @@ def _check(cfg: Config, root: Path, bad) -> None:
     for at, entry in enumerate(cfg["gates"]["patterns"]):
         _regex(entry["pattern"], f"gates.patterns[{at}].pattern", bad)
     commands, database = cfg["commands"], cfg["database"]
+    if not commands["failures"].strip():  # only spaces is not a pattern
+        commands["failures"] = ""
     if commands["failures"]:
         _regex(commands["failures"], "commands.failures", bad)
     elif commands["baseline"]:  # nothing could tell which tests failed on the base
