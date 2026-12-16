@@ -46,7 +46,7 @@ def render(found: dict) -> str:
     if found["prs"]:
         lines.append(f"takes {', '.join(f'#{number}' for number in found['prs'])} to {production}" + (
             "" if found["overlap"] else "; no two of them touch the same file, so no combined review is needed"))
-    if found["combined"] and not found["refused"]:
+    if found["combined"]:
         lines.append(found["combined"])
     if found["would_run"]:
         lines.append("would also run: " + ", ".join(found["would_run"]))

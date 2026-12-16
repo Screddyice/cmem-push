@@ -53,7 +53,7 @@ def overlap(changed: dict, ignore=()) -> dict[str, list[int]]:
 
 
 def combined(slug, candidate: str, shared: dict, trust) -> tuple[list[str], str]:
-    """Why these pull requests may not go together yet, and what the status says. Each was reviewed alone, so
+    """Why these pull requests may not go together yet, and what the status says when they may. Each was reviewed alone, so
     when two changed the same file somebody has to have reviewed the sum: cmem-push/integration on the staging
     commit. What a success says names the known findings the release carries."""
     if not shared:
@@ -63,7 +63,7 @@ def combined(slug, candidate: str, shared: dict, trust) -> tuple[list[str], str]
     who = " and ".join(f"#{number}" for number in numbers) + (" both" if len(numbers) == 2 else " all")
     more = f" and {len(shared) - 1} more shared file{'s' * (len(shared) > 2)}" if len(shared) > 1 else ""
     return [f"{who} changed {path}{more}, so staging needs a combined review (cmem-push preflight --review): {reason}"
-            for reason in status["reasons"]], status["description"]
+            for reason in status["reasons"]], "" if status["reasons"] else status["description"]
 
 
 def issues(slug, numbers) -> list[dict]:
