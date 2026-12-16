@@ -47,7 +47,7 @@ def test_a_clean_pr_passes_and_the_status_comment_and_hosted_request_go_on_its_h
     assert run["detail"]["pulls"] == [{
         "repo": "acme/widget", "pr": 7, "sha": sha, "outcome": "pass", "score": 0.93, "reason": data["reason"],
         "diff_hash": data["diff_hash"], "blocking": False, "parked": "", "posted": True, "already": False, "split": [],
-        "carried_from": "", "repeat_of": "", "pieces": {}, "records": data["records"]}]
+        "carried_from": "", "repeat_of": "", "reviewed": True, "pieces": {}, "records": data["records"]}]
     assert [step["name"] for step in run["detail"]["steps"]] == [
         "pull request", "diff", "carry", "brief", "earlier findings", "route", "review", "publish"]
 
@@ -107,7 +107,8 @@ def test_no_answer_and_no_score_are_blocked_and_set_no_status(run_cli, scene, fa
     code, data, err = review(run_cli, scene)
     assert code == 3 and "JEV" in data["error"] and scene.statuses() == []
     assert ledger.last("review")["detail"]["jev_calls"] == 1
-    assert len(records.reviews("acme/widget", 7)) == 0
+    row, = records.reviews("acme/widget", 7)
+    assert (row["reviewer"], bool(row["error"])) == ("devin", True), "no review, only the reviewer that gave none"
 
 
 def test_the_pr_of_the_current_branch_is_reviewed_when_none_is_named(run_cli, scene, fake_jury, fake_jev):

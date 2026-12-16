@@ -68,11 +68,10 @@ def test_force_a_new_diff_and_a_higher_threshold_ask_again(run_cli, scene, fake_
 def test_only_a_review_of_this_same_change_is_remembered(sandbox):
     def ran(**more):
         pull = {"repo": "acme/widget", "pr": 7, "sha": "a" * 40, "outcome": "fail", "diff_hash": "1" * 16, "blocking": True,
-                "already": False, "split": [], "carried_from": "", **more}
+                "reviewed": True, **more}
         ledger.record_run("review", "acme/widget", "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "failed", {"pulls": [pull]})
     ran(outcome="pass", blocking=False)
-    for more in ({"already": True}, {"split": [8, 9]}, {"carried_from": "b" * 40}, {"pr": 8}, {"repo": "acme/other"},
-                 {"diff_hash": "2" * 16}):
+    for more in ({"reviewed": False}, {"pr": 8}, {"repo": "acme/other"}, {"diff_hash": "2" * 16}):
         ran(**more)
     ledger.record_run("review", "acme/widget", "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "ok",
                       {"pulls": [{"repo": "acme/widget", "pr": 7, "sha": "a" * 40, "outcome": "fail"}]})  # an older version
@@ -169,3 +168,20 @@ def test_a_dismissed_finding_a_changed_line_and_a_label_taken_off_each_bring_the
     scene.at(push=False)
     code, data, err = review(run_cli, scene)
     assert (data["repeat_of"], len(fake_jury.calls("ask_peer"))) == ("", 5), err
+
+
+def test_a_verdict_no_model_gave_is_worked_out_again_and_its_report_is_posted_once(run_cli, scene, fake_jury, fake_jev):
+    rules = scene.repo.path / ".cmem-push.json"
+    scene.head()
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/octo/permission", {"permission": "read"}, first=True)
+    rules.write_text(json.dumps({"paths": {"forbidden": [{"glob": "app.py", "why": "built by the release"}]}}))
+    models(fake_jury, fake_jev, APPROVE, 0.93)
+    for turn in range(2):
+        code, data, err = review(run_cli, scene, "--comment")
+        assert (code, data["outcome"], data["repeat_of"], len(scene.comments())) == (1, "fail", "", 1), err
+        assert ledger.recent_runs(1, command="review")[0]["detail"]["nothing_to_do"] is bool(turn)
+    assert fake_jury.calls() == []
+    rules.unlink()
+    code, data, err = review(run_cli, scene, "--comment")
+    assert (code, data["outcome"], len(fake_jury.calls("ask_peer"))) == (0, "pass", 1), "the rule is gone, so it is reviewed"
+    assert len(scene.comments()) == 2, err

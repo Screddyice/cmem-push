@@ -31,7 +31,7 @@ def earlier_heads(slug, number, sha, run) -> list[str]:
     except (gh.GhError, KeyError, TypeError, AttributeError):
         run.notes.append("could not read the pull request's force pushes from GitHub, so only the commits below this "
                          "head and heads in the ledger were checked for an earlier verdict")
-    reviewed = [row["sha"] for row in records.reviews(slug, number)]
+    reviewed = [row["sha"] for row in records.reviews(slug, number) if not row["error"]]
     heads = dict.fromkeys(head for head in [*reversed(pushed), *reversed(reviewed)] if head != sha)
     return list(heads)[:HEADS]
 

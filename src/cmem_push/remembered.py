@@ -2,7 +2,7 @@
 
     keep(args, result)                     one entry per pull request in the run row ("pulls")
     last(slug, number, diff_hash)          the newest verdict on this same change, or None
-    piece_passes(slug, number)             the pieces that passed before, with their scores
+    piece_passes(slug, number)             the pieces reviewed before, with their newest scores
 
 An entry is kept the moment the verdict is known, before anything is posted, so a run that could not
 post (GitHub down, a token that may not set a status) does not send the same head to a reviewer again.
@@ -19,10 +19,13 @@ def keep(args, result) -> dict:
              "score": result.score, "reason": result.reason, "diff_hash": result.diff_hash,
              "blocking": any(item.blocks for item in result.items), "parked": result.parked, "posted": False,
              "already": result.already, "split": result.split, "carried_from": result.carried_from,
-             "repeat_of": result.repeat_of, "pieces": result.piece_passes, "records": result.records}
+             "repeat_of": result.repeat_of, "reviewed": bool(result.rounds or result.again), "pieces": result.piece_passes, "records": result.records}
     if result.again:  # the same verdict, told again: what it says is what it said
-        entry.update({key: result.again[key] for key in ("blocking", "pieces", "records")})
+        entry.update({key: result.again[key] for key in ("blocking", "records")})  # no piece was looked at again
         entry["posted"] = result.again["posted"] and result.again["sha"] == result.sha
+    elif not result.rounds:  # no model gave it, so it is worked out on every run, but its report is posted once
+        entry["posted"] = any(pull.get("posted") for pull in _pulls(args.slug, result.number)
+                              if (pull.get("sha"), pull.get("reason")) == (result.sha, result.reason))
     args.detail.setdefault("pulls", []).append(entry)
     return entry
 
@@ -35,14 +38,15 @@ def _pulls(slug, number):
 
 
 def last(slug, number, diff_hash) -> dict | None:
-    """The newest verdict a review here gave this same change. A pass that was carried, a head that had
-    its status already and a pull request that was split are not reviews, so they are passed over."""
-    return next((pull for pull in _pulls(slug, number) if pull.get("diff_hash") == diff_hash and "blocking" in pull
-                 and not (pull["already"] or pull["split"] or pull["carried_from"])), None)
+    """The newest verdict a review here gave this same change. A pass that was carried, a head that had its
+    status already, a pull request that was split, and a diff that was refused before any model was asked
+    (a secret, a forbidden path) are not reviews, so they are passed over."""
+    return next((pull for pull in _pulls(slug, number) if pull.get("diff_hash") == diff_hash and pull.get("reviewed")),
+                None)
 
 
 def piece_passes(slug, number) -> dict:
-    """Piece digest -> score for the pieces of this pull request that passed in an earlier run here."""
+    """Piece digest -> its newest score in an earlier run here for this pull request, 0 when it did not pass."""
     found = {}
     for pull in _pulls(slug, number):  # the newest score for a piece wins
         for digest, score in (pull.get("pieces") or {}).items():

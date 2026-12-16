@@ -1,4 +1,5 @@
 """proving.py: a blocking finding is put to the proof before it blocks."""
+import json
 from pathlib import Path
 
 import pytest
@@ -140,3 +141,77 @@ def test_a_forks_code_is_not_run_here_unless_the_runner_says_it_may_be(repo, fak
     with prover(repo, fork=True) as proof:
         proof.prove(item)
     assert item.state == "confirmed" and len(fake_router.calls()) == 1
+
+
+def named(repo, *failing, **commands):
+    """A head whose own tests fail already, and a config whose commands.failures names the failing ones."""
+    repo.sha = repo.commit("tests/old.sh", "".join(f"echo 'FAILED {name}'\n" for name in failing))
+    every = "bad=0; for t in tests/*.sh; do sh \"$t\" > out.log; cat out.log; grep -q FAILED out.log && bad=1; done; exit $bad"
+    (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {
+        "test": every, "failures": "^FAILED (.+)$", **commands}}))
+
+
+def test_on_a_head_whose_tests_fail_already_a_new_failure_by_name_is_the_proof(repo, fake_router):
+    named(repo, "old one", "old two")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "echo 'FAILED tenant filter'\n"})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, Path(item.test).name) == ("confirmed", "tenant.sh")
+    assert item.why == ("a test written by claude-opus-5-5 fails on this head, twice, beside 2 that fail without it: "
+                        "tenant filter")
+
+
+@pytest.mark.parametrize("text, why", [
+    ("exit 0\n", "tests already fail on this head and no new one failed by name, so it cannot be told whether the test "
+                 "claude-opus-5-5 wrote passed"),
+    ("test -e \"$CMEM_FLAG\" || echo 'FAILED now and then'; touch \"$CMEM_FLAG\"\n",
+     "the test claude-opus-5-5 wrote failed once and passed when it was run again")])
+def test_on_such_a_head_anything_less_than_a_new_name_twice_proves_nothing(repo, fake_router, monkeypatch, sandbox, text, why):
+    named(repo, "old one")
+    monkeypatch.setenv("CMEM_FLAG", str(sandbox / "flag"))
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": text})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.why) == ("unproven", True, why)
+
+
+def test_the_setup_command_prepares_the_work_tree_and_what_it_leaves_is_no_test_of_the_models(repo, fake_router):
+    (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": f"test -e deps || exit 9; {TESTS}",
+                                                                      "setup": "echo ready > deps"}}))
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "exit 0\n"})
+    passed, unwritten = finding(), finding()
+    with prover(repo) as proof:
+        proof.prove(passed)
+        fake_router.set(entry={**SERVED, "reply": "It is not real."})
+        proof.prove(unwritten)
+    assert passed.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
+    assert unwritten.why == "claude-opus-5-5 wrote no test for it: It is not real."
+    (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": TESTS, "setup": "echo no network; exit 1"}}))
+    item, asked = finding(), len(fake_router.calls())
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.why) == ("unproven", "the setup command (commands.setup) did not pass on this head: no network")
+    assert len(fake_router.calls()) == asked, "no model is asked for a test that could not be run"
+
+
+def test_a_test_with_an_unusual_name_is_kept_and_a_link_is_never_followed(repo, fake_router, monkeypatch, sandbox):
+    fake_router.set(entry=SERVED, files={"tests/ten ant é.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and Path(item.test).name == "ten ant é.sh" and Path(item.test).read_text() == FAILING
+    private = sandbox / "private.txt"
+    private.write_text("mine\n")
+    real = proving.router.run
+
+    def links(host, task, tree, **more):
+        (tree / "tests" / "link.sh").symlink_to(private)
+        return real(host, task, tree, **more)
+    monkeypatch.setattr(proving.router, "run", links)
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.test) == ("unproven", "")
+    assert item.why == "claude-opus-5-5 added something that is not a plain file (tests/link.sh), so it was not run"

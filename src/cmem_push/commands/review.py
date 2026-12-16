@@ -116,7 +116,7 @@ def _models(args, models) -> None:
 
 def _worked(one) -> bool:
     """Was there something to do for this pull request: a review, a split, or a verdict still to be posted?"""
-    return one.published or not (one.already or one.repeat_of)
+    return bool(one.rounds or one.published or one.commented)
 
 
 def _fresh(found) -> list:
@@ -154,9 +154,8 @@ def _text(args, result, quiet) -> str:
     if result.parked:
         lines.append(("parked: " if result.published else "it would be parked: ") + result.parked)
     if not result.already and not result.split:
-        commented = args.comment and not result.published and "advisory" in quiet
         lines.append("the status was set and the comment posted" if result.published else
-                     f"no status was set ({quiet}); the report was posted as one comment" if commented else
+                     f"no status was set ({quiet}); the report was posted as one comment" if result.commented else
                      f"nothing was posted ({quiet})")
     return "\n".join(lines)
 

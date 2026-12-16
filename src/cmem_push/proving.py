@@ -10,8 +10,11 @@ and a time limit:
     confirmed   the new test fails and the head's tests pass without it. The test is kept under
                 CMEM_PUSH_HOME/proofs and item.test says where.
     disputed    the test passes, or the model wrote none. The finding does not block.
-    unproven    the proof could not be made: no test command, no router, a timeout, or a head whose
-                tests already fail. The finding blocks as it would have without a proof.
+    unproven    the proof could not be made: no test command, no router, a timeout, a setup command that
+                failed. The finding blocks as it would have without a proof.
+
+On a head whose tests already fail, a test that fails proves something only when commands.failures can
+name it, it is not one that fails without it, and it fails twice. Anything less is unproven.
 
 Nothing the model changes in an existing file is used: only the files it added are run.
 
@@ -20,6 +23,7 @@ machine that holds this tool's credentials, so it is not run unless CMEM_PUSH_PR
 runner may: the finding stays unproven, which blocks, and the report says why.
 """
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -45,7 +49,8 @@ class Prover:
         self.run, self.cfg, self.repo, self.sha, self.seconds = run, cfg, repo, sha, seconds
         self.barred = fork and os.environ.get(FORKS) != "1"
         self.kept = config.home() / "proofs" / str(slug).replace("/", "__") / str(number) / sha[:12]
-        self.tree, self.count, self.red = None, 0, None  # red: do the head's tests fail without any new test?
+        self.tree, self.count = None, 0
+        self.red, self.known = None, set()  # do the head's tests fail without any new test, and which
 
     def __enter__(self):
         return self
@@ -71,6 +76,10 @@ class Prover:
             return UNPROVEN, "no test command is set (commands.test), so no test could be run", ""
         try:
             tree = self._clean()
+            failed = self._setup(tree)
+            if failed:
+                return UNPROVEN, failed, ""
+            there = set(self._untracked(tree))  # what the setup command left
             written = self._write(tree, item, command)
         except (router.RouterError, gitio.GitError) as stop:
             return UNPROVEN, str(stop), ""
@@ -78,34 +87,80 @@ class Prover:
             return UNPROVEN, f"no model could be asked for a test: {written.reason}", ""
         model = written.model or "a model"
         gitio.git(tree, "checkout", "-q", "--", ".")  # the model's edits to existing files are not part of the proof
-        added = gitio.git(tree, "ls-files", "--others", "--exclude-standard").splitlines()
+        added = [name for name in self._untracked(tree) if name not in there]
         if not added:
             return DISPUTED, f"{model} wrote no test for it: {' '.join(written.output.split())[:300]}", ""
+        odd = [name for name in added if (tree / name).is_symlink() or not (tree / name).is_file()]
+        if odd:  # a link could put any file of this machine in a public comment
+            return UNPROVEN, f"{model} added something that is not a plain file ({', '.join(odd)}), so it was not run", ""
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         if done.timed_out:
             return UNPROVEN, f"the test command did not finish in {self.seconds}s with the test {model} wrote", ""
         if done.ok:
             return DISPUTED, f"the test {model} wrote for it ({', '.join(added)}) passes on this head", ""
         if self.red is None:  # asked once: would the command fail on this head anyway?
-            aside = Path(tempfile.mkdtemp(prefix="cmem-proof-"))
-            for name in added:
-                (aside / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(tree / name, aside / name)
-            self.red = not proc.run(command, cwd=tree, timeout=self.seconds).ok
-            for name in added:
-                shutil.move(aside / name, tree / name)
-            shutil.rmtree(aside, ignore_errors=True)
+            self._without(tree, added, command)
         if self.red:
+            return self._beside(tree, added, command, model, done)
+        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
+        return (CONFIRMED, f"a test written by {model} fails on this head: {(said or ['no output'])[-1][:200]}",
+                self._keep(tree, added))
+
+    def _beside(self, tree, added, command, model, done) -> tuple:
+        """The head's tests fail without the new one. Then only a failing test commands.failures can name, that
+        is not among those, proves anything, and it has to fail twice: such a head may have flaky tests."""
+        new = self._names(done) - self.known
+        if not self.known:
             return UNPROVEN, ("the test command already fails on this head without the new test, so a failing test "
                               "proves nothing"), ""
+        if not new:
+            return UNPROVEN, ("tests already fail on this head and no new one failed by name, so it cannot be told "
+                              f"whether the test {model} wrote passed"), ""
+        new &= self._names(proc.run(command, cwd=tree, timeout=self.seconds))
+        if not new:
+            return UNPROVEN, f"the test {model} wrote failed once and passed when it was run again", ""
+        return (CONFIRMED, f"a test written by {model} fails on this head, twice, beside {len(self.known)} that fail "
+                f"without it: {', '.join(sorted(new))[:200]}", self._keep(tree, added))
+
+    def _without(self, tree, added, command) -> None:
+        aside = Path(tempfile.mkdtemp(prefix="cmem-proof-"))
+        for name in added:
+            (aside / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(tree / name, aside / name)
+        done = proc.run(command, cwd=tree, timeout=self.seconds)
+        self.red, self.known = not done.ok, self._names(done)
+        for name in added:
+            shutil.move(aside / name, tree / name)
+        shutil.rmtree(aside, ignore_errors=True)
+
+    def _names(self, done) -> set:
+        """The failing tests commands.failures finds in the output: its first group, or the whole match."""
+        wanted = self.cfg.commands.failures
+        if not wanted or done.timed_out:
+            return set()
+        found = re.compile(wanted, re.M)
+        return {(hit[1] if found.groups else hit[0] or "").strip() for hit in found.finditer(done.out + done.err)} - {""}
+
+    def _keep(self, tree, added) -> str:
         self.count += 1
         for name in added:
             target = self.kept / str(self.count) / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / name, target)
-        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
-        return (CONFIRMED, f"a test written by {model} fails on this head: {(said or ['no output'])[-1][:200]}",
-                str(self.kept / str(self.count) / added[0]))
+        return str(self.kept / str(self.count) / added[0])
+
+    def _setup(self, tree) -> str:
+        """Run commands.setup, as `pr` does in its clean work tree. Returns why it did not pass, or ""."""
+        command = self.cfg.commands.get("setup", "")
+        done = proc.run(command, cwd=tree, timeout=self.seconds) if command else None
+        if done is None or done.ok and not done.timed_out:
+            return ""
+        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()] or ["no output"]
+        return f"the setup command (commands.setup) did not pass on this head: {said[-1][:200]}"
+
+    @staticmethod
+    def _untracked(tree) -> list:
+        return [name for name in gitio.git(tree, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if name]
 
     def _clean(self) -> Path:
         """The work tree of the head, with nothing in it the head does not have."""
