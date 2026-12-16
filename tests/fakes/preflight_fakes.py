@@ -9,6 +9,7 @@ fake_psql
     {"argv", "password", "options"}.
 """
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,11 +51,11 @@ class Shop:
     removes one); shop.config(**database) rewrites .cmem-push.json's "database" on main and merges main
     into staging. The work tree is left on the branch last written to."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, files=None, **database):
         self.repo, self.path = repo, repo.path
-        self.on("main", {"migrations/0001_users.sql": USERS, "migrations/0002_posts.sql": POSTS, "seed.sql": ROWS,
-                         ".env.example": "API_URL=\nexport TOKEN=\n# a comment\n"})
-        self.config(seed="seed.sql")
+        self.on("main", files or {"migrations/0001_users.sql": USERS, "migrations/0002_posts.sql": POSTS,
+                                  "seed.sql": ROWS, ".env.example": "API_URL=\nexport TOKEN=\n# a comment\n"})
+        self.config(**(database or {"seed": "seed.sql"}))
 
     def on(self, branch, files, message="change"):
         self.repo.git("checkout", "-q", branch)
@@ -87,3 +88,35 @@ class Shop:
 @pytest.fixture
 def shop(git_repo):
     return Shop(git_repo)
+
+
+def app_code(*steps, refuse_newer=True, then=""):
+    """The text of a tiny app whose migrations are code: run with python, it opens or creates the database
+    at $CMEM_PUSH_DB and runs each SQL step the file has not had yet, counting them in user_version. A
+    database newer than the code is refused (exit 1) unless refuse_newer is False. `then` is extra Python
+    that runs last, with the open connection as db."""
+    return f'''import os, sqlite3, sys
+STEPS = {list(steps)!r}
+db = sqlite3.connect(os.environ["CMEM_PUSH_DB"], isolation_level=None)
+at = db.execute("PRAGMA user_version").fetchone()[0]
+if at > len(STEPS) and {refuse_newer!r}:
+    sys.exit("this database is newer than this build")
+for number, sql in enumerate(STEPS, 1):
+    if number > at:
+        db.executescript(sql + f"; PRAGMA user_version = {{number}};")
+{then}
+'''
+
+
+OPEN = f'"{sys.executable}" app.py'  # database.rehearse.open for a checkout that holds app_code() as app.py
+SEED = f'"{sys.executable}" -c "import os, sqlite3; db = sqlite3.connect(os.environ[\'CMEM_PUSH_DB\']); ' \
+       f'db.executescript(open(\'seed.sql\').read()); db.commit()"'
+
+
+@pytest.fixture
+def appshop(git_repo):
+    """A shop whose migrations are code: main holds app.py (two steps, schema version 2) and seed.sql,
+    and the app engine is configured to open and seed with them."""
+    return Shop(git_repo, {"app.py": app_code(USERS, POSTS) + "SCHEMA_VERSION = 2\n", "seed.sql": ROWS},
+                engine="app", rehearse={"open": OPEN, "seed": SEED},
+                version={"file": "app.py", "pattern": r"SCHEMA_VERSION = (\d+)"})

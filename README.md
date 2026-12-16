@@ -580,7 +580,9 @@ bare origin, and really merges there, so a test sees what a merge leaves behind.
 `cmem-push preflight` checks staging against production before a promotion and answers three
 questions: is the schema right, will the data migrate, and what could fail. It prints the report,
 sets the `cmem-push/preflight` commit status and exits 0 (can go), 1 (something blocks) or 3 (a
-check could not run). The `sqlite` and `postgres` engines are in; the `app` engine is not yet.
+check could not run). `database.engine` picks how the database is checked: `sqlite` (migration
+files, rehearsed in full), `postgres` (migration files and live drift through `psql`) or `app`
+(migrations that are code, rehearsed with the repo's own commands).
 
 ```sh
 cmem-push preflight                      # origin's staging against origin's production
@@ -609,8 +611,9 @@ cmem-push preflight --no-publish --out report.md
   `to`, `status` and `summary`; the report text goes to stderr.
 
 **The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
-both call. It takes the candidate (staging) and production, and returns a report with four sections: what was checked, "Is the schema right?", "Will
-the data migrate?" and "What could fail?". Anything in its blocking list fails the gate.
+both call. It takes the candidate (staging) and production, and returns a report with four
+sections: what was checked, "Is the schema right?", "Will the data migrate?" and "What could fail?".
+Anything in its blocking list fails the gate.
 
 1. Both refs are resolved to commits. The same commit on both sides passes with nothing to promote.
 2. Production must already be part of the candidate, because promotion is a fast-forward. If it is
@@ -618,9 +621,9 @@ the data migrate?" and "What could fail?". Anything in its blocking list fails t
    that production has moved past is read as its merge into production, so a migration added to
    production in the meantime is not mistaken for one the pull request removed. A merge with
    conflicts blocks.
-3. The migration set is compared, then the engine in `database.engine` runs: the `sqlite` rehearsal
-   and live checks, or the `postgres` drift check. The `app` engine is not in yet and says so with
-   exit 3.
+3. The engine in `database.engine` runs. For `sqlite` and `postgres` the migration set is compared
+   first, then comes the `sqlite` rehearsal with its live checks or the `postgres` drift check. The
+   `app` engine checks out both sides and rehearses with the repo's own commands.
 4. `.env.example` on the candidate is compared with production's. A setting only the candidate
    declares is a warning that names it, because the tool cannot see whether production has it set.
 
@@ -632,11 +635,13 @@ Settings it reads from `database` in `.cmem-push.json`:
 | `seed` | A SQL file in the repo that adds rows before the rehearsal. Read from production, so it fits production's schema. A file that is on neither side is a config error (exit 2). |
 | `data_checks` | Tables that are allowed to lose rows. |
 | `production_url_env`, `staging_url_env` | Names of the environment variables that hold each live database. Not set means that database is not read, and the report says so. |
-| `snapshot` | For `sqlite`: the production database file to copy when the variable is not set. |
+| `snapshot` | A real database file to rehearse on a copy of (`sqlite`, when the production variable is not set, and `app`). The setting is committed for everyone, so a machine that does not have the file gets a warning and a rehearsal on seeded data, not a blocked run. |
+| `rehearse`, `version` | For `app`: the `setup`, `open` and `seed` commands, and the file and pattern that hold the schema version. |
 | `applied` | A query that lists applied migrations, one per row. `postgres` has a default; `sqlite` checks applied migrations only when this is set. |
 
 Everything is read from git objects and copied into a temporary folder that is removed afterwards.
-Nothing is written to a real database.
+Nothing is written to a real database. A ref that is empty or starts with a dash is refused, and a
+file git lists but cannot read is an error (exit 3), not a missing file.
 
 **Database files.** Every sqlite check reads a database through `engines/dbfile.py`.
 
@@ -723,6 +728,51 @@ applied that the ref does not have blocks, and so does one the ref has that was 
   or no answer within 60 seconds. `CMEM_PUSH_PSQL` names another `psql` binary.
 - The migrations are not rehearsed. There is no copy of a postgres database to run them on, so the
   report says "not known" to "will the data migrate?" and warns that they should run on staging first.
+
+**The app engine.** `engines/app.py` is for repos whose migrations are code that runs when the app
+opens its database, so there are no `.sql` files to compare. It works on two clean checkouts, one of
+production and one of the candidate, and runs the commands in `database.rehearse` inside them. Each
+command gets `CMEM_PUSH_DB`, the path of a scratch database file.
+
+1. `setup` runs once in each checkout (install dependencies, build).
+2. A is production's database: `open` with production's code, then `seed`. With a real database to
+   start from, A is a backup-API copy of it instead and no command ever opens the real file.
+3. B is a copy of A, opened with the candidate's code. That is the upgrade, and it must exit 0.
+4. C is a fresh database made by the candidate's code.
+5. B must match C. No table may have fewer rows in B than in A unless `database.data_checks` names
+   it, `integrity_check` and `foreign_key_check` must find nothing new in B, and `user_version` must
+   not go down.
+6. The downgrade guard: a copy of B is opened with production's code, because an older build can
+   meet a newer database (a rollback, or two installs sharing one file). It passes when the old code
+   refuses the database with a non-zero exit, or opens it and every table keeps its rows. Rows lost
+   after a clean open block. A table that kept its row count but whose content changed is a warning.
+7. The version check, when `database.version` names a file and a pattern with one number group: if
+   a fresh database from the candidate's code differs from a fresh one from production's code, the
+   number must be higher on the candidate. A production that has no number yet counts as lower. A
+   candidate whose number cannot be read is exit 3.
+
+An upgrade that exits non-zero blocks, with the last lines it printed (output that looks like a
+secret is withheld). A step that could not run is exit 3 instead: `setup` or `seed` failing,
+production's own code failing to make its database, a command that exits 0 without leaving a
+database, or a command that runs past its time limit (30 minutes for `setup`, 10 for the others).
+
+The commands run the candidate's code, so they are kept away from real data: the variables named in
+`production_url_env` and `staging_url_env` are unset for every one of them, and `CMEM_PUSH_DB` is the
+only database they are pointed at. They still see the rest of the environment, so run `--pr` for a
+pull request from someone you do not know on a machine that holds no secrets.
+
+The two checkouts are git worktrees in a temporary folder, made from the commits themselves, so a
+file you have not committed is not in them. They are removed when the run ends, also when it ends in
+an error. For a pull request that production has moved past, the candidate's checkout holds the
+merge result. A repo like this is set up so:
+
+```json
+"database": {"engine": "app",
+  "rehearse": {"setup": "npm ci", "open": "node scripts/open-db.js", "seed": "node scripts/seed-db.js"},
+  "snapshot": "~/.myapp/app.db",
+  "version": {"file": "src/db/schema.ts", "pattern": "SCHEMA_VERSION = (\\d+)"},
+  "data_checks": ["sessions_cache"]}
+```
 
 ### promote
 

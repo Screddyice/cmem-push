@@ -28,8 +28,9 @@ def _inside(folder) -> str:
     return str(path)
 
 
-def _ref(ref) -> str:
-    if str(ref).startswith("-"):
+def plain(ref) -> str:
+    """ref as one git argument: never empty, never something git would read as an option."""
+    if not str(ref).strip() or str(ref).startswith("-"):
         raise gitio.GitError(f"refusing {str(ref)!r}: git would read it as an option, not a name")
     return str(ref)
 
@@ -38,7 +39,7 @@ def listing(repo, ref, folder) -> dict[str, str] | None:
     """{file name: blob id} of the migrations at ref. None when the folder is not there at that ref; a
     ref git does not know is an error, never "no migrations"."""
     folder = _inside(folder)
-    listed = gitio.git(repo, "ls-tree", "-z", "--full-tree", _ref(ref), "--", f"{folder}/")
+    listed = gitio.git(repo, "ls-tree", "-z", "--full-tree", plain(ref), "--", f"{folder}/")
     entries = [entry.partition("\t") for entry in listed.split("\0") if entry]
     if not entries:
         return None
@@ -52,7 +53,7 @@ def listing(repo, ref, folder) -> dict[str, str] | None:
 
 def text(repo, ref, folder, name) -> str:
     """One migration file as it is at ref."""
-    return gitio.git(repo, "cat-file", "blob", f"{_ref(ref)}:{_inside(folder)}/{name}")
+    return gitio.git(repo, "cat-file", "blob", f"{plain(ref)}:{_inside(folder)}/{name}")
 
 
 def _key(name: str):

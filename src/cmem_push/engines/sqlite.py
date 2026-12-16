@@ -72,6 +72,42 @@ def _upgraded(fresh: dict, upgraded: dict, known: set) -> tuple[list, list]:
     return tuple([line for line, twin in zip(said[kind], twins[kind]) if twin not in known] for kind in (0, 1))
 
 
+def moved(out: Outcome, before: dict, sick: set, b, allow, hint: str, idle: str = "") -> None:
+    """Answer "will the data migrate?" on out. before and sick are A's row counts and health problems, b is
+    the upgraded copy. A table that lost rows blocks unless allow names it, and so does damage A did not
+    have. hint says how to get rows when there were none; idle is the answer when nothing was run."""
+    after, lost = dbfile.row_counts(b), []
+    for table, had in before.items():
+        has = after.get(table)
+        if (has or 0) >= had:
+            continue
+        if table in allow:
+            out.data.append(f"Table {table} went from {_rows(had)} to {has or 0}, which "
+                            '"database.data_checks" allows.')
+        else:
+            lost.append(f"table {table} had {_rows(had)} before the upgrade and "
+                        f"{'is gone' if has is None else f'has {has}'} after. {NAME_IT}")
+    problems = dbfile.health(b, limit=None)
+    new = dbfile.capped([line for line in problems if line not in sick], "new")
+    out.warnings += [f"already in production's data: {line}" for line in
+                     dbfile.capped([line for line in problems if line in sick], "such")]
+    out.blocking += lost + new
+    total, tables = sum(before.values()), len(before)
+    if lost or new:
+        out.data_ok = False
+        out.data.insert(0, "No. Rows were lost or left broken by the upgrade.")
+    elif idle:
+        out.data_ok = True
+        out.data.insert(0, idle)
+    elif not total:
+        out.warnings.append(f"the rehearsal ran on empty tables, so it says nothing about real rows. {hint}")
+        out.data.insert(0, "Not known. The upgrade ran, but on empty tables.")
+    else:
+        out.data_ok = True
+        out.data.insert(0, f"Yes. All {_rows(total)} in {tables} table{'s' * (tables != 1)} were still there after "
+                           "the upgrade, and the integrity and foreign key checks found nothing new.")
+
+
 def rehearse(work, production, candidate, pending, seed="", allow=(), source=None, staging=None) -> Outcome:
     """production and candidate are [(file name, sql)] in running order; pending names the ones only the
     candidate has. seed is SQL that adds rows to A; allow names tables that may lose rows. source is the
@@ -129,35 +165,6 @@ def rehearse(work, production, candidate, pending, seed="", allow=(), source=Non
     if upgrade:
         out.data_ok, out.data = False, [f"No. Migration {upgrade[0]} stops on the rows production has."]
         return out
-    after, lost = dbfile.row_counts(b), []
-    for table, had in before.items():
-        has = after.get(table)
-        if (has or 0) >= had:
-            continue
-        if table in allow:
-            out.data.append(f"Table {table} went from {_rows(had)} to {has or 0}, which "
-                            '"database.data_checks" allows.')
-        else:
-            lost.append(f"table {table} had {_rows(had)} before the upgrade and "
-                        f"{'is gone' if has is None else f'has {has}'} after. {NAME_IT}")
-    problems = dbfile.health(b, limit=None)
-    new = dbfile.capped([line for line in problems if line not in sick], "new")
-    out.warnings += [f"already in production's data: {line}" for line in
-                     dbfile.capped([line for line in problems if line in sick], "such")]
-    out.blocking += lost + new
-    total, tables = sum(before.values()), len(before)
-    if lost or new:
-        out.data_ok = False
-        out.data.insert(0, "No. Rows were lost or left broken by the upgrade.")
-    elif not pending:
-        out.data_ok = True
-        out.data.insert(0, "Yes. No migrations are pending, so the data is not touched.")
-    elif not total:
-        out.warnings.append("the rehearsal ran on empty tables, so it says nothing about real rows. Set "
-                            '"database.seed" or give it a production database to copy.')
-        out.data.insert(0, "Not known. The migrations ran, but on empty tables.")
-    else:
-        out.data_ok = True
-        out.data.insert(0, f"Yes. All {_rows(total)} in {tables} table{'s' * (tables != 1)} were still there after "
-                           "the upgrade, and the integrity and foreign key checks found nothing new.")
+    moved(out, before, sick, b, allow, 'Set "database.seed" or give it a production database to copy.',
+          "" if pending else "Yes. No migrations are pending, so the data is not touched.")
     return out
