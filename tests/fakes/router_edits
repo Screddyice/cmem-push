@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Fake route-model that can edit the folder it is run in, for the resolve tests. It calls no model.
+
+State file (JSON, path in CMEM_PUSH_FAKE_ROUTER_STATE): {"steps": [step, ...]}. Each call takes the
+next step; the last step repeats when they run out. A step, every key optional:
+    {"reply": "text",                 the model's reply (the real router cuts it to 400 characters)
+     "write": {"path": "content"},    files to write under --cwd (never done on a --read-only call)
+     "delete": ["path"],
+     "ok": true,                      false: every model failed, exit 1
+     "model": "claude-opus-5-5"}
+
+Every call is appended to a JSONL log (<state file>.log) as {"argv", "stdin", "cwd", "step"}.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def main() -> int:
+    path = os.environ["CMEM_PUSH_FAKE_ROUTER_STATE"]
+    argv, log = sys.argv[1:], Path(path + ".log")
+    done = len(log.read_text().splitlines()) if log.exists() else 0
+    steps = json.loads(Path(path).read_text()).get("steps") or [{}]
+    step = steps[min(done, len(steps) - 1)]
+    cwd = Path(argv[argv.index("--cwd") + 1])
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"argv": argv, "stdin": sys.stdin.read(), "cwd": str(cwd), "step": done}) + "\n")
+    if "--read-only" not in argv:
+        for name, content in (step.get("write") or {}).items():
+            (cwd / name).parent.mkdir(parents=True, exist_ok=True)
+            (cwd / name).write_text(content)
+        for name in step.get("delete") or []:
+            (cwd / name).unlink()
+    ok, model = step.get("ok", True), step.get("model", "claude-opus-5-5")
+    attempt = {"via": "claude", "model": "opus", "ok": ok, "exit": 0 if ok else 1, "kind": None if ok else "failed",
+               "served_models": [model] if ok else [], "seconds": 1.0}
+    print(json.dumps({"host": "claude", "via": "claude", "model": "opus", "mode": "run", "ok": ok, "exhausted": not ok,
+                      "exit": 0 if ok else 1, "served_models": [model] if ok else [], "fallbacks": 0,
+                      "attempts": [attempt], "reply": str(step.get("reply", ""))[:400]}))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
