@@ -191,6 +191,18 @@ def test_a_reviewer_over_the_limit_is_stopped_and_timed_out(fake_jury):
     assert jury.ASK_SECONDS == 200
 
 
+def test_ask_sends_its_time_limit_to_the_bridge_and_notes_once_when_the_jurys_own_applied(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE, "codex": APPROVE}, missing=["run"])  # its own limits apply
+    run = jury.Run()
+    jury.ask("devin", "i", "c", "claude", run, timeout=120)
+    jury.ask("codex", "i", "c", "claude", run)
+    assert len([note for note in run.notes if "own time limit" in note]) == 1
+    fake_jury.set(peers={"devin": {**APPROVE, "runs": [None]}})
+    run = jury.Run()
+    assert isinstance(jury.ask("devin", "i", "c", "claude", run, timeout=120), jury.Answer)
+    assert [call["timeout"] for call in fake_jury.calls("run")] == [120] and run.notes == []
+
+
 @pytest.mark.parametrize("entry", [{"fail": "reply was not a valid review"}, {"none": True}, {"shape": "lgtm"},
                                    {"raise": "boom"}, {"fail": "segfault at line 401x"}])
 def test_any_other_failure_is_failed(fake_jury, entry):
