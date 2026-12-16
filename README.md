@@ -250,7 +250,9 @@ score = reviewing.merge_score(run, reviewing.evidence(pr_text, checks, stat, rev
 - `merge_score` asks JEV one yes/no question and returns the probability that the change is safe to
   merge. It adds the cost to `run.jev_cost`. A JEV that cannot be reached, or that answers without
   a number from 0 to 1, raises (exit 3): no score is blocked, not a failed gate.
-- Evidence longer than JEV reads is refused, not cut, because a cut could hide a finding.
+- Evidence longer than JEV reads is refused, not cut, because a cut could hide a finding. The limit
+  that counts is the request as sent, in bytes, so text in a script that takes several bytes a
+  character is refused sooner.
 
 ## Model router
 

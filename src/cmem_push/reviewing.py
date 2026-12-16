@@ -162,6 +162,9 @@ def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float:
                             "nothing was sent")
     question = {"type": "noul", "criteria": SAFE, "instructions": f"Is this pull request safe to merge into {into}?"}
     try:
+        if jev.would_cut(evidence_text, {"safe_to_merge": question}):  # the byte limit of the request as sent
+            raise ReviewBlocked(f"the evidence is {len(evidence_text.encode()):,} bytes and the request to JEV holds "
+                                f"{jev.REQUEST_BYTES:,}; nothing was sent")
         result = jev.must_decide(evidence_text, {"safe_to_merge": question})
     except jev.JevError as exc:  # refused means nothing was sent; any other failure may still have been billed
         if exc.answered:  # JEV replied without a number from 0 to 1: the call is counted with what it cost
