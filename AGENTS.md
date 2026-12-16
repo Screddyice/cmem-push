@@ -21,7 +21,10 @@ This file is the shared contract. If the code and this file disagree, fix one of
 
 ## Ground rules
 
-- Python 3.11+, standard library only at runtime. `pytest` is the only dev dependency.
+- Python 3.11+, standard library only at runtime. One part is TypeScript: the decision whether a commit or
+  pull request may move on (`decide/`), because its types rule out wrong states a review would have to find.
+  Node runs it as it is, with no build step and no package: 22.18 or newer in the 22 line, or 23.6 and later.
+  `pytest` and a pinned `typescript` (the type check) are the only dev dependencies.
 - Test first. Write the test, watch it fail, then write the code. Every PR shows the real test output.
 - Tests never touch the network or the real `gh`, `devin`, JEV or jury. They go through the env
   overrides below and the fakes in `tests/`.
@@ -55,6 +58,7 @@ a model, a pull request, a finding or a file.
 | `CMEM_PUSH_HOME` | `~/.cmem-push` | State: ledgers, channel checkouts |
 | `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
 | `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
+| `CMEM_PUSH_NODE` | `node` | Node, which runs the decision in `decide/` |
 | `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary: a path, or a name on the `PATH` |
 | `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV stdio MCP launcher |
 | `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module (see "Jury bridge rules" for the names it must have) |
@@ -89,11 +93,17 @@ src/cmem_push/
   jury.py           reviewers through the LLM Jury module (no jury on the machine is exit 3). The jury
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
                     over stdin and stdout; it never imports the jury in-process
+  decide/           the decision in TypeScript: facts.mts (the types that carry the rules), parse.mts (JSON
+                    to typed facts; a wrong shape is an error), decide.mts (every reason), main.mts
+  decision.py       sends the facts of a whole run to decide/ as one JSON object on stdin, in one Node
+                    process, and checks the answer. No Node, an old one, a crash, a timeout or an odd
+                    answer is exit 3, never "no reasons"
   workflows.py      GitHub Actions runs on a commit: leaves out our own scheduled jobs, starts CI
   migrations/       NNNN_name.sql for the ledger
   commands/         one module per subcommand
 skills/<name>/SKILL.md   one skill per command, plus the umbrella /cmem-push
 templates/workflows/     workflow files that `cmem-push init` copies into another repo
+tests/types/wrong.mts    code that must not compile, one line for each rule the types carry
 tests/unit, tests/e2e    pytest; e2e drives the CLI against throwaway git repos and fake tools
 ```
 
@@ -335,7 +345,8 @@ the repo. `--dry-run` reports without changing anything.
 
 ## CI
 
-- `ci.yml`: tests on every pull request, on pushes to `staging` and `main`, and when `stage` starts it.
+- `ci.yml`: tests and the type check on every pull request, on pushes to `staging` and `main`, and when
+  `stage` starts it.
 - `to-staging.yml`: hourly, and on demand. Runs `stage`.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 

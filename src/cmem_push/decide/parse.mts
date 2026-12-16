@@ -41,7 +41,7 @@ function status(value: unknown, at: string): Status {
 
 const part = (value: unknown, at: string): Omit<Commit, "runs"> => {
   const get = fields(value, at);
-  return { sha: text(...get("sha")) || wrong(at, "a named commit"), statuses: list(...get("statuses"), status) };
+  return { sha: text(...get("sha")) || wrong(`${at}.sha`, "a named commit"), statuses: list(...get("statuses"), status) };
 };
 const commit = (value: unknown, at: string): Commit =>
   ({ ...part(value, at), runs: list(...fields(value, at)("runs"), run) });

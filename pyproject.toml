@@ -19,7 +19,7 @@ cmem-push = "cmem_push.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cmem_push = ["migrations/*.sql"]
+cmem_push = ["migrations/*.sql", "decide/*.mts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
