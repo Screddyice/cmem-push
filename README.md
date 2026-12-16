@@ -743,6 +743,7 @@ cmem-push preflight --pr 7               # one pull request's head against produ
 cmem-push preflight --from main --to v1.4.0   # any two refs, read-only
 cmem-push preflight --no-publish --out report.md
 cmem-push preflight --review             # the combined review: sets cmem-push/integration
+cmem-push preflight --review --force     # the same, asking about every piece again
 ```
 
 | Way of running | What is checked | Where the status goes |
@@ -778,6 +779,13 @@ its own review. It needs models, so run it on your machine; CI never runs it.
 - The report names the pull requests, the files more than one of them changed (see
   `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
   `--to` do not go with `--review` (exit 2).
+- A big diff is reviewed in pieces. The run remembers which pieces passed, even when the review
+  fails, so the next `preflight --review` only asks about pieces that are new or changed. A piece
+  that had a blocking finding is asked again, and a run that stopped with exit 3 remembers nothing.
+  The report says how many pieces were asked and how many were carried from an earlier run, so a
+  carried pass is never read as a fresh one. `preflight --review --force` reviews every piece again.
+- A small fix changes only the piece it is in. A bigger one can push a file into the next piece, and
+  then the next piece or two are asked again too.
 
 **The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
 both call. It takes the candidate (staging) and production, and returns a report with four

@@ -250,6 +250,15 @@ pattern goes to no model and fails. No reviewer or no score is exit 3 and sets n
 no `--pr`, `--from` or `--to`; `--no-publish` reviews and sets nothing. It needs models, so CI never
 runs it.
 
+A diff cut into pieces is reviewed piece by piece, and the run's ledger row keeps which pieces
+passed, by piece digest (`detail.piece_passes`, a preflight row of this repo), also when the review
+as a whole fails. A later `preflight --review` of the same repo does not send a piece whose digest
+passed before (`remembered.combined_passes`); a piece whose change differs in any line is asked again.
+Nothing is kept from a blocked run, from a diff no model was sent, or for a piece with a blocking
+finding that was confirmed or not disproven. Pull request reviews keep theirs in review rows, so
+neither reads the other's. The report and `--json` give `pieces`: `total`, `asked` and `carried`.
+`--force` (only with `--review`) carries nothing and asks about every piece.
+
 ### `promote`: staging to production
 
 Requires `cmem-push/staging` success on the staging head and a passing preflight. It pins the

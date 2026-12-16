@@ -97,6 +97,43 @@ def test_a_pass_is_forgotten_when_the_same_piece_failed_later(sandbox):
     assert remembered.piece_passes("acme/widget", 7) == {"a" * 16: 0.0, "b" * 16: 0.9}
 
 
+def test_combined_passes_and_pull_request_passes_are_never_read_as_each_other(sandbox):
+    ledger.record_run("review", "acme/widget", "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "ok", {"pulls": [
+        {"repo": "acme/widget", "pr": 7, "pieces": {"a" * 16: 0.9}}]})
+    ledger.record_run("preflight", "acme/widget", "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "failed",
+                      {"review": True, "piece_passes": {"b" * 16: 0.9, "c" * 16: 0.0}})
+    ledger.record_run("preflight", "acme/other", "b", "a" * 40, "2026-01-01T00:00:00+00:00", 1, "ok",
+                      {"review": True, "piece_passes": {"d" * 16: 0.9}})
+    assert remembered.combined_passes("acme/widget") == {"b" * 16: 0.9, "c" * 16: 0.0}
+    assert remembered.piece_passes("acme/widget", 7) == {"a" * 16: 0.9}
+    assert remembered.piece_passes("acme/widget", "integration") == {}
+
+
+def uneven(grow=None, by=0):
+    """Ten files of 8 to 17 lines, in path order; grow names one that gets by more lines."""
+    return "".join(file_diff(f"docs/f{at}.txt", 8 + at + (by if grow == at else 0)) for at in range(10))
+
+
+def cut_digests(diff):
+    return [judging.digest(piece) for piece in pieces.cut(diff, 2500)]
+
+
+def test_an_edit_that_keeps_a_piece_under_its_limit_leaves_every_other_piece_as_it_was():
+    """A piece starts where the one before it ran out of room, so an edit moves no boundary unless it
+    fills or frees that room. Then only the edited piece is asked about again."""
+    before, after = cut_digests(uneven()), cut_digests(uneven(grow=4, by=1))
+    assert len(before) == len(after) > 3
+    assert sum(one != two for one, two in zip(before, after)) == 1
+
+
+def test_an_edit_that_moves_a_boundary_can_change_the_pieces_after_it():
+    """The limit of carrying: a bigger edit pushes a file into the next piece, and the pieces after it are
+    cut differently until a boundary falls where it fell before."""
+    before, after = cut_digests(uneven()), cut_digests(uneven(grow=0, by=20))
+    assert after[0] not in before and after[1] not in before, "f2 moved from the first piece to the second"
+    assert after[2:] == before[2:], "after that the cut meets the old boundaries again"
+
+
 def test_a_reviewer_that_ran_out_of_time_on_one_piece_is_asked_last_about_the_next(cfg, fake_jury, scores):
     fake_jury.set(chain=["codex", "devin"], peers={"codex": {"fail": "codex timed out"}, "devin": APPROVE})
     scores(0.9, 0.9, 0.9)
