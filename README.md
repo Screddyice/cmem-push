@@ -481,7 +481,8 @@ instructions, content = briefing.build(
 - JEV chooses once by what each reviewer is good at (`jev`). The descriptions ship in the code and
   `review.reviewers` in `.cmem-push.json` replaces any of them. An unsure answer keeps the jury's
   own order (`jury`). With one reviewer available nothing is asked.
-- The author's model family is never on the list. No reviewer at all, or JEV out of reach, is
+- The author's model family is never on the list (an author whose family is not known only has itself
+  left out, and the report says so). No reviewer at all, or JEV out of reach, is
   exit 3.
 
 `review.max_heads` (default 4) is how many heads of one PR get a review before the PR is parked.
@@ -546,7 +547,8 @@ up to `review.lanes` (4) of them at the same time.
 
 **Proof.** `src/cmem_push/proving.py` puts a blocking finding to the proof before it blocks. A
 model from another family than the one that raised it is asked, through the model router
-(`resolve.host`), to write a test that fails because of it. The test runs in a clean work tree of
+(`resolve.host`), to write a test that fails because of it. When the router serves the same family
+twice, that model's test is used and the report says so. The test runs in a clean work tree of
 the head with `commands.test`, or with `commands.proof` when that is set, and a time limit of 15
 minutes.
 
@@ -691,7 +693,7 @@ Credit. After each merge `stage` reads the base and checks that the contributor 
 What it compares depends on `merge.method`: the second parent of a merge commit is the head that
 was checked, a squash commit is credited to the pull request's author, and each rebased commit has
 the author of the commit it came from. A mismatch is an incident: it is recorded, said on the pull
-request, and the run stops with exit 1. Nobody clears an incident by hand. Every later run looks
+request, and the run stops with exit 1. Every later run looks
 again first. When the credit is right, or the commit is no longer on the base, the run closes the
 incident and goes on. While the cause is still there the run lands nothing and exits 1, because
 `promote` moves nothing to users while an incident is open.
@@ -1644,8 +1646,9 @@ solvers: swe-2 verifies most often
   unsafe case, so no point says more than the scores above it show. A higher cut whose cases were
   all safe lowers nothing: its share is smaller only because it has fewer cases, and without this a
   handful of safe cases at the top would keep every point under the pass mark. The list always
-  passes the config check. With fewer than
-  `policy.min_cases` (16) scored answers it prints the table and says no calibration is recommended.
+  passes the config check. It needs
+  `policy.min_cases` (16) safe answers and 16 unsafe ones. With fewer of either it prints the table and
+  recommends none, because a run with no unsafe case would show every score as safe.
 - Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
   in which at least 9 asks in 10 were answered. If even the largest diffs were answered, it says no

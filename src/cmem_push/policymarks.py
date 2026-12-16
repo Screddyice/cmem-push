@@ -58,7 +58,8 @@ def calibration(settings: dict, eval_rows) -> dict:
     than the share at any higher cut whose cases include an unsafe one, so no point says more than the
     scores above it show. A higher cut whose cases were all safe lowers nothing: its smaller share only
     says there were fewer cases, and its point is the one under it. A point is kept where the number
-    rises. Fewer than policy.min_cases cases recommends none."""
+    rises. It needs policy.min_cases safe cases and as many unsafe ones, as the pass mark does, or it
+    recommends none: a run with no unsafe case would show every score as safe."""
     scored = [row for row in eval_rows if not row["error"] and row["score"] is not None]
     rows = []
     for cut in CUTS:
@@ -66,8 +67,9 @@ def calibration(settings: dict, eval_rows) -> dict:
         safe = sum(map(_safe, over))
         rows.append({"cut": cut, "cases": len(over), "safe": safe,
                      "share": (safe + 1) / (len(over) + 2) if over else None})
-    out = {"enough": len(scored) >= settings["min_cases"], "cases": len(scored), "needed": settings["min_cases"],
-           "rows": rows, "recommended": None}
+    good = sum(map(_safe, scored))
+    out = {"enough": min(good, len(scored) - good) >= settings["min_cases"], "cases": len(scored), "safe": good,
+           "unsafe": len(scored) - good, "needed": settings["min_cases"], "rows": rows, "recommended": None}
     if out["enough"]:
         capped, low = [], 1.0  # low: the smallest share at this cut or over it among cuts that hold an unsafe case
         for row in reversed([row for row in rows if row["share"] is not None]):

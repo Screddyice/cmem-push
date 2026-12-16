@@ -130,11 +130,15 @@ def scored(label, score, minor=False, error=""):
             "false_alarm": None if label == "clean" or minor or error else False}
 
 
+FEW = {**SETTINGS, "min_cases": 4}  # the small samples below hold at least four of each kind
+
+
 def test_the_calibration_table_counts_the_safe_cases_at_or_over_each_raw_cut_and_smooths_the_share():
     data = ([scored("defect", 0.02)] * 6 + [scored("defect", 0.12)] * 2 + [scored("defect", 0.3, minor=True)] * 2
             + [scored("clean", 0.3)] * 4 + [scored("clean", 0.6)] * 4 + [scored("clean", 0.0, error="timed out")])
-    found = policymarks.calibration(SETTINGS, data)
-    assert (found["cases"], found["needed"], found["enough"]) == (18, 16, True), "the error is not a scored case"
+    found = policymarks.calibration(FEW, data)
+    assert (found["cases"], found["safe"], found["unsafe"]) == (18, 10, 8), "the error is not a scored case"
+    assert (found["needed"], found["enough"]) == (4, True)
     assert [row["cut"] for row in found["rows"]] == [round(0.05 * step, 2) for step in range(1, 20)]
     first, = (row for row in found["rows"] if row["cut"] == 0.05)
     assert first == {"cut": 0.05, "cases": 12, "safe": 10, "share": 11 / 14}
@@ -149,7 +153,7 @@ def test_the_calibration_table_counts_the_safe_cases_at_or_over_each_raw_cut_and
 def test_cases_that_were_all_safe_never_lower_a_point_however_few_they_are():
     """The smoothed share of two safe cases is 3/4, lower than 23/24 for all twenty-two. That is fewer cases,
     not a sign that a higher score is less safe, so it must not pull the point down or nothing could ever pass."""
-    data = [scored("clean", 0.2)] * 20 + [scored("clean", 0.9)] * 2
+    data = [scored("defect", 0.02)] * 16 + [scored("clean", 0.2)] * 20 + [scored("clean", 0.9)] * 2
     found = policymarks.calibration(SETTINGS, data)
     shares = {row["cut"]: row["share"] for row in found["rows"]}
     assert shares[0.2] == 23 / 24 and shares[0.9] == 3 / 4
@@ -162,7 +166,7 @@ def config_ok(points) -> bool:
 
 def test_a_share_that_falls_at_a_higher_cut_lowers_the_points_under_it_so_none_overstates():
     data = [scored("clean", 0.2)] * 10 + [scored("defect", 0.5)] * 4 + [scored("clean", 0.5)] * 2
-    found = policymarks.calibration(SETTINGS, data)
+    found = policymarks.calibration(FEW, data)
     shares = {row["cut"]: row["share"] for row in found["rows"]}
     assert shares[0.2] == 13 / 18 and shares[0.5] == 3 / 8
     assert found["recommended"] == [[0.05, 0.37]], "3/8 at 0.50 caps every point under it"
@@ -174,3 +178,15 @@ def test_too_few_cases_recommend_no_calibration_and_say_how_many():
     assert (found["enough"], found["cases"], found["needed"], found["recommended"]) == (False, 5, 16, None)
     assert found["rows"][0] == {"cut": 0.05, "cases": 5, "safe": 5, "share": 6 / 7}
     assert policymarks.calibration(SETTINGS, [])["rows"][0]["share"] is None
+
+
+@pytest.mark.parametrize("safe, unsafe, enough", [(16, 0, False), (40, 15, False), (0, 16, False), (15, 40, False),
+                                                  (16, 16, True)])
+def test_a_calibration_needs_enough_safe_and_enough_unsafe_cases(safe, unsafe, enough):
+    """Sixteen clean cases and no defect gave [[0.05, 0.94]]: pasted, every score of 0.05 or more would pass."""
+    data = ([scored("clean", 0.3)] * (safe // 2) + [scored("defect", 0.3, minor=True)] * (safe - safe // 2)
+            + [scored("defect", 0.02)] * unsafe)
+    found = policymarks.calibration(SETTINGS, data)
+    assert found["enough"] is enough and (found["recommended"] is not None) is enough, found["recommended"]
+    assert (found["safe"], found["unsafe"], found["needed"]) == (safe, unsafe, 16)
+    assert len(found["rows"]) == 19, "the table is shown either way"

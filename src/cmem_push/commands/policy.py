@@ -96,8 +96,8 @@ def _calibration(found: dict) -> list[str]:
     lines += [f"  {row['cut']:.2f}     {row['cases']:<5}  {row['safe']:<4}  "
               + ("-, no case" if row["share"] is None else f"{row['share']:.2f}") for row in found["rows"]]
     if not found["enough"]:
-        lines.append(f"  not enough data: {found['cases']} scored answers, {found['needed']} needed, so no "
-                     "review.calibration is recommended")
+        lines.append(f"  not enough data: {found['safe']} safe and {found['unsafe']} unsafe scored answers, "
+                     f"{found['needed']} of each needed, so no review.calibration is recommended")
     elif found["recommended"] is None:
         lines.append("  no cut has a case, so no review.calibration is recommended")
     else:

@@ -70,7 +70,8 @@ def test_with_too_little_data_every_answer_says_so_with_the_count_it_has_and_nee
     assert answer["reviewers"] == {**answer["reviewers"], "enough": False, "order": None, "ranked": 0, "needed": 2}
     assert answer["threshold"]["recommended"] is None and answer["size_limit"]["recommended"] is None
     assert answer["calibration"]["recommended"] is None and answer["calibration"]["cases"] == 15
-    assert "not enough data: 15 scored answers, 16 needed, so no review.calibration is recommended" in err
+    assert ("not enough data: 5 safe and 10 unsafe scored answers, 16 of each needed, so no review.calibration is "
+            "recommended") in err
     for part in ("reviewer order: not enough data: 0 of the 2 ranked reviewers an order needs",
                  "devin", "not enough data: 15 of 16 cases",
                  "pass mark: not enough data: 10 blocking-defect answers and 5 clean answers, 16 of each needed",

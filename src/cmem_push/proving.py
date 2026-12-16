@@ -3,8 +3,9 @@
     with Prover(run, cfg, repo, slug, number, sha) as proof:
         proof.prove(item)      # sets item.state, item.why and, when confirmed, item.test
 
-A model other than the one that raised the finding is asked, through the router, to write a test that
-fails because of it. The test runs in a clean work tree of the head with the repo's own test command
+A model of another family than the one that raised the finding is asked, through the router, to write a
+test that fails because of it. When the router serves the same family twice, that model's test is used and
+the run's notes say so. The test runs in a clean work tree of the head with the repo's own test command
 and a time limit:
 
     confirmed   the new test fails (by name, when commands.failures is set) and the head's tests pass
