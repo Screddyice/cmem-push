@@ -1,6 +1,9 @@
 """This repo's own .cmem-push.json: the settings the tool runs itself with."""
 import json
-import tomllib
+import os
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 from cmem_push import calibration, config
@@ -26,8 +29,13 @@ def test_pr_runs_the_end_to_end_tests_once():
     proof's fallback and `resolve` run `test` alone, and each of them must still run the e2e tests."""
     assert OWN["commands"]["test"] == "python3 -m pytest -q"
     assert OWN["commands"]["e2e"] == ""
-    pytest = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["tool"]["pytest"]
-    assert pytest["ini_options"]["testpaths"] == ["tests"], "`test` collects tests/e2e only while testpaths is tests"
+    root = Path(__file__).resolve().parents[2]
+    command = shlex.split(OWN["commands"]["test"])[1:] + ["--collect-only", "-p", "no:cacheprovider"]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}  # HOME is a temp folder: no user site
+    ran = subprocess.run([sys.executable, *command], cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr[-2000:]
+    listed = ran.stdout
+    assert any(line.startswith("tests/e2e/") for line in listed.splitlines()), "`test` no longer collects tests/e2e"
 
 
 def test_a_proof_runs_only_the_test_files_it_added():
