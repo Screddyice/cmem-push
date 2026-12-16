@@ -10,8 +10,8 @@ a CmemError that says so: a review that did not run is exit 3 and never sets a s
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, carrying, context, gh, gitio, history, judging, lessons, paths, pieces, proving,
-               records, routing, steps, verdicts)
+from . import (CmemError, briefing, carrying, context, gh, gitio, handoff, history, judging, lessons, parking, paths,
+               pieces, proving, records, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
@@ -26,11 +26,12 @@ class Options:
     comment: bool = False   # advisory mode: post the report as one comment
     mode: str = "full"
     why_quiet: str = ""     # why nothing is posted, for the report
+    label: str = ""         # put before each step's name: "#7 " when several pull requests are reviewed
 
 
 def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
     slug, repo = args.slug, args.repo
-    with steps.step(args, "pull request"):
+    with steps.step(args, opts.label + "pull request"):
         pr = gh.pr_view(slug, ref, FIELDS)
         try:
             number, sha, base, title = int(pr["number"]), pr["headRefOid"], pr["baseRefName"], str(pr["title"])
@@ -43,15 +44,24 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             raise gh.GhError(f"gh gave an unexpected head for PR #{number}: {sha!r}")
         if state != "OPEN":
             raise CmemError(f"PR #{number} is {str(state).lower()}, so there is nothing to review", exit_code=2)
+        labelled = parking.labelled(pr)
         if not opts.force:
             had = next((s for s in gh.statuses(slug, sha) if s["context"] == verdicts.CONTEXT and s["state"] in VERDICTS),
                        None)
-            if had:
+            parked = bool(had) and had["state"] != "success" and parking.was(had["description"])
+            if parked and not labelled:
+                result.notes.append(f"The label `{parking.LABEL}` was removed, so this head is reviewed again.")
+            elif had:
                 result.outcome, result.already = ("pass" if had["state"] == "success" else "fail"), True
                 result.reason = (f"this head already has a {verdicts.CONTEXT} status ({had['state']}: "
                                  f"{had['description']}); --force reviews it again")
+                if parked:
+                    result.reason = (f"this pull request is parked ({had['description']}); remove the label "
+                                     f"`{parking.LABEL}` or push a new commit to put it back in the queue")
                 return result
-    with steps.step(args, "diff"):
+            elif labelled:
+                result.notes.append("A new commit arrived on a parked pull request, so it is back in the queue.")
+    with steps.step(args, opts.label + "diff"):
         start = _fetch(repo, pr)
         diff = paths.diff(repo, start, sha)
         names = list(dict.fromkeys(item.path for item in paths.split_diff(diff)))
@@ -64,10 +74,10 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             result.outcome = "fail"
             result.reason = (f"the diff matches a secret pattern ({where}), so it was sent to no reviewer and "
                              "no scorer")
-            _publish(args, cfg, run, result, opts, hosted=False)  # nobody else is asked to read it either
+            _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)  # nobody else reads it either
             return result
     if not opts.force:
-        with steps.step(args, "carry") as step:
+        with steps.step(args, opts.label + "carry") as step:
             old = carrying.find(slug, cfg, run, number, sha, result.diff_hash)
             if old is None:
                 step.skip("no earlier head passed with this diff")
@@ -75,9 +85,24 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             result.outcome, result.carried_from = "pass", old
             result.reason = (f"the diff is the one that passed on {old[:12]}, byte for byte, so that pass was "
                              "carried to this head")
-            _publish(args, cfg, run, result, opts, hosted=False)
+            _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)
             return result
-    with steps.step(args, "brief"):
+    if handoff.wanted(pr, opts) and handoff.over(cfg, repo, start, sha):
+        with steps.step(args, opts.label + "split") as step:
+            made = handoff.split(args, pr)
+            if not made.parts:
+                step.skip(made.why)
+        if made.parts:  # the parts are reviewed instead; this head must not be merged beside them
+            result.outcome, result.split = "fail", made.parts
+            result.reason = (f"it is over the size limit, so `pr --split` made it a stack of {len(made.parts)} pull "
+                             f"requests ({', '.join(f'#{n}' for n in made.parts)}): review and merge those instead")
+            with steps.step(args, opts.label + "publish"):  # pr --split has told the pull request where it went
+                gh.set_status(slug, sha, verdicts.CONTEXT, result.state, verdicts.describe(result))
+                result.published = True
+            return result
+        result.notes.append(f"This pull request is over the size limit and was not split ({made.why}), so it was "
+                            "reviewed here.")
+    with steps.step(args, opts.label + "brief"):
         rules = context.load(repo, f"origin/{base}", list(cfg.review.context_files), cfg.review.context_chars)
         threads, cut = briefing.threads(slug, number)
         learned = lessons.find(title, names)
@@ -88,34 +113,42 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             file_map=lambda: pieces.file_map(names, lambda name: _start(repo, sha, name)),
             checks=_checks(slug, sha), rules=rules.text(), lessons=learned.text(), threads=threads, threads_cut=cut,
             flagged=briefing.flagged_text(paths.groups(names, flagged=list(cfg.paths.flagged))["flagged"]))
-    with steps.step(args, "earlier findings"):
+    with steps.step(args, opts.label + "earlier findings"):
         result.earlier = history.earlier(run, repo, slug, number, sha, diff)
-    with steps.step(args, "route"):
+    with steps.step(args, opts.label + "route"):
         summary = subject.pr_text + "\n\nChanged files:\n" + "\n".join(names[:200])
         route = routing.route(run, cfg, cfg.review.author, summary,
                               {"title": title, "paths": names, "bytes": len(diff.encode("utf-8", "surrogateescape"))})
         result.routed_by = route.routed_by
-    with steps.step(args, "review") as step:
+    with steps.step(args, opts.label + "review") as step:
         with proving.Prover(run, cfg, repo, slug, number, sha) as proof:
             outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run),
                                     proof.prove)
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
         result.pieces = outcome.pieces
+        result.heads = parking.heads(slug, number, sha)
+        result.parked = parking.due(cfg, result, result.heads)
         if result.exit_code:
-            step.fail(result.reason)
-    _publish(args, cfg, run, result, opts)
+            step.fail(result.parked and f"parked: {result.parked}" or result.reason)
+    _publish(args, cfg, run, result, opts, hosted=not result.parked, labelled=labelled)
     return result
 
 
-def _publish(args, cfg, run, result, opts, hosted=True) -> None:
+def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:
+    """Post the verdict. A parked pull request gets its label and record first, so a status that says
+    parked is never on a pull request without the label; one that is back in the queue loses the label."""
     if opts.why_quiet:
         result.notes.append(f"No status was set ({opts.why_quiet}).")
     body = verdicts.markdown(result, run)
     if opts.publish:
-        with steps.step(args, "publish"):
+        with steps.step(args, opts.label + "publish"):
+            if result.parked:
+                parking.park(args.slug, result)
+            elif labelled:
+                parking.release(args.slug, result.number)
             verdicts.publish(args.slug, result, body, hosted and cfg.review.hosted)
     elif opts.comment:
-        with steps.step(args, "comment"):
+        with steps.step(args, opts.label + "comment"):
             gh.pr_comment(args.slug, result.number, body)
 
 
@@ -144,8 +177,7 @@ def _recorder(slug, result, run):
 def _sent(repo, cfg, start, sha, diff, result) -> str:
     """The diff a reviewer is sent: without the files the size count leaves out (lockfiles, limits.exclude,
     generated files), which are named in the report. Whatever is left out, the hash is of the whole diff."""
-    made = [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated]
-    size = paths.measure(repo, start, sha, [*cfg.limits.exclude, *made])
+    size = paths.measure(repo, start, sha, handoff.excluded(cfg))
     out = {path: why for path, why in size.left_out.items() if why != "binary"}
     kept = "".join(item.text for item in paths.split_diff(diff) if item.path not in out)
     if not out or not kept:

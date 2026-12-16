@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from pathlib import Path
 
-from . import gh
+from . import gh, parking
 from .secrets import has_secret
 
 CONTEXT = "cmem-push/review"
@@ -51,6 +51,9 @@ class Result:
     published: bool = False
     already: bool = False       # this head had a status, so nothing was reviewed
     carried_from: str = ""      # the earlier head whose pass was carried to this one, so nothing was reviewed
+    parked: str = ""            # why the pull request is parked now; "" when it is not
+    split: list = field(default_factory=list)    # the stack `pr --split` made of it: pull request numbers
+    heads: list = field(default_factory=list)    # heads reviewed since it was last parked, this one last
     rules: dict = field(default_factory=dict)    # context.Rules.to_dict()
     lessons: dict = field(default_factory=dict)  # lessons.Lessons.to_dict()
     threads: int = 0
@@ -85,6 +88,7 @@ class Result:
                 "outcome": self.outcome, "reason": self.reason, "score": self.score, "threshold": self.threshold,
                 "routed_by": self.routed_by, "diff_hash": self.diff_hash, "mode": self.mode,
                 "published": self.published, "already": self.already, "carried_from": self.carried_from,
+                "parked": self.parked, "heads": self.heads, "split": self.split,
                 "rounds": rounds, "findings": [item.to_dict() for item in self.items],
                 "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces,
                 "earlier": self.earlier,
@@ -95,7 +99,8 @@ class Result:
 def describe(result: Result) -> str:
     """The status description. GitHub keeps 140 characters, so the reason is cut, never the hash."""
     tail = f" diff:{result.diff_hash}"
-    text = " ".join(f"{WORDS.get(result.outcome, result.outcome)}: {result.reason}".split())
+    said = f"parked: {result.parked}" if result.parked else f"{WORDS.get(result.outcome, result.outcome)}: {result.reason}"
+    text = " ".join(said.split())
     room = 140 - len(tail)
     return (text if len(text) <= room else text[:room - 3] + "...") + tail
 
@@ -130,7 +135,7 @@ def _tests(items) -> list:
 
 def markdown(result: Result, run) -> str:
     """The PR comment: reviewers, models, rounds, score, findings, and what was skipped or left out."""
-    lines = [f"## cmem-push review: {WORDS.get(result.outcome, result.outcome)}", "",
+    lines = [f"## cmem-push review: {'parked' if result.parked else WORDS.get(result.outcome, result.outcome)}", "",
              f"Head `{result.sha[:12]}` into `{result.base}`. {result.reason[:1].upper()}{result.reason[1:]}."]
     if result.rounds:
         score = "none" if result.score is None else f"{result.score:.2f}"
@@ -152,6 +157,8 @@ def markdown(result: Result, run) -> str:
         lines += _tests(ordered)
     if result.earlier:
         lines += ["", "### Earlier findings", "", *(f"- {line}" for line in result.earlier)]
+    if result.parked:
+        lines += parking.section(result)
     if result.carried_from:  # nothing was reviewed, so there is nothing a review used
         lines += ["", *(f"- {note}" for note in [*result.notes, *run.notes]), f"- Diff:{result.diff_hash}."]
         return ("\n".join(lines) + "\n").replace(str(Path.home()), "~")
