@@ -2,6 +2,8 @@
 against production, and one stacked on a pull request that just landed."""
 import json
 
+import pytest
+
 from fakes.stage_fakes import hub  # noqa: F401
 
 SLUG = "acme/widget"
@@ -163,6 +165,22 @@ def test_a_dry_run_sees_the_conflict_the_real_run_meets_once_it_is_moved(run_cli
     planned, found = both(run_cli, hub)
     assert planned["ready"] == [] and planned["skipped"][0]["reasons"] == ["conflicts with staging: left for resolve"]
     assert found["skipped"][0]["reasons"] == ["was retargeted to staging", "conflicts with staging: left for resolve"]
+    assert found["landed"] == [] and hub.pr(2)["state"] == "OPEN"
+
+
+@pytest.mark.parametrize("said, moved", [("UNKNOWN", False), ("MERGEABLE", True)])
+def test_what_github_says_never_lands_one_that_conflicts_with_staging(run_cli, hub, said, moved):
+    """Not decided yet: git is asked, and it stays where it is. Wrong even after the move: the merge itself fails."""
+    hub.open(1, files={"a.txt": "staging's\n"})
+    assert [pr["number"] for pr in stage(run_cli, hub)[1]["landed"]] == [1]
+    hub.open(2, base="main", files={"a.txt": "theirs\n"}, mergeable=said)
+    tip = hub.tip("staging")
+    code, found, err = stage(run_cli, hub)
+    assert code == 0, err
+    assert found["landed"] == [] and hub.pr(2)["state"] == "OPEN" and hub.tip("staging") == tip
+    assert (found["retargeted"] == [2]) is moved
+    (reason,) = found["skipped"][0]["reasons"]
+    assert reason.startswith("GitHub refused the merge") if moved else reason == "conflicts with staging: left for resolve"
 
 
 def test_the_path_rules_are_read_again_against_the_base_it_was_moved_to(run_cli, hub):
