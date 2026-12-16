@@ -457,10 +457,12 @@ diff gates only, for CI, and sets `cmem-push/size`; it never splits.
    landed, it stops before any test with exit 3.
 
 `review` takes a large or slow PR in pieces. This is the only choice for a contributor's PR, whose
-branch is not ours to restack. It happens when the diff is over `limits.diff_bytes`, or when a
-reviewer times out on the whole diff (a timeout is not a skip: the model is there, the input is
-too big). The diff is cut into pieces of at most `limits.piece_bytes`, a source file with its
-tests, and each piece is reviewed and scored on its own, one at a time. Every piece is sent with
+branch is not ours to restack. It happens when the diff is over `limits.diff_bytes`, or when no
+reviewer answered on the whole diff: a reviewer that times out is followed by the next one in the
+order, and the diff is cut only when none of them answered (a timeout is not a skip: the model is
+there, the input may be too big). The diff is cut into pieces of at most `limits.piece_bytes`, a
+source file with its tests, and each piece is reviewed and scored on its own, one at a time. When
+nobody answers on a piece either, the pieces are cut once more, to half that size. Every piece is sent with
 the full list of changed files and a line on what each one holds, because a reviewer that sees one
 piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
 reads: this is piece N of M, the other pieces are in the same PR and reviewed separately, and
@@ -688,7 +690,8 @@ of six pieces had still not passed.
 
 - Too big. A PR over the limit on a branch this tool may restack is split by `pr --split` into a
   stack and the parts are reviewed, not the pieces. Pieces are only for a contributor's branch.
-  The hourly run does this for a PR opened by hand, and `pr --check` sets `cmem-push/size` in CI.
+  The hourly review (on a machine where `install --schedule` was run) does this for a PR opened by
+  hand, and `pr --check` sets `cmem-push/size` in CI.
 - A blocking finding is checked before it blocks. A different model is asked for a test that fails
   because of it. The test runs in the clean worktree with the repo's own test command and a time
   limit. It fails: the finding is `confirmed` and the test is kept. It passes: the same model must
@@ -714,8 +717,9 @@ of six pieces had still not passed.
   start, so its reviews are used ("Already raised") and its pushes and merges are turned off. Our own
   PRs stay drafts until `stage` is about to land them.
 - Nobody answered. The next reviewer is asked, then the diff is cut smaller, then the PR is left
-  for the next hourly run, which reviews every open PR that has no status on its head. Exit 3 for
-  this run; no status is set.
+  for the next `review --all`, which reviews every open PR that has no status on its head. CI never
+  calls a model: that run happens every hour only on a machine where `install --schedule` was run.
+  Exit 3 for this run; no status is set.
 - Unsure. A score under the threshold with nothing confirmed gets another round from a different
   model, up to `review.max_rounds`.
 - Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
@@ -723,8 +727,10 @@ of six pieces had still not passed.
   comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
   the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
   Removing the label puts it back in the queue: `review` treats a parked head whose label is gone as
-  having no status. A new commit does the same. A head no reviewer answers on is not asked every
-  hour for ever: after `review.max_silent_runs` (3) runs in a row in which every reviewer asked gave
+  having no status. A new commit does the same, with one exception: a commit that leaves the lines
+  the PR adds and removes as they were (the hash above) while a blocking finding on them is still
+  open keeps the failure and the label, and no reviewer is asked. A head no reviewer answers on is
+  not asked every hour for ever: after `review.max_silent_runs` (3) runs in a row in which every reviewer asked gave
   no answer on the same head, counted from the ledger rows review writes for a reviewer with no
   answer, the PR is parked with the reason "no reviewer answered N runs in a row". A run that got an
   answer, a new head, or the label taken off starts the count again.
