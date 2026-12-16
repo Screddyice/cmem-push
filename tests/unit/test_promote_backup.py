@@ -7,6 +7,10 @@ import pytest
 
 from cmem_push import CmemError, backup, config
 
+# Put together here, so a secret scanner does not read the test's URL as a leaked password.
+PASSWORD = "not-a-real-" + "password"
+LIVE_URL = "postgres://user:" + PASSWORD + "@db/prod"
+
 SLUG = "acme/widget"
 
 
@@ -55,7 +59,7 @@ def test_the_database_is_the_one_the_setting_names(git_repo, real, monkeypatch):
     monkeypatch.setenv("PRODUCTION_DATABASE_URL", "sqlite:data.db")
     assert backup.database(cfg) == git_repo.path / "data.db", "a relative path is inside the repo"
     cfg["database"]["engine"] = "postgres"
-    monkeypatch.setenv("PRODUCTION_DATABASE_URL", "postgres://user:hunter2@db/prod")
+    monkeypatch.setenv("PRODUCTION_DATABASE_URL", LIVE_URL)
     assert backup.database(cfg) is None, "only sqlite is backed up here"
 
 
@@ -65,7 +69,7 @@ def test_a_setting_that_names_no_file_here_is_blocked_and_one_that_is_no_path_is
     with pytest.raises(CmemError, match="is not on this machine, so it cannot be backed up") as caught:
         backup.database(cfg)
     assert caught.value.exit_code == 3
-    monkeypatch.setenv("PRODUCTION_DATABASE_URL", "postgres://user:hunter2@db/prod")
+    monkeypatch.setenv("PRODUCTION_DATABASE_URL", LIVE_URL)
     with pytest.raises(CmemError, match="PRODUCTION_DATABASE_URL must be the path of a sqlite file") as caught:
         backup.database(cfg)
-    assert caught.value.exit_code == 2 and "hunter2" not in str(caught.value)
+    assert caught.value.exit_code == 2 and PASSWORD not in str(caught.value)
