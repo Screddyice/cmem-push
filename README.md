@@ -318,7 +318,9 @@ code.
 - A new head is checked against what earlier reviews found (`src/cmem_push/history.py`). Each
   finding from an earlier head that is still open is put to JEV once, ten to a call, with what
   changed since that review: does it address the finding? A yes of 0.80 or more marks the finding
-  `fixed` in the ledger; anything else leaves it `open`. Every earlier finding and its outcome is
+  `fixed` in the ledger; anything else leaves it `open`. When JEV gives no number for one finding
+  of a call, the answers it did give still count, and only the findings without one stay `open`; the
+  report says how many. Every earlier finding and its outcome is
   shown to the next reviewer as already raised and to the scorer. A new head starts its rounds
   from one.
 - `--dismiss ID "why"` marks one finding of this repo as `dismissed` with the reason. Only the
