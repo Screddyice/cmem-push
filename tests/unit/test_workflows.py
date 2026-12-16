@@ -90,4 +90,4 @@ def test_ci_is_started_once_and_a_run_that_shows_up_late_is_waited_for(hub):
 def test_a_run_of_another_workflow_is_not_ci(hub):
     sha = hub.tip("staging")
     hub.actions(sha, "to-staging.yml")
-    assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, asks=1) is True
+    assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, sleep=lambda _: None) is True

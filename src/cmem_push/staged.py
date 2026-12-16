@@ -109,7 +109,7 @@ def start_ci(args, found: dict) -> int:
         return 0
     with steps.step(args, "start CI") as step:
         try:
-            started = workflows.start_ci(args.slug, file, cfg.base, sha, workflows.ASKS if found["landed"] else 1)
+            started = workflows.start_ci(args.slug, file, cfg.base, sha)
         except gh.GhError as failed:
             step.block(str(failed))
             found["ci"] = {"workflow": file, "sha": sha, "state": "failed", "why": str(failed)}

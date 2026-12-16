@@ -96,6 +96,9 @@ def merge(state, pr, argv):
                 git(work, "cherry-pick", commit)
         git(work, "push", "-q", "origin", f"HEAD:refs/heads/{pr['base']}")
         pr["state"], pr["merge_commit"] = "MERGED", git(work, "rev-parse", "HEAD")
+        if state.get("push_starts"):  # a push made with a person's token starts this workflow
+            state.setdefault("actions_runs", {})[pr["merge_commit"]] = [
+                {"id": 8000 + pr["number"], "path": f".github/workflows/{state['push_starts']}", "event": "push"}]
     if state.get("merge_then_fail"):  # the merge was done, and the answer got lost on the way back
         raise Refused(state["merge_then_fail"])
     return ""

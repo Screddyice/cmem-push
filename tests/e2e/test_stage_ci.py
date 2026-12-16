@@ -36,8 +36,19 @@ def test_a_start_github_refuses_ends_the_run_red_and_the_next_run_tries_again(ru
     code, found, err = stage(run_cli, hub)
     assert code == 3 and found["ci"]["state"] == "failed" and "HTTP 403" in found["ci"]["why"]
     assert f"CI was not started on {hub.tip('staging')[:8]}" in err
+    asked = len(hub.calls(r"/actions/runs\?head_sha="))
+    assert asked == 3, "a push just before the run may have started CI that GitHub does not list yet"
     code, found, _ = stage(run_cli, hub)
     assert code == 0 and found["ci"]["state"] == "started" and len(started(hub)) == 2
+
+
+def test_a_landing_whose_push_started_ci_gets_no_second_run(run_cli, hub):
+    ci(hub)
+    hub.set(push_starts="ci.yml")
+    hub.open(1)
+    code, found, err = stage(run_cli, hub)
+    assert code == 0 and found["ci"]["state"] == "has a run" and started(hub) == []
+    assert f"ci.yml has a run on {hub.tip('staging')[:8]}" in err
 
 
 def test_without_the_setting_the_run_says_ci_was_not_looked_at_and_starts_nothing(run_cli, hub):
