@@ -70,6 +70,15 @@ def test_an_availability_file_that_cannot_be_read_skips_nobody_and_is_noted(fake
     assert len(run.notes) == (0 if content == '{"codex": {}}' else 1)
 
 
+def test_one_unreadable_provider_in_the_availability_file_does_not_hide_the_others(fake_jury):
+    fake_jury.set(chain=FOUR)
+    fake_jury.availability({"cursor": "down", "codex": {"gpt-a": {**DOWN, "checked": time.time()}}, "grok": {"m": 1}})
+    run = jury.Run()
+    assert jury.reviewers("claude", run) == ["cursor", "devin", "grok"]
+    assert run.skipped == {"codex": "the router marks every codex model unavailable (401)"}
+    assert len(run.notes) == 2 and "cursor" in run.notes[0] and "grok" in run.notes[1]
+
+
 def test_no_availability_file_skips_nobody(fake_jury):
     fake_jury.set(chain=FOUR)
     run = jury.Run()
@@ -105,6 +114,25 @@ def test_an_auth_credit_quota_or_usage_error_is_a_skip(fake_jury, reason):
     fake_jury.set(peers={"devin": {"fail": reason}})
     failure = jury.ask("devin", "i", "c", "claude", jury.Run())
     assert isinstance(failure, jury.Failure) and (failure.kind, failure.reason) == ("skipped", reason)
+
+
+@pytest.mark.parametrize("reason", [
+    "API Error: 402", "HTTP 403", "status code 401", "403 Forbidden", "billing hard limit has been reached",
+    "Billing error: card declined", 'API Error: {"type": "authentication_error"}',
+])
+def test_an_error_code_or_a_billing_error_is_a_skip(fake_jury, reason):
+    fake_jury.set(peers={"devin": {"fail": reason}})
+    assert jury.ask("devin", "i", "c", "claude", jury.Run()).kind == "skipped"
+
+
+@pytest.mark.parametrize("reason", [
+    'File "billing.py", line 401, in charge', "the diff renames billing_total to invoice_total",
+    "wrote 403 bytes and stopped", "KeyError: 402",
+])
+def test_a_number_or_the_word_billing_in_passing_does_not_skip_a_healthy_reviewer(fake_jury, reason):
+    fake_jury.set(peers={"devin": {"fail": reason}})
+    run = jury.Run()
+    assert jury.ask("devin", "i", "c", "claude", run).kind == "failed" and run.skipped == {}
 
 
 def test_a_reviewer_the_jury_lists_as_out_is_a_skip(fake_jury):

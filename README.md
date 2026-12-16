@@ -198,7 +198,11 @@ for peer in jury.reviewers("claude", run):    # "claude" wrote the change
   `reviewers` also skips a reviewer before it is asked when the router's availability file
   (`CMEM_PUSH_AVAILABILITY`, default `~/.local/state/model-routing/availability.json`) marked every
   one of its models unavailable in the last 24 hours. That file is keyed by the provider CLI's
-  name, which is the reviewer's name in the jury.
+  name, which is the reviewer's name in the jury. An entry that cannot be read skips nobody and is
+  noted in `run.notes`; the other entries still count.
+- The skip rule reads the failure text. A status code (401, 402, 403) counts beside an error word or
+  its HTTP name and `billing` beside its problem, so a number or that word in a tool's own output
+  does not take a healthy reviewer out.
 - `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a
   skip, also when the same message names a limit or an error code. `ask` adds it to `run.timed_out`.
 - `failed`: anything else. Try the next reviewer.

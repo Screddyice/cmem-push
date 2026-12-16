@@ -36,13 +36,16 @@ AVAILABILITY_HOURS = 24  # how long the router itself trusts a mark for auth, cr
 BRIDGE = Path(__file__).with_name("jury_bridge.py")
 SKIPPED, TIMED_OUT, FAILED = "skipped", "timed_out", "failed"
 
+# A reason can end in a line of a tool's own output, so a bare number or the word "billing" does not
+# count: 401, 402 and 403 count beside an error word or their HTTP name, billing beside its problem.
 _SKIP = re.compile(
     r"not (logged|signed) in|(log|sign) ?in (required|again|first)|please (log|sign) ?in|run /login|"
-    r"authentication (required|failed|error)|unauthori[sz]ed|\b401\b|\b403\b|"
+    r"authentication[ _](required|failed|error)|unauthori[sz]ed|"
+    r"\b(http|status|error|code)\W{0,3}40[123]\b|\b40[123]\W{0,3}(unauthori[sz]ed|payment required|forbidden)|"
     r"invalid (api[ _-]?key|token|credentials)|(token|session) (has )?expired|"
     r"usage limit|quota|out of (credits?|tokens|usage)|insufficient (credits?|balance|funds)|credit balance|"
-    r"not included in your|payment required|\b402\b|billing|spend(ing)? limit|"
-    r"not installed|could not start", re.I)
+    r"not included in your|payment required|billing (hard )?limit|billing (error|issue|problem)|"
+    r"spend(ing)? limit|not installed|could not start", re.I)
 _TIMED_OUT = re.compile(r"timed out", re.I)
 # Which maker a model or reviewer name belongs to. The first match wins.
 _FAMILIES = (("claude", "anthropic"), ("fable", "anthropic"), ("opus", "anthropic"), ("sonnet", "anthropic"),
@@ -202,14 +205,19 @@ def _availability(run: Run) -> dict[str, str]:
         return out  # no router on this machine
     try:
         data = json.loads(path.read_text())
-        oldest = time.time() - AVAILABILITY_HOURS * 3600
-        for provider, models in data.items():
+        providers = list(data.items())
+    except (OSError, ValueError, AttributeError) as exc:
+        run.notes.append(f"could not read the availability file {path}: {type(exc).__name__}; it skipped nobody")
+        return {}
+    oldest = time.time() - AVAILABILITY_HOURS * 3600
+    for provider, models in providers:
+        try:  # one provider's entry that cannot be read says nothing about the others
             marks = list(models.values())
             if marks and all(mark["ok"] is False and mark.get("kind") != "rate_limit"
                              and float(mark.get("checked") or 0) >= oldest for mark in marks):
                 out[provider] = (f"the router marks every {provider} model unavailable "
                                  f"({str(marks[0].get('reason') or marks[0].get('kind') or 'no reason given')[:80]})")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        run.notes.append(f"could not read the availability file {path}: {type(exc).__name__}; it skipped nobody")
-        return {}
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            run.notes.append(f"could not read the availability file's entry for {provider}: "
+                             f"{type(exc).__name__}; it did not skip {provider}")
     return out
