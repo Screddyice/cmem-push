@@ -45,8 +45,47 @@ _Not built yet._
 
 ### pr
 
-`cmem-push pr` is not a command yet. Its parts are being built one at a time, each as a library with
-tests:
+`cmem-push pr` takes the branch you are on to an open pull request, and only when the change is
+proven:
+
+```sh
+cmem-push pr                                   # check, prove, push, open or update the pull request
+cmem-push pr --draft                           # open it as a draft
+cmem-push pr --no-tests-reason "docs build"    # production code changed and no test can cover it
+cmem-push pr --check                           # CI: the diff gates and the cmem-push/size status only
+```
+
+It works in this order and stops at the first thing that fails. Nothing is pushed or opened unless
+every step passed.
+
+1. Fetch the base and take the change: everything from where the branch left its base to the
+   commit, which is what the pull request will show. The base is `--base`, else the base of the
+   branch's open pull request, else the repo's base.
+2. Run the diff gates (see [Diff checks and size](#diff-checks-and-size)). A failed gate ends the
+   run before any test.
+3. Check the commit out into a clean folder and run `lint`, `typecheck`, `test` and `e2e` there.
+4. Run the red-first proof: the tests the change touches must fail on the base code.
+5. Push the commit that was checked, then open the pull request, or update the one that is open.
+
+The description is written from the run: what changes and why (from your commits, or `--title`,
+`--what` and `--why`), each command with its time and the end of its real output, the proof, and
+the gate results. Every step's time is printed and kept in the ledger, with the total.
+
+Exit code 1 means a gate, a command or the proof failed. Exit code 3 means a check could not run (a
+command timed out or could not start, GitHub could not be reached). Exit code 2 is a usage error:
+no branch, on the base branch itself, or nothing new to open. In advisory mode (no write permission
+on the repo) every check still runs, nothing is pushed or opened, and the output says what a run
+with write permission would do. Changes you have not committed are not tested and are not in the
+pull request; `pr` says so when it sees any.
+
+`pr --check` runs step 2 alone and sets the `cmem-push/size` commit status. It runs no test, does
+not fetch and opens nothing, so it suits every push in CI. Check the repo out with its history
+(`fetch-depth: 0`) and name the pull request's base and head commit:
+`cmem-push pr --check --base "$BASE" --head "$SHA"`. The status is about size alone: it is `success`
+when the change is inside `limits.diff_bytes` and `limits.files` even if another gate failed, while
+the exit code is 1 when any gate failed.
+
+How each part works:
 
 - The diff gates, in `cmem_push/gates.py`: see [Diff checks and size](#diff-checks-and-size).
 - The testing environment, in `cmem_push/proof.py`. `proof.worktree(repo, sha)` checks one commit out
@@ -82,6 +121,18 @@ tests:
   `commands.proof` with `{files}` where the test files go, for example
   `python3 -m pytest -q {files}`. With `commands.failures` set and a baseline, a failure counts only
   when the base does not already have it.
+- Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
+  the reason is its message body, unless you give them. The description has four parts: what
+  changes, why, how it was tested (each command, how long it took and the end of its real output,
+  plus the red-first proof) and the checks. Output that looks like it holds a key or token is left
+  out.
+
+  The description sits between two markers, `<!-- cmem-push:pr -->` and `<!-- /cmem-push:pr -->`.
+  When the pull request is already open, only that block is replaced: what you wrote around it
+  stays, and so does a title you edited. The push sends the exact commit that was checked, not
+  whatever the branch has become since. It never overwrites a branch: if origin's branch has commits
+  yours does not (after a rebase or an amend, say), nothing is pushed or opened and the run ends
+  with exit code 3, telling you to pull or to push the rewritten branch yourself.
 - The baseline, in `cmem_push/baseline.py`, for a repo whose base branch already has failing tests.
   Set `commands.baseline` to `true` and `commands.failures` to a regular expression that finds a
   failing test's name in the test output (its first group, or the whole match). The test command is
@@ -305,7 +356,25 @@ out of the history, and `review` will not send that diff to a model.
 ## Splitting a big change
 
 `cmem_push/pieces.py` works out how to split a change that is over the size limit into a stack of
-smaller pull requests. `pr` will use it; `pr` is not built yet.
+smaller pull requests, and `cmem_push/splitting.py` puts its steps together for `pr`. `pr` does not
+split yet: a change over the limit still fails the size gate.
+
+`splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
+
+1. Files that must travel together become one unit: a source file with its tests, every file
+   matching one `split.pairs` entry, and both names of a renamed file.
+2. A unit comes after the units it imports from. Units that import each other become one unit,
+   because they only pass their tests together.
+3. When the order cannot be read from the files (a language whose imports are not read, a file that
+   does not parse), the model router is asked once, read-only, to propose one. The proposal only
+   decides what the imports left open, and each part still has to prove itself. No router, or an
+   answer that is not an order, changes nothing: the computed order is kept and the plan says so.
+4. Units fill parts up to `limits.diff_bytes` and `limits.files`. A unit over the limit on its own
+   is its own part and is flagged.
+5. A part that adds production code and no test is joined to the part after it, because it could
+   prove nothing on its own. `--no-tests-reason` switches this rule off.
+
+The pieces it is built from:
 
 - `pieces.units(names, pairs)` groups files that must travel together: a source file with its tests
   by name (`foo.py` with `test_foo.py`, `foo.ts` with `foo.test.ts` or `foo.spec.ts`, `conn.go` with

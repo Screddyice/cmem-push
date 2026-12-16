@@ -176,6 +176,37 @@ def _overlay(repo, tree, head: str, tests: list) -> None:
         gitio.git(tree, "--literal-pathspecs", "checkout", "--quiet", head, "--", *there)
 
 
+def _generated(cfg) -> list[str]:
+    return [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated]
+
+
+def _command(cfg, tests: list) -> str:
+    single = cfg.commands.get("proof", "")
+    if single and "{files}" not in single:
+        raise CmemError('"commands.proof" must hold {files}, the place for the changed test files', exit_code=2)
+    return single.replace("{files}", " ".join(shlex.quote(name) for name in tests)) or cfg.commands.test
+
+
+def before(cfg, names, reason: str = "") -> Proof | None:
+    """What can be said about the proof without running anything, or None when the tests have to be run.
+
+    `pr` asks this first, so a change with no test at all is turned back before the suite runs.
+    """
+    found = kinds(names, _generated(cfg))
+    tests = found["tests"]
+    if not found["production"]:
+        return Proof("not_needed", "only tests changed" if tests else "no production code changed", tests)
+    if reason:
+        return Proof("waived", reason, tests)
+    if not tests:
+        return Proof("no_tests", "production code changed and no test did. Add a test that fails without the "
+                     "change, or say why none is needed with --no-tests-reason.")
+    if not _command(cfg, tests):
+        return Proof("blocked", "tests changed and no test command is set (commands.test), so nothing can "
+                     "show that they fail on the base code", tests)
+    return None
+
+
 def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", known=None) -> Proof:
     """The base half of the red-first proof: the tests the change touches, run on the base code, must fail.
 
@@ -187,22 +218,11 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
     The run is commands.proof when set, with "{files}" standing for the changed test files, each quoted
     for the shell. Without it the whole test command runs.
     """
-    found = kinds(names, [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated])
-    tests = found["tests"]
-    if not found["production"]:
-        return Proof("not_needed", "only tests changed" if tests else "no production code changed", tests)
-    if reason:
-        return Proof("waived", reason, tests)
-    if not tests:
-        return Proof("no_tests", "production code changed and no test did. Add a test that fails without the "
-                     "change, or say why none is needed with --no-tests-reason.")
-    single = cfg.commands.get("proof", "")
-    if single and "{files}" not in single:
-        raise CmemError('"commands.proof" must hold {files}, the place for the changed test files', exit_code=2)
-    command = single.replace("{files}", " ".join(shlex.quote(name) for name in tests)) or cfg.commands.test
-    if not command:
-        return Proof("blocked", "tests changed and no test command is set (commands.test), so nothing can "
-                     "show that they fail on the base code", tests)
+    settled = before(cfg, names, reason)
+    if settled:
+        return settled
+    tests = kinds(names, _generated(cfg))["tests"]
+    command = _command(cfg, tests)
     from . import baseline  # baseline imports this module
     proof = Proof("proved", tests=tests)
 
