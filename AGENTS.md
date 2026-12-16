@@ -291,7 +291,8 @@ A diff cut into pieces is reviewed piece by piece, and the run's ledger row keep
 passed, by piece digest (`detail.piece_passes`, a preflight row of this repo), also when the review
 as a whole fails. A later `preflight --review` of the same repo does not send a piece whose digest
 passed before (`remembered.combined_passes`); a piece whose change differs in any line is asked again.
-Nothing is kept from a blocked run, from a diff no model was sent, or for a piece with a blocking
+Nothing is kept from a run that was blocked before its verdict (one blocked after it, because an issue
+could not be filed or the status not set, keeps its pieces and known findings), from a diff no model was sent, or for a piece with a blocking
 finding that was confirmed or not disproven. Pull request reviews keep theirs in review rows, so
 neither reads the other's. The report and `--json` give `pieces`: `total`, `asked` and `carried`.
 `--force` (only with `--review`) carries nothing and asks about every piece.

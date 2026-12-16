@@ -66,7 +66,8 @@ def piece_passes(slug, number) -> dict:
 def keep_combined(args, passes: dict, known) -> None:
     """Put a combined review's piece scores (digest -> score, 0 for one that did not pass) in its run row, and
     every known finding a release of this commit would go out with.
-    Called only once a review has a verdict: a run that was blocked, or a diff no model was sent, keeps none."""
+    Called only once a review has a verdict: a run blocked before that, or a diff no model was sent, keeps none. One
+    blocked after it (an issue that could not be filed) keeps both, and the next run files what is missing."""
     args.detail["piece_passes"] = dict(passes)
     args.detail["known_findings"] = list(known)
 

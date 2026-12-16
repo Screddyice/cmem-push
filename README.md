@@ -865,7 +865,7 @@ its own review. It needs models, so run it on your machine; CI never runs it.
   `--to` do not go with `--review` (exit 2).
 - A big diff is reviewed in pieces, up to `review.lanes` at a time. The run remembers which pieces passed, even when the review
   fails, so the next `preflight --review` only asks about pieces that are new or changed. A piece
-  that had a blocking finding is asked again, and a run that stopped with exit 3 remembers nothing.
+  that had a blocking finding is asked again, and a run that stopped with exit 3 before it had a verdict remembers nothing.
   The report says how many pieces were asked and how many were carried from an earlier run, so a
   carried pass is never read as a fresh one. `preflight --review --force` reviews every piece again.
 - A small fix changes only the piece it is in. A bigger one can push a file into the next piece, and

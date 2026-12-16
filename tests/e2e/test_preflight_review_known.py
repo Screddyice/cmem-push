@@ -1,6 +1,7 @@
 """End to end: `preflight --review` with promote.hold_on "serious": a confirmed finding that does none of the
 four harms becomes an issue and the release goes ahead. The models and gh are fakes."""
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -179,6 +180,22 @@ def test_a_held_run_keeps_the_known_finding_of_another_piece_for_the_next(run_cl
     release.change("docs/gamma.txt", "fixed")
     code, found, err = review(run_cli, release.scene)
     assert code == 0 and len(release.filed()) == 1 and found["pieces"]["asked"] == 1, err
+
+
+def test_a_kept_finding_the_rule_no_longer_lets_through_holds_every_run_until_force(run_cli, release, fake_gh):
+    """Such an entry was kept by an earlier version. Its piece is carried as passed, and the finding still holds."""
+    review(run_cli, release.scene, "--no-publish")
+    with sqlite3.connect(ledger.path()) as db:
+        kept, = db.execute("SELECT detail_json FROM runs WHERE command = 'preflight'").fetchone()
+        detail = json.loads(kept)
+        detail["known_findings"][0]["answer"]["confidence"] = 0.5
+        db.execute("UPDATE runs SET detail_json = ?", [json.dumps(detail)])
+    for word in ("moved", "again"):
+        release.change("docs/gamma.txt", word)
+        code, found, err = review(run_cli, release.scene)
+        assert code == 1 and found["pieces"]["asked"] == 1 and "JEV was unsure" in found["reason"], err
+        assert "state=failure" in posted(fake_gh)[-1] and release.filed() == []
+    assert review(run_cli, release.scene, "--force")[0] == 0 and len(release.filed()) == 1
 
 
 def test_an_unknown_value_is_a_config_error(run_cli, release):
