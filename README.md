@@ -439,7 +439,8 @@ found.items, found.down, found.left_out, found.text()
 - Each source is an MCP server over stdio, started from a command line you set:
   `CMEM_PUSH_LESSONS_CORPUS` (its `corpus_search` tool) and `CMEM_PUSH_LESSONS_MEM` (its `search`
   tool). Nothing is set by default. The search is sent once the server has answered the handshake,
-  and the server's input stays open until it has answered the search.
+  and the server's input stays open until it has answered the search. A line it prints that cannot be
+  read as JSON is skipped.
 - The question is the PR title and the changed paths, never the diff. Email addresses and links
   are taken out of it, and a title or path that matches the secret pattern is not sent at all.
 - A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
