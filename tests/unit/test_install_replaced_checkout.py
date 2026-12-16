@@ -45,7 +45,7 @@ def a_worktree_of_their_repo(repo, tmp_path):
     repo.git("worktree", "add", "-q", "-b", "theirs", channel(), "origin/staging")
 
 
-def a_link_to_their_folder(repo, tmp_path):
+def our_clone_moved_and_linked_back(repo, tmp_path):
     channel().rename(tmp_path / "moved")
     channel().symlink_to(tmp_path / "moved")
 
@@ -56,6 +56,10 @@ def our_clone_pointed_at_their_fork(repo, tmp_path):
     git(channel(), "remote", "set-url", "origin", fork)
 
 
+def our_clone_without_its_origin(repo, tmp_path):
+    git(channel(), "remote", "remove", "origin")
+
+
 def a_list_written_before_checkouts_were_marked(repo, tmp_path):
     record = channel().parents[1] / "install.json"
     data = json.loads(record.read_text())
@@ -64,8 +68,8 @@ def a_list_written_before_checkouts_were_marked(repo, tmp_path):
 
 
 # Every one of these is clean and holds nothing its source lacks, so the check for unsaved work does not protect it.
-REPLACED = (another_project, their_own_clone_of_the_tool, a_worktree_of_their_repo, a_link_to_their_folder,
-            our_clone_pointed_at_their_fork, a_list_written_before_checkouts_were_marked)
+REPLACED = (another_project, their_own_clone_of_the_tool, a_worktree_of_their_repo, our_clone_moved_and_linked_back,
+            our_clone_pointed_at_their_fork, our_clone_without_its_origin, a_list_written_before_checkouts_were_marked)
 
 
 @pytest.mark.parametrize("replace", REPLACED)
