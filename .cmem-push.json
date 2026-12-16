@@ -1,7 +1,8 @@
 {
   "base": "staging",
   "production": "main",
-  "commands": {"lint": "", "test": "python3 -m pytest -q", "e2e": "python3 -m pytest -q tests/e2e"},
+  "commands": {"lint": "", "test": "python3 -m pytest -q", "e2e": "python3 -m pytest -q tests/e2e",
+               "proof": "python3 -m pytest -q {files}"},
   "review": {"calibration": [[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]]},
   "stage": {"ci_account": "github-actions[bot]"},
   "database": {"engine": "sqlite", "migrations": "src/cmem_push/migrations"}

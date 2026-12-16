@@ -19,7 +19,7 @@ _BRANCH = re.compile(r"^(?!-)(?!.*(?:\.\.|@\{|//))[^\s~^:?*\[\\]+(?<![./])$")
 DEFAULTS = {
     "base": "",
     "production": "main",
-    "commands": {"lint": "", "test": "", "e2e": "", "typecheck": "", "baseline": False, "failures": ""},
+    "commands": {"lint": "", "test": "", "e2e": "", "typecheck": "", "baseline": False, "failures": "", "proof": ""},
     "limits": {"diff_bytes": 35000, "files": 50, "exclude": [], "piece_bytes": 28000},
     "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
                "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
@@ -222,6 +222,8 @@ def _check(cfg: Config, root: Path, bad) -> None:
         _regex(commands["failures"], "commands.failures", bad)
     elif commands["baseline"]:  # nothing could tell which tests failed on the base
         raise bad("commands.failures", 'must be set when "commands.baseline" is true')
+    if commands["proof"].strip() and "{files}" not in commands["proof"]:
+        raise bad("commands.proof", "must hold {files}, where the test files go")
     if database["engine"] == "app" and not database["rehearse"]["open"].strip():
         raise bad("database.rehearse.open", 'must be set when "database.engine" is app')
     version = database["version"]

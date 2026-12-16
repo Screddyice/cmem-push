@@ -520,11 +520,21 @@ them one at a time.
 **Proof.** `src/cmem_push/proving.py` puts a blocking finding to the proof before it blocks. A
 model from another family than the one that raised it is asked, through the model router
 (`resolve.host`), to write a test that fails because of it. The test runs in a clean work tree of
-the head with `commands.test` and a time limit of 15 minutes.
+the head with `commands.test`, or with `commands.proof` when that is set, and a time limit of 15
+minutes.
+
+Set `commands.proof` (for example `python3 -m pytest -q {files}`) on a slow suite: without it every
+proof costs a whole test run, and can pass its time limit and stay `unproven`. It runs only the files
+the model added, quoted for the shell in place of `{files}`, and a failure confirms the finding with no
+check of whether the head already fails, since no older test ran. The trade: a new test that fails
+only beside the rest of the suite is not noticed, and any other failure of the proof command confirms
+too, so a head that cannot import its own code confirms every finding (it blocks, which is the safe
+side). A proof command the shell cannot start (exit 126 or 127) leaves the finding `unproven` and says
+so.
 
 | Result | When | What it means |
 |---|---|---|
-| `confirmed` | The new test fails, and the head's tests pass without it | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
+| `confirmed` | The new test fails, and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
@@ -1659,7 +1669,7 @@ are the defaults:
 ```json
 {
   "merge": {"method": "merge", "subject": ""},
-  "commands": {"typecheck": "", "baseline": false, "failures": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": ""},
   "limits": {"exclude": [], "piece_bytes": 28000},
   "split": {"pairs": []},
   "gates": {"readme": true, "patterns": []},
@@ -1689,6 +1699,8 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `gates.patterns` holds `{"name", "pattern", "paths"}`. `pattern` is a Python regular expression that
   must not match an empty line. `paths` may be left out, which means every file.
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
+- `commands.proof`, when set, must hold `{files}`, the place for the test files it runs. It is used by
+  the red-first proof of `pr` and by the proof of a blocking finding in `review`.
 - `triage.verdicts` maps a name to `{"means", "next"}`, with `next` one of `land`, `finish`, `close`,
   `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
   and `HOLD`. `triage.protected_verdict` must be one of the names.
