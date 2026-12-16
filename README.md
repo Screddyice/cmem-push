@@ -62,9 +62,15 @@ records.put_baseline("owner/repo", base_sha, "python3 -m pytest -q", ["tests/tes
 records.get_baseline("owner/repo", base_sha, "python3 -m pytest -q")["failures"]
 ```
 
-The tables are created the next time a command opens the ledger. A write returns the new row's id.
+The tables are created the next time a command opens the ledger. An `add_` or `start_` write returns
+the new row's id (`add_findings`: a list of ids). A whole-number column takes a whole number and a
+number column a finite number: `1.5` rounds, `"fast"` seconds and `true` as an id are refused.
+When a review's findings are stored, with it or later through `add_findings`, its `blocking` and
+`minor` totals are their count. A review recorded with totals alone keeps the totals it was given.
 A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
-logins: an email address is taken out of notes before they are saved and refused as a reviewer name.
+logins: an email address is taken out of notes before they are saved and refused in a name column
+(reviewer, model, routed_by, verdict, diagnoser, solver). A version pin such as `lodash@4.17.21` is
+not an address and stays as written.
 
 ## Version 2 settings
 

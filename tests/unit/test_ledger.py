@@ -34,7 +34,8 @@ def test_migrate_twice_is_idempotent(tmp_path):
     assert {"runs", "schema_migrations"} <= tables(db)
     with sqlite3.connect(db) as conn:
         rows = conn.execute("SELECT version, name, checksum, applied_at FROM schema_migrations").fetchall()
-    assert len(rows) == 2 and rows[0][:2] == (1, "runs") and len(rows[0][2]) == 64 and rows[0][3]
+    assert [row[:2] for row in rows] == [(1, "runs"), (2, "records")]
+    assert all(len(row[2]) == 64 and row[3] for row in rows)
 
 
 def test_an_edited_migration_is_refused(tmp_path, migrations):
@@ -223,3 +224,18 @@ def test_two_migrations_with_one_number_are_named_as_a_duplicate(tmp_path):
     with pytest.raises(ledger.LedgerError) as caught:
         ledger.migrate(tmp_path / "ledger.db", folder)
     assert "0001" in str(caught.value) and "same number" in str(caught.value)
+    import sqlite3
+    tables = sqlite3.connect(tmp_path / "ledger.db").execute("SELECT name FROM sqlite_master").fetchall()
+    assert ("a",) not in tables, "the first of the two must not be applied before the second is noticed"
+
+
+def test_every_pending_migration_is_checked_before_any_is_applied(tmp_path):
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_fine.sql").write_text("CREATE TABLE fine (x);\n")
+    (folder / "0002_split.sql").write_text("CREATE TABLE later (x);\nCOMMIT;\n")
+    with pytest.raises(ledger.LedgerError):
+        ledger.migrate(tmp_path / "ledger.db", folder)
+    import sqlite3
+    tables = sqlite3.connect(tmp_path / "ledger.db").execute("SELECT name FROM sqlite_master").fetchall()
+    assert ("fine",) not in tables

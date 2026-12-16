@@ -368,3 +368,47 @@ def test_a_mergeable_state_or_default_branch_that_is_not_text_is_an_error(fake_g
         with pytest.raises(gh.GhError) as caught:
             call()
         assert "unexpected" in str(caught.value)
+
+
+def test_an_empty_base_or_head_is_refused_not_dropped(fake_gh):
+    """Dropping the filter would list every open PR to a caller that meant one branch."""
+    for call in (lambda: gh.pr_list(SLUG, base=""), lambda: gh.pr_list(SLUG, head="")):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("ref", ["7 8", "7\n--admin", " "])
+def test_a_pr_reference_with_whitespace_is_refused(fake_gh, ref):
+    with pytest.raises(gh.GhError):
+        gh.pr_view(SLUG, ref)
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("answer", [{"permission": None}, {"permission": 3}, {"permission": "owner-ish"}])
+def test_a_permission_gh_does_not_have_is_an_error(fake_gh, answer):
+    fake_gh.rule(r"/collaborators/", answer)
+    with pytest.raises(gh.GhError):
+        gh.permission(SLUG, "octocat")
+
+
+@pytest.mark.parametrize("answer", ["[]", "[1, 2]", '"oops"', '{"total_count": 0}'])
+def test_check_runs_in_a_shape_github_does_not_send_are_an_error_not_no_checks(fake_gh, answer):
+    fake_gh.rule(r"/check-runs", answer)
+    with pytest.raises(gh.GhError) as caught:
+        gh.check_runs(SLUG, "abc")
+    assert "unexpected" in str(caught.value)
+
+
+@pytest.mark.parametrize("context", ["", "  ", "cmem-push/review\nstate=success", "a\tb"])
+def test_a_status_name_that_is_empty_or_holds_a_line_break_is_refused(fake_gh, context):
+    with pytest.raises(gh.GhError):
+        gh.set_status(SLUG, "abc", context, "success", "fine")
+    assert fake_gh.calls() == []
+
+
+def test_a_status_description_is_sent_as_one_line(fake_gh):
+    fake_gh.rule(r"/statuses/", {})
+    gh.set_status(SLUG, "abc", "cmem-push/review", "success", "score 0.91\nsecond line")
+    sent = " ".join(fake_gh.calls(r"/statuses/")[0]["argv"])
+    assert "description=score 0.91 second line" in sent
