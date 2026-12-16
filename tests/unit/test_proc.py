@@ -126,3 +126,19 @@ def test_line_ends_come_back_as_the_command_wrote_them():
 def test_input_is_sent_as_utf8_and_not_rewritten():
     result = proc.run(py("import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"), input="grün\r\nzwei\n")
     assert result.out == "grün\r\nzwei\n"
+
+
+def test_a_command_that_leaves_a_child_running_still_returns(tmp_path):
+    """A deploy script may start a server and exit. Waiting for the server to close its output would never end."""
+    import threading
+    box = {}
+    worker = threading.Thread(target=lambda: box.update(result=proc.run("sleep 6 & echo started")), daemon=True)
+    worker.start()
+    worker.join(3)
+    assert "result" in box, "run() was still waiting on the background child after 3 seconds"
+    assert box["result"].ok and box["result"].out == "started\n"
+
+
+def test_what_was_printed_before_a_timeout_is_kept_even_with_a_child_left_behind():
+    result = proc.run("echo before; sleep 30 & sleep 30", timeout=1)
+    assert result.timed_out and result.code == 124 and result.out == "before\n"
