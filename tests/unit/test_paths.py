@@ -1,6 +1,8 @@
+import subprocess
+
 import pytest
 
-from cmem_push import CmemError, paths
+from cmem_push import CmemError, gitio, paths
 
 
 @pytest.mark.parametrize("path, glob, wanted", [
@@ -120,3 +122,201 @@ def test_protected_gate_lets_an_owner_or_an_approved_pr_through():
     for word in ("paths.protected", "onboarding/intro.md", "bob", "Ada", "owner's voice"):
         assert word in failures[0]
     assert paths.protected_gate(NAMES, rules, author=None, approved=False)  # an unknown author owns nothing
+
+
+def test_size_gate_passes_at_the_limit_and_fails_one_over():
+    at = paths.Size(bytes=35000, files=50)
+    assert paths.size_gate(at, 35000, 50) == []
+    failures = paths.size_gate(paths.Size(bytes=35001, files=51), 35000, 50)
+    assert len(failures) == 2
+    assert "limits.diff_bytes" in failures[0] and "35,001" in failures[0] and "35,000" in failures[0]
+    assert "limits.files" in failures[1] and "51" in failures[1]
+    assert paths.size_gate({"bytes": 10, "files": 1}, 35000, 50) == []
+
+
+DIFF = """diff --git a/src/app.py b/src/app.py
+index 1111111..2222222 100644
+--- a/src/app.py
++++ b/src/app.py
+@@ -1,4 +1,5 @@
+ import os
+-old = 1
++new = 1
++model = "claude-3-opus-20240229"
+
+ def main():
+@@ -10,2 +11,3 @@ def main():
+     pass
++++ b/not/a/header
+
+diff --git a/old name.txt b/new name.txt
+similarity index 80%
+rename from old name.txt
+rename to new name.txt
+index 3333333..4444444 100644
+--- a/old name.txt\t
++++ b/new name.txt\t
+@@ -1,2 +1,2 @@
+ kept
+-gone
++added in the renamed file
+\\ No newline at end of file
+diff --git a/logo.png b/logo.png
+index 5555555..6666666 100644
+Binary files a/logo.png and b/logo.png differ
+diff --git "a/caf\\303\\251 \\"x\\".txt" "b/caf\\303\\251 \\"x\\".txt"
+new file mode 100644
+index 0000000..7777777
+--- /dev/null
++++ "b/caf\\303\\251 \\"x\\".txt"
+@@ -0,0 +1 @@
++bonjour
+diff --git a/gone.py b/gone.py
+deleted file mode 100644
+index 8888888..0000000
+--- a/gone.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-++ b/src/fake.py
+-x = 1
+diff --git a/moved.sh b/moved2.sh
+similarity index 100%
+rename from moved.sh
+rename to moved2.sh
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+"""
+
+
+def test_added_lines_gives_path_line_number_and_text():
+    assert paths.added_lines(DIFF) == [
+        ("src/app.py", 2, "new = 1"),
+        ("src/app.py", 3, 'model = "claude-3-opus-20240229"'),
+        ("src/app.py", 12, "++ b/not/a/header"),  # an added line that looks like a file header
+        ("new name.txt", 2, "added in the renamed file"),
+        ('café "x".txt', 1, "bonjour"),
+    ]
+
+
+def test_added_lines_of_a_real_diff_are_the_lines_of_the_new_files(change):
+    repo, base, head = change
+    added = paths.added_lines(paths.diff(repo.path, base, head))
+    assert {path for path, _, _ in added} >= {"src/app.py", "tests/test_app.py", "web/yarn.lock"}
+    for path, number, text in added:
+        assert (repo.path / path).read_bytes().decode().split("\n")[number - 1] == text
+    assert ("src/app.py", 4, "with a \r inside and caf\u00e9") in added  # a lone \r does not end a line
+
+
+def test_split_diff_names_every_file_and_keeps_every_byte():
+    files = paths.split_diff(DIFF)
+    assert [(f.path, f.old_path, f.binary, len(f.hunks)) for f in files] == [
+        ("src/app.py", "src/app.py", False, 2),
+        ("new name.txt", "old name.txt", False, 1),
+        ("logo.png", "logo.png", True, 0),
+        ('café "x".txt', 'café "x".txt', False, 1),
+        ("gone.py", "gone.py", False, 1),
+        ("moved2.sh", "moved.sh", False, 0),
+        ("run.sh", "run.sh", False, 0),
+    ]
+    assert "".join(f.text for f in files) == DIFF
+    assert files[0].hunks[1].startswith("@@ -10,2 +11,3 @@")
+
+
+def test_split_diff_of_nothing_is_empty_and_of_other_text_is_an_error():
+    assert paths.split_diff("") == []
+    with pytest.raises(CmemError):
+        paths.split_diff("this is not a diff\n")
+
+
+def test_text_before_the_first_file_stays_with_it():
+    text = "commit abc\nAuthor: someone\n\n" + DIFF
+    assert "".join(f.text for f in paths.split_diff(text)) == text
+
+
+def test_pattern_hits_only_on_added_lines_and_only_in_the_named_paths():
+    dated = {"name": "dated model id", "pattern": r"claude-[a-z0-9-]+-\d{8}"}
+    assert paths.pattern_hits(DIFF, [dated]) == [
+        {"name": "dated model id", "path": "src/app.py", "line": 3,
+         "text": 'model = "claude-3-opus-20240229"'}]
+    assert paths.pattern_hits(DIFF, [{**dated, "paths": ["docs/**"]}]) == []
+    assert len(paths.pattern_hits(DIFF, [{**dated, "paths": ["src/**"]}])) == 1
+    assert paths.pattern_hits(DIFF, [{"name": "removed", "pattern": "old = 1"}]) == []  # a removed line
+    assert paths.pattern_hits(DIFF, [{"name": "context", "pattern": "import os"}]) == []
+    assert paths.pattern_hits(DIFF, []) == []
+
+
+@pytest.mark.parametrize("entry", [{"name": "x", "pattern": "("}, {"name": "x"}, {"pattern": "x"}, "x",
+                                   {"name": "x", "pattern": ""}])
+def test_a_broken_pattern_entry_is_a_config_error(entry):
+    with pytest.raises(CmemError) as caught:
+        paths.pattern_hits(DIFF, [entry])
+    assert caught.value.exit_code == 2 and "gates.patterns" in str(caught.value)
+
+
+def _wc(repo, base, head, *names):
+    """What the size rule says to run: git diff --no-ext-diff --unified=3 BASE HEAD | wc -c."""
+    done = subprocess.run(["git", "diff", "--no-ext-diff", "--unified=3", base, head, "--", *names],
+                          cwd=repo, capture_output=True, check=True)
+    return len(done.stdout)
+
+
+@pytest.fixture
+def change(git_repo):
+    """A base commit, then one commit that touches every kind of file measure has to tell apart."""
+    git_repo.commit(".gitattributes", "build/out.js linguist-generated\nvendor/** linguist-generated=true\n")
+    git_repo.commit("src/app.py", "one\ntwo\nthree\n")
+    (git_repo.path / "logo.bin").write_bytes(b"\x00\x01\x02" * 50)
+    git_repo.git("add", "logo.bin")
+    base = git_repo.commit("old name.txt", "".join(f"line {n}\n" for n in range(30)))
+    git_repo.git("mv", "old name.txt", "new name.txt")
+    (git_repo.path / "logo.bin").write_bytes(b"\x00\x09\x08" * 60)
+    for name, content in {
+        "src/app.py": "one\n2\nthree\nwith a \r inside and café\n", "new name.txt": None,
+        "package-lock.json": "{}\n", "web/yarn.lock": "# lock\n", "build/out.js": "built()\n",
+        "vendor/lib/x.js": "x()\n", "docs/notes.md": "notes\n", "tests/test_app.py": "assert True\n",
+        'docs/caf\u00e9 "q".md': "a name git has to quote\n",
+    }.items():
+        if content is not None:
+            (git_repo.path / name).parent.mkdir(parents=True, exist_ok=True)
+            (git_repo.path / name).write_text(content, newline="")
+        git_repo.git("add", "-A")
+    git_repo.git("commit", "-m", "the change")
+    return git_repo, base, git_repo.git("rev-parse", "HEAD")
+
+
+def test_measure_counts_what_a_reviewer_reads_and_says_what_it_left_out(change):
+    repo, base, head = change
+    size = paths.measure(repo.path, base, head, exclude=["docs/**"])
+    assert size.left_out == {
+        "package-lock.json": "lockfile", "web/yarn.lock": "lockfile", "docs/notes.md": "excluded by docs/**",
+        'docs/caf\u00e9 "q".md': "excluded by docs/**",
+        "build/out.js": "generated (linguist-generated)", "vendor/lib/x.js": "generated (linguist-generated)",
+        "logo.bin": "binary"}
+    assert sorted(size.sizes) == ["new name.txt", "src/app.py", "tests/test_app.py"]
+    assert size.files == 3
+    assert size.bytes == sum(size.sizes.values())
+    assert size.bytes == _wc(repo.path, base, head, "src/app.py", "tests/test_app.py", "old name.txt",
+                             "new name.txt")
+    assert paths.size_gate(size, size.bytes, 3) == [] and len(paths.size_gate(size, size.bytes - 1, 2)) == 2
+    assert size.to_dict()["files"] == 3
+
+
+def test_measure_of_no_change_is_zero(change):
+    repo, _, head = change
+    assert paths.measure(repo.path, head, head) == paths.Size(bytes=0, files=0)
+
+
+def test_a_pr_cannot_mark_its_own_files_generated(git_repo):
+    base = git_repo.git("rev-parse", "HEAD")
+    git_repo.commit(".gitattributes", "*.py linguist-generated\n")
+    head = git_repo.commit("big.py", "x = 1\n" * 100)
+    size = paths.measure(git_repo.path, base, head)
+    assert "big.py" in size.sizes and size.left_out == {}  # the base's attributes decide, not the PR's
+
+
+def test_measure_fails_loudly_on_a_ref_that_does_not_exist_or_looks_like_an_option(git_repo):
+    with pytest.raises(gitio.GitError):
+        paths.measure(git_repo.path, "no-such-ref", "HEAD")
+    with pytest.raises(gitio.GitError):
+        paths.measure(git_repo.path, "--output=/tmp/x", "HEAD")

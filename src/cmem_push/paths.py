@@ -1,6 +1,6 @@
-"""Which changed files a rule is about, and the gates built on that.
+"""Which changed files a rule is about, what a diff adds, how big it is, and the gates built on those.
 
-Nothing here reads the config: every function takes plain values (globs, lists of dicts).
+Nothing here reads the config: every function takes plain values (globs, numbers, lists of dicts).
 
 Globs start at the repo root and use "/". `*` and `?` stay inside one name, `[abc]` and `[!abc]` are
 one character, `**` as a whole name is any number of folders (none included), and a trailing `/` or
@@ -8,10 +8,25 @@ one character, `**` as a whole name is any number of folders (none included), an
 """
 import functools
 import re
+import subprocess
+from dataclasses import asdict, dataclass, field
 
-from . import CmemError
+from . import CmemError, gitio
 
+# Left out of every size count, by file name, in any folder.
+LOCKFILES = frozenset({
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+    "deno.lock", "Cargo.lock", "poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock", "Gemfile.lock",
+    "composer.lock", "go.sum", "flake.lock", "mix.lock", "pubspec.lock", "Podfile.lock", "Package.resolved",
+    "packages.lock.json", "gradle.lockfile",
+})
 GROUPS = ("generated", "forbidden", "protected", "flagged")
+_LINES = re.compile(r"[^\n]*\n|[^\n]+")  # str.splitlines would also cut at \r, form feeds and the like
+_HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
+# The same diff for everyone, whatever the person's git config says, and no program the repo names is run.
+_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-M", "--unified=3",
+         "--inter-hunk-context=0", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 def _config(message: str) -> CmemError:
@@ -110,6 +125,191 @@ def groups(names, generated=(), forbidden=(), protected=(), flagged=()) -> dict:
     return found
 
 
+@dataclass(frozen=True)
+class FileDiff:
+    """One file's part of a unified diff. header + hunks is exactly the text that was read."""
+    path: str  # the new name, or the old one for a deleted file
+    old_path: str
+    header: str  # from "diff --git" to the first hunk
+    hunks: tuple = ()  # each from its "@@" line to the next
+    binary: bool = False
+
+    @property
+    def text(self) -> str:
+        return self.header + "".join(self.hunks)
+
+
+def _unquote(name: str) -> str:
+    """Undo git's quoting of a name: "caf\\303\\251.txt" is café.txt."""
+    if len(name) < 2 or name[0] != '"' or name[-1] != '"':
+        return name
+
+    def one(found):
+        code = found[1]
+        return bytes([int(code, 8)]) if len(code) == 3 else _ESCAPES.get(code, code)
+
+    raw = re.sub(rb"\\([0-7]{3}|.)", one, name[1:-1].encode("utf-8", "surrogateescape"), flags=re.S)
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _side(name: str, prefix: str):
+    name = _unquote(name[:-1] if name.endswith("\t") else name)  # git adds a tab after a name with a space
+    return None if name == "/dev/null" else name.removeprefix(prefix)
+
+
+def _file(header: list, hunks: list) -> FileDiff:
+    old = new = None
+    start = next(at for at, line in enumerate(header) if line.startswith("diff --git "))
+    for line in header[start + 1:]:
+        line = line.rstrip("\n")
+        if line.startswith("--- "):
+            old = _side(line[4:], "a/")
+        elif line.startswith("+++ "):
+            new = _side(line[4:], "b/")
+        elif line.startswith(("rename from ", "copy from ")):
+            old = _unquote(line.split(" ", 2)[2])
+        elif line.startswith(("rename to ", "copy to ")):
+            new = _unquote(line.split(" ", 2)[2])
+    if old is None and new is None:  # a mode change, a binary file, an empty file: both names are the same
+        both = header[start].rstrip("\n").removeprefix("diff --git ")
+        half = (len(both) - 1) // 2
+        old, new = _side(both[:half], "a/"), _side(both[half + 1:], "b/")
+        if both[half:half + 1] != " " or old != new:
+            old = new = _side(both.rpartition(" b/")[2] or both, "b/")
+    binary = any(line.startswith(("Binary files ", "GIT binary patch")) for line in header)
+    return FileDiff(new or old, old or new, "".join(header), tuple("".join(hunk) for hunk in hunks), binary)
+
+
+def split_diff(diff_text: str) -> list[FileDiff]:
+    """A unified git diff (a/ and b/ prefixes) as one FileDiff per file, with every byte kept.
+
+    Inside a hunk every line starts with a space, "+", "-" or a backslash, so an added line that reads
+    "+++ b/x" is never taken for a header. That holds only for text that still has git's own line ends:
+    read it with diff() here, not through a reader that turns a lone carriage return into a newline.
+    Text before the first file stays with the first file. Text with no file in it is an error.
+    """
+    files, header, hunks, seen = [], [], [], False
+    for line in _LINES.findall(diff_text):
+        if line.startswith("diff --git "):
+            if seen:
+                files.append(_file(header, hunks))
+                header = []
+            header.append(line)
+            hunks, seen = [], True
+        elif seen and _HUNK.match(line):
+            hunks.append([line])
+        else:  # a line of a hunk, a header line, or text before the first file
+            (hunks[-1] if hunks else header).append(line)
+    if not seen:
+        if diff_text.strip():
+            raise CmemError("this is not a unified git diff: no line starts with 'diff --git'")
+        return []
+    return [*files, _file(header, hunks)]
+
+
+def added_lines(diff_text: str) -> list[tuple]:
+    """Every line the diff adds: (path, line number in the new file, text without the "+")."""
+    out = []
+    for item in split_diff(diff_text):
+        for hunk in item.hunks:
+            lines = _LINES.findall(hunk)
+            number = int(_HUNK.match(lines[0])[1])
+            for line in lines[1:]:
+                if line[0] == "+":
+                    out.append((item.path, number, line[1:].removesuffix("\n").removesuffix("\r")))
+                number += line[0] in "+ \n"  # a context line some tool stripped to nothing still counts
+    return out
+
+
+def pattern_hits(diff_text: str, patterns) -> list[dict]:
+    """gates.patterns: each {"name", "pattern", "paths"} is a regex that may not appear in an added line.
+
+    "paths" (optional globs) limits the rule to those files. A hit is {"name", "path", "line", "text"}.
+    """
+    rules = []
+    for entry in patterns or []:
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(key), str) and entry[key] for key in ("name", "pattern")):
+            raise _config(f'gates.patterns: an entry needs a "name" and a "pattern", got {entry!r}')
+        try:
+            regex = re.compile(entry["pattern"])
+        except re.error as exc:
+            raise _config(f'gates.patterns: "{entry["name"]}" is not a valid regex: {exc}') from None
+        rules.append((entry["name"], regex, _globs(entry.get("paths") or [], "gates.patterns paths")))
+    return [{"name": name, "path": path, "line": number, "text": text}
+            for path, number, text in (added_lines(diff_text) if rules else [])
+            for name, regex, globs in rules
+            if (not globs or any(glob.match(path) for glob in globs)) and regex.search(text)]
+
+
+@dataclass(frozen=True)
+class Size:
+    """How big a change is for review. sizes is path -> bytes of its diff; left_out is path -> why."""
+    bytes: int = 0
+    files: int = 0
+    sizes: dict = field(default_factory=dict)
+    left_out: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _git(repo, *args, input: bytes = b"") -> bytes:
+    """git with bytes out, so a diff is measured as it is: no newline or encoding changes."""
+    try:
+        done = subprocess.run(["git", "-c", "core.quotePath=true", *args], cwd=repo, input=input,
+                              capture_output=True)
+    except OSError as exc:
+        raise gitio.GitError(f"cannot run git: {exc}") from None
+    if done.returncode:
+        raise gitio.GitError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
+def diff(repo, base: str, head: str) -> str:
+    """The unified=3 diff of base to head, byte for byte and the same on every machine.
+
+    Use this text for split_diff, added_lines, pattern_hits and pieces.cut. Encode it with
+    ("utf-8", "surrogateescape") to get git's bytes back. Names that are not plain ASCII are quoted.
+    """
+    for ref in (base, head):
+        if not isinstance(ref, str) or not ref or ref.startswith("-"):
+            raise gitio.GitError(f"refusing {ref!r}: it is not a ref git would read as a name")
+    return _git(repo, *_DIFF, base, head, "--").decode("utf-8", "surrogateescape")
+
+
+def measure(repo, base: str, head: str, exclude=()) -> Size:
+    """Bytes and file count of `git diff --unified=3 base head`, as a reviewer would be sent it.
+
+    Left out, each with its reason in left_out: lockfiles (LOCKFILES, by file name), files matching an
+    exclude glob, files the base's .gitattributes mark linguist-generated, and files git shows as binary.
+    The base decides what is generated, so a change cannot shrink itself by marking its own files. Pass
+    the merge base as base to measure a branch the way a pull request shows it.
+    """
+    excluded = list(zip(exclude, _globs(exclude, "limits.exclude")))
+    files = split_diff(diff(repo, base, head))
+    generated = set()
+    if files:
+        asked = "".join(item.path + "\0" for item in files).encode("utf-8", "surrogateescape")
+        told = _git(repo, "check-attr", f"--source={base}", "-z", "--stdin", "linguist-generated", input=asked)
+        parts = told.decode("utf-8", "surrogateescape").split("\0")
+        generated = {path for path, value in zip(parts[::3], parts[2::3]) if value in ("set", "true")}
+    sizes, left_out = {}, {}
+    for item in files:
+        glob = next((glob for glob, regex in excluded if regex.match(item.path)), None)
+        if item.path.rpartition("/")[2] in LOCKFILES:
+            left_out[item.path] = "lockfile"
+        elif glob is not None:
+            left_out[item.path] = f"excluded by {glob}"
+        elif item.path in generated:
+            left_out[item.path] = "generated (linguist-generated)"
+        elif item.binary:
+            left_out[item.path] = "binary"
+        else:
+            sizes[item.path] = sizes.get(item.path, 0) + len(item.text.encode("utf-8", "surrogateescape"))
+    return Size(bytes=sum(sizes.values()), files=len(sizes), sizes=sizes, left_out=left_out)
+
+
 def readme_gate(names, required: bool = True) -> list[str]:
     """gates.readme: a change must touch the README.md at the repo root."""
     if not required or not names or any(_clean(name).lower() == "readme.md" for name in names):
@@ -139,4 +339,17 @@ def protected_gate(names, protected, author, approved: bool) -> list[str]:
                             + (f" ({hit['why']})" if hit["why"] else "")
                             + f". {author or 'An unknown author'} is not an owner (owners: {owners}) and "
                             "the pull request is not approved.")
+    return failures
+
+
+def size_gate(size, diff_bytes: int, files: int) -> list[str]:
+    """limits.diff_bytes and limits.files. size is a Size, or a dict with "bytes" and "files"."""
+    got = size if isinstance(size, dict) else {"bytes": size.bytes, "files": size.files}
+    failures = []
+    if got["bytes"] > diff_bytes:
+        failures.append(f"size limit (limits.diff_bytes): the diff is {got['bytes']:,} bytes, over the limit "
+                        f"of {diff_bytes:,}. Split the change into smaller pull requests.")
+    if got["files"] > files:
+        failures.append(f"size limit (limits.files): the change touches {got['files']:,} files, over the "
+                        f"limit of {files:,}. Split the change into smaller pull requests.")
     return failures
