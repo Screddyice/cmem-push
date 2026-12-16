@@ -207,6 +207,19 @@ code.
 - Lockfiles, `limits.exclude` and generated files are not sent to the reviewer, as they are not
   counted against the size limit. The report names each file left out. The hash in the status is
   still the hash of the whole diff.
+- A pass belongs to the diff it was given for. The status description ends with a hash of the
+  reviewed diff (`diff:<16 hex>`). When a PR gets a new head with the same diff, byte for byte (a
+  rebase, a restack after a part below it changed, a reworded commit), the pass is carried to the
+  new head: a new success status and one short comment, and no reviewer or scorer is asked. The
+  pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
+  login in `review.trusted_reviewers`. Earlier heads come from the PR's force pushes on GitHub and
+  from the ledger. `--force` reviews the head anyway. `--json` has `carried_from`.
+- Every blocking finding is put to the proof before it blocks (see **Proof** below). The comment
+  shows each result, and for a confirmed finding the failing test itself, so the author has it
+  whoever's branch it is. In the ledger a confirmed finding stays `open` with the kept test's path
+  in its note, a disputed one is `dismissed` with a note that starts `disputed:`, and one no proof
+  could be made for stays `open` with a note that starts `unproven:`. Set `commands.test` and
+  have the model router installed, or every blocking finding blocks unproven.
 
 The parts it is made of:
 
@@ -319,6 +332,21 @@ them one at a time.
 - When nobody answers on a piece either, the diff is cut once more, to half the size. Nobody
   answering on those is exit 3 with no status. A model that is signed out or out of credits is
   never asked again with less: that is a skip, not a size problem.
+
+**Proof.** `src/cmem_push/proving.py` puts a blocking finding to the proof before it blocks. A
+model from another family than the one that raised it is asked, through the model router
+(`resolve.host`), to write a test that fails because of it. The test runs in a clean work tree of
+the head with `commands.test` and a time limit of 15 minutes.
+
+| Result | When | What it means |
+|---|---|---|
+| `confirmed` | The new test fails, and the head's tests pass without it | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
+| `disputed` | The test passes, or the model wrote none and said why | The finding does not block. It is shown to the scorer and in the report as disputed, with the evidence |
+| `unproven` | No test command, no router, a timeout, or a head whose tests already fail | The finding blocks, as it would without a proof, and the report says why no proof was made |
+
+Only files the model added are run: anything it changed in an existing file is undone first, even
+when it staged or committed the change, so its own fix cannot make its test pass. With a score under the threshold and nothing confirmed, the
+next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
 

@@ -25,6 +25,8 @@ class Scene:
         gh.rule(r"^api repos/acme/widget/collaborators/octo/permission", {"permission": "admin"})
         gh.rule(r"^api repos/acme/widget/statuses/[0-9a-f]{40} --method POST", {})
         gh.rule(r"^pr comment ", "")
+        gh.rule(r"(?s)^api graphql .*timelineItems", {"data": {"repository": {"pullRequest": {"timelineItems": {
+            "nodes": []}}}}})
 
     def head(self, name="app.py", content="print('a')\n", **more):
         self.repo.commit(name, content, f"change {name}")
@@ -42,7 +44,7 @@ class Scene:
         self.gh.rule(r"^pr view ", view, first=True)
         self.gh.rule(rf"^api repos/acme/widget/commits/{self.sha}/statuses", list(statuses), first=True)
         self.gh.rule(rf"^api repos/acme/widget/commits/{self.sha}/check-runs", checks, first=True)
-        self.gh.rule(r"^api graphql", threads, first=True)
+        self.gh.rule(r"(?s)^api graphql .*reviewThreads", threads, first=True)
         return self.sha
 
     def statuses(self):

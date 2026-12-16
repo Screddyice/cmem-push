@@ -101,3 +101,21 @@ def test_publish_sets_the_status_posts_one_comment_and_asks_for_the_hosted_revie
     assert done.published is True
     verdicts.publish("acme/widget", result(), "second", hosted=False)
     assert "state=failure" in fake_gh.calls("statuses")[1]["argv"] and len(fake_gh.calls("pr comment")) == 3
+
+
+def test_the_comment_shows_each_proof_and_never_a_local_home_folder(sandbox):
+    kept = sandbox / ".cmem-push" / "proofs" / "1" / "test_tenant.py"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("def test_tenant():\n    assert False\n")
+    items = [judging.Item("blocking", "a", reviewer="codex", round=1, id=1, state="confirmed", test=str(kept),
+                          why="a test written by opus fails on this head: AssertionError"),
+             judging.Item("blocking", "b", reviewer="codex", round=1, id=2, state="unproven",
+                          why=f"the model router was not found: {sandbox}/bin/route-model"),
+             judging.Item("blocking", "c", reviewer="codex", round=1, id=3, state="disputed", why="the test passes")]
+    text = verdicts.markdown(result(rounds=[judging.Round(1, [judging.Part(review(), 0.4, items)])]), reviewing.Run())
+    assert "(codex, round 1, finding 1). Confirmed: a test written by opus fails on this head: AssertionError." in text
+    assert "<details><summary>Failing test for finding 1 (1/test_tenant.py)</summary>" in text
+    assert "def test_tenant():\n    assert False\n```" in text
+    assert "(codex, round 1, finding 2). No proof was made: the model router was not found: ~/bin/route-model." in text
+    assert "(codex, round 1, finding 3). Disputed, so it does not block: the test passes." in text
+    assert str(sandbox) not in text

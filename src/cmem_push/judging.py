@@ -147,10 +147,11 @@ class _Cut:
         return f"a piece of {self.limit:,} bytes" if self.pieces else "the whole diff"
 
 
-def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None) -> Outcome:
+def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=None) -> Outcome:
     """Review and score subject until it passes, fails or the rounds run out. earlier is what is already
     known about this pull request's findings from other heads, one line each. on_round(round) is called
-    as each round ends, so the caller can record it before the next one starts."""
+    as each round ends, so the caller can record it before the next one starts. prove(item) puts a
+    blocking finding to the proof and sets its state; without it a blocking finding blocks as reported."""
     threshold, left, rounds, said = cfg.review.threshold, list(order), [], list(earlier)
     cut, standing = _Cut(cfg, subject), {}
     for number in range(1, cfg.review.max_rounds + 1):
@@ -161,8 +162,8 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None) -> Outco
         while True:  # until somebody answers, or the diff cannot be cut smaller
             todo = [index for index, part in standing.items() if part.score < threshold] or None
             try:
-                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo) if cut.pieces else \
-                    [_whole(run, cfg, number, ask, subject, said)]
+                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove) if cut.pieces else \
+                    [_whole(run, cfg, number, ask, subject, said, prove)]
                 break
             except _Unanswered:
                 was = cut.what()
@@ -178,8 +179,9 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None) -> Outco
             on_round(current)
         blocking = [item for item in current.items if item.blocks]
         if blocking:
+            proven = sum(item.state == CONFIRMED for item in blocking)
             return Outcome(FAIL, f"{len(blocking)} blocking finding{'' if len(blocking) == 1 else 's'} in round "
-                           f"{number}", rounds, cut.total)
+                           f"{number}" + (f", {proven} confirmed by a failing test" if proven else ""), rounds, cut.total)
         if current.score >= threshold:
             return Outcome(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}"
                            + (f", the lowest of {cut.total} pieces" if cut.pieces else ""), rounds, cut.total)
@@ -200,16 +202,17 @@ def _items(review, number, piece=0) -> list:
                  piece) for found in review.findings]
 
 
-def _whole(run, cfg, number, ask, subject, said) -> Part:
+def _whole(run, cfg, number, ask, subject, said, prove) -> Part:
     raised = briefing.raised_text(subject.threads, said, subject.threads_cut)
     instructions, content = briefing.build(subject.pr_text, subject.diff, subject.rules, raised, subject.lessons,
                                            subject.flagged)
     review = _ask(run, cfg, ask, instructions, content)
     items = _items(review, number)
+    _proofs(items, prove)
     return Part(review, _score(run, cfg, subject, review, items, said), items)
 
 
-def _pieces(run, cfg, number, ask, subject, said, cut, todo) -> list:
+def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove) -> list:
     """Review and score the pieces in todo (all of them when None), one at a time."""
     raised, parts, total = briefing.raised_text(subject.threads, said, subject.threads_cut), [], cut.total
     for index in todo or range(1, total + 1):
@@ -222,10 +225,20 @@ def _pieces(run, cfg, number, ask, subject, said, cut, todo) -> list:
         for item in items:
             if item.severity == "blocking":
                 _second_look(run, cfg, ask, subject, cut, item, piece)
+        _proofs(items, prove)
         note = f"\n\nThis is piece {index} of {total} ({', '.join(piece['files'])}); the others are scored on their own."
         scored = dataclasses.replace(subject, pr_text=subject.pr_text + note)
         parts.append(Part(review, _score(run, cfg, scored, review, items, said), items, index, total))
     return parts
+
+
+def _proofs(items, prove) -> None:
+    """Put each finding that would block to the proof. One already disputed needs none."""
+    for item in items if prove else ():
+        if item.blocks:
+            why = item.why
+            prove(item)
+            item.why = "; ".join(filter(None, [why, item.why]))
 
 
 def _second_look(run, cfg, ask, subject, cut, item, piece) -> None:
