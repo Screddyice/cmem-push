@@ -1,5 +1,6 @@
 """This repo's own .cmem-push.json: the settings the tool runs itself with."""
 import json
+import tomllib
 from pathlib import Path
 
 from cmem_push import calibration, config
@@ -25,6 +26,8 @@ def test_pr_runs_the_end_to_end_tests_once():
     proof's fallback and `resolve` run `test` alone, and each of them must still run the e2e tests."""
     assert OWN["commands"]["test"] == "python3 -m pytest -q"
     assert OWN["commands"]["e2e"] == ""
+    pytest = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["tool"]["pytest"]
+    assert pytest["ini_options"]["testpaths"] == ["tests"], "`test` collects tests/e2e only while testpaths is tests"
 
 
 def test_a_proof_runs_only_the_test_files_it_added():
