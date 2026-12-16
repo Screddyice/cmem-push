@@ -469,11 +469,36 @@ Every reason is listed, not only the first. The report also names the pull reque
 have no review status, because `stage` never asks a model: reviews are done by `cmem-push review`
 on a person's machine. Check runs that a maintainer must approve are listed and never approved.
 
-`--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
-`skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval` and `warnings`.
+Credit. After each merge `stage` reads the base and checks that the contributor kept the credit.
+What it compares depends on `merge.method`: the second parent of a merge commit is the head that
+was checked, a squash commit is credited to the pull request's author, and each rebased commit has
+the author of the commit it came from. A mismatch is an incident: it is recorded, said on the pull
+request, and the run stops with exit 1. Nobody clears an incident by hand. Every later run looks
+again first. When the credit is right, or the commit is no longer on the base, the run closes the
+incident and goes on. While the cause is still there the run lands nothing and exits 1, because
+`promote` moves nothing to users while an incident is open.
 
-In this part of the stack a pull request stacked on one that just landed is not retargeted yet. It
-is skipped and says so.
+`--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
+`skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval`, `warnings`,
+`incident` (the one this run hit, or null), `incidents` (still open), `closed_incidents`,
+`retargeted` and `restacked`.
+
+Retargeting. Contributors open pull requests against the production branch. When the repo has a
+staging branch, `stage` points a ready one at the base branch before it merges it (`stage.retarget`,
+on by default; off, it is skipped for its target). A pull request stacked on one that just landed is
+pointed at the base the same way and judged again there, so with `merge.method` `merge` a whole
+stack lands bottom up in one run. The head commit does not change, so the checks and the review
+still stand, and GitHub is asked again whether it can be merged. One that then conflicts stays on
+the base branch, is skipped, and says it was moved. A pull request that is not ready is never moved.
+
+Restacking. A squash or a rebase writes new commits for what landed, so the pull request stacked on
+it no longer sits on the base and a plain merge would conflict on every line both touched. `stage`
+restacks it: one new commit on the pull request's own branch, with the old head and the base tip as
+its parents. The branch is never rewritten and never force-pushed, and a branch someone pushed to
+in the meantime is left alone. The new head needs its checks and its review again, so that pull
+request lands in a later run. A restack that conflicts changes nothing and is left for `resolve`.
+A fork's branch is not ours to push to and is not restacked. The machine that runs `stage` needs a
+git identity (`user.name` and `user.email`) for that commit.
 
 The stage and promote tests run against `tests/fakes/stage_hub`, a stand-in for GitHub behind the
 `gh` command. It keeps pull requests, checks and statuses in a file, reads heads from the test's

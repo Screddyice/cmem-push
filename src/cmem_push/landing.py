@@ -2,7 +2,7 @@
 import re
 import string
 
-from . import CmemError, gh
+from . import CmemError, gh, gitio
 
 _NAMES = ("title", "number", "author")
 
@@ -50,3 +50,53 @@ def comment(base: str, production: str, commit: str) -> str:
         return f"Landed on `{base}` as {commit[:8]} by `cmem-push stage`."
     return (f"Landed as {commit[:8]} by `cmem-push stage`. This change is on staging (`{base}`) now. "
             f"It reaches users at the next promotion to `{production}`.")
+
+
+def fetch_head(repo, facts: dict) -> str:
+    """Bring the PR's head into refs/cmem-push/pr/<number> without checking it out. GitHub keeps
+    refs/pull/<number>/head for every PR, a fork's too. Returns "" when that is the commit that was
+    checked, else the reason it is not."""
+    ref = f"refs/cmem-push/pr/{int(facts['number'])}"
+    gitio.fetch(repo, "origin", f"+refs/pull/{int(facts['number'])}/head:{ref}")
+    now = gitio.head_sha(repo, ref)
+    return "" if now == facts["sha"] else f"its head moved to {now[:8]} after it was checked"
+
+
+def _authors(repo, *revs) -> list[tuple[str, str]]:
+    """(name, email) of each listed commit, oldest first."""
+    listed = gitio.git(repo, "log", "--reverse", "--format=%an%x00%ae", *revs)
+    return [tuple(line.split("\0", 1)) for line in listed.splitlines()]
+
+
+def credit(repo, slug, facts: dict, method: str, commit: str) -> str:
+    """Did the contributor keep the credit for what landed as commit? "" when they did, else what is
+    wrong. What is compared depends on the merge method: a merge commit must have the checked head as
+    its second parent, a squash commit must be credited to the PR's author, and each rebased commit
+    must have the author of the commit it came from."""
+    head = facts["sha"]
+    if method == "merge":
+        parents = gitio.git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+        if len(parents) < 2:
+            return f"{commit[:8]} is not a merge commit, so the commits of the checked head {head[:8]} did not land unchanged"
+        return "" if parents[1] == head else f"{commit[:8]} merged {parents[1][:8]}, not the checked head {head[:8]}"
+    if method == "squash":
+        found = gh.api(f"repos/{gh._repo(slug)}/commits/{commit}")
+        with gh._shape("the landed commit"):
+            login = (found["author"] or {}).get("login") or ""
+        if login.lower() == str(facts["author"]).lower():
+            return ""
+        return f"the squash commit {commit[:8]} is credited to {login or 'no GitHub account'}, not to {facts['author']}"
+    if not gitio.ref_exists(repo, head):
+        moved = fetch_head(repo, facts)
+        if moved:
+            raise CmemError(f"cannot check who is credited for #{facts['number']}: {moved}")
+    if gitio.is_ancestor(repo, head, commit):
+        return ""  # the commits themselves are on the base
+    theirs = _authors(repo, "--no-merges", head, f"^{commit}")
+    landed = _authors(repo, "--first-parent", "-n", str(len(theirs)), commit)
+    for at, (was, now) in enumerate(zip(theirs, landed + [("nobody", "")] * len(theirs)), 1):
+        if was != now:
+            show = (lambda who: who[0]) if was[0] != now[0] else (lambda who: f"{who[0]} <{who[1]}>")
+            return (f"commit {at} of {len(theirs)} landed with the author {show(now)}, but the pull request's "
+                    f"commit was by {show(was)}")
+    return ""

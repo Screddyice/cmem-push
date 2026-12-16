@@ -53,3 +53,15 @@ def test_a_status_is_kept_with_who_set_it_and_a_failure_can_be_asked_for(hub):
         gh.pr_comment(SLUG, 1, "hello")
     gh.pr_comment(SLUG, 1, "hello")
     assert hub.state()["comments"] == {"1": ["hello"]} and len(hub.calls(r"^pr comment")) == 2
+
+
+def test_the_head_follows_the_head_branch_and_the_base_can_be_changed(hub):
+    old = hub.open(1, base="main")
+    hub.repo.git("checkout", "-q", "feat/1")
+    new = hub.repo.commit("more.txt", "more\n", "pushed to the branch only")
+    hub.repo.git("push", "-q", "origin", "feat/1")
+    hub.repo.git("checkout", "-q", "main")
+    assert gh.pr_view(SLUG, 1, "headRefOid,baseRefName") == {"headRefOid": new, "baseRefName": "main"} and new != old
+    assert hub.repo.git("rev-parse", "refs/pull/1/head", cwd=hub.repo.origin) == new
+    gh.run(["pr", "edit", "1", "--repo", SLUG, "--base", "staging"])
+    assert gh.pr_view(SLUG, 1, "baseRefName") == {"baseRefName": "staging"}

@@ -38,7 +38,13 @@ def login_of(state, email):
 
 
 def head(state, pr):
-    return git(state["origin"], "rev-parse", f"refs/pull/{pr['number']}/head")
+    """The PR's head. Like GitHub, refs/pull/<n>/head follows the head branch while the PR is open."""
+    ref = f"refs/pull/{pr['number']}/head"
+    if pr["state"] == "OPEN" and not pr["fork"]:
+        tip = git(state["origin"], "rev-parse", "-q", "--verify", f"refs/heads/{pr['head']}", check=False)
+        if tip.returncode == 0:
+            git(state["origin"], "update-ref", ref, tip.stdout.strip())
+    return git(state["origin"], "rev-parse", ref)
 
 
 def mergeable(state, pr):
