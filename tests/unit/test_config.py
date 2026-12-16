@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import shutil
 import subprocess
@@ -384,3 +385,49 @@ def test_a_detected_base_must_be_a_branch_name_too(git_repo):
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert "default branch" in str(caught.value) and "-x" in str(caught.value)
+
+
+@pytest.mark.parametrize("name", ["FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD"])
+@pytest.mark.parametrize("key", ["base", "production"])
+def test_a_name_git_reads_as_a_pseudo_ref_is_not_a_branch(git_repo, key, name):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({key: name}))
+    with pytest.raises(config.ConfigError):
+        config.load(git_repo.path)
+
+
+@pytest.mark.parametrize("reviewers", [{"devin": 42}, {"devin": ""}, {"devin": {"good": "at"}}, {"": "fast"}])
+def test_reviewer_descriptions_must_be_text(git_repo, reviewers):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"reviewers": reviewers}}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "review.reviewers" in str(caught.value)
+
+
+def test_an_empty_npm_script_is_not_a_detected_command(git_repo):
+    (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "", "lint": "eslint ."}}))
+    found = config.load(git_repo.path).commands
+    assert found["lint"] == "npm run lint" and found["test"] == ""
+
+
+def test_a_config_file_is_read_as_utf8_whatever_the_locale(git_repo, monkeypatch):
+    (git_repo.path / ".cmem-push.json").write_bytes(
+        json.dumps({"review": {"reviewers": {"devin": "schnell und gründlich"}}}, ensure_ascii=False).encode("utf-8"))
+    import pathlib
+    real = pathlib.Path.read_text
+    monkeypatch.setattr(pathlib.Path, "read_text",
+                        lambda self, encoding=None, errors=None: real(self, encoding=encoding or "ascii", errors=errors))
+    assert config.load(git_repo.path)["review"]["reviewers"]["devin"] == "schnell und gründlich"
+
+
+def test_a_git_failure_while_finding_the_default_branch_is_not_read_as_none(git_repo, monkeypatch):
+    git_repo.git("push", "-q", "origin", "--delete", "staging")
+    real = config.gitio.run
+
+    def run(repo, *args, **kwargs):
+        if args[:1] == ("symbolic-ref",):
+            return config.gitio.proc.Result(128, "", "fatal: bad ref store")
+        return real(repo, *args, **kwargs)
+    monkeypatch.setattr(config.gitio, "run", run)
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "default branch" in str(caught.value)
