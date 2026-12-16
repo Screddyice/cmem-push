@@ -86,7 +86,8 @@ These environment variables change where things live:
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
-stopped.
+stopped. A command is done when it exits: a process it leaves running in the background, such as a
+server started by a deploy script, is not waited for.
 
 ## Development
 
