@@ -42,7 +42,7 @@ def checks_of_code(slug, sha) -> list[dict]:
 
 def start_ci(slug, file, branch, sha, sleep=time.sleep) -> bool:
     """Start the CI workflow on the branch, whose tip is sha, unless sha has a run of it. True when GitHub
-    took the request. A push made with a person's token starts CI itself, and that run may show up a few
+    took the request: it names the branch, so ran_on says which commit got the run. A push made with a person's token starts CI itself, and that run may show up a few
     seconds late, so it is asked for ASKS times before a second one is started beside it."""
     for left in reversed(range(ASKS)):
         if any(run["file"] == file for run in on_commit(slug, sha)):
@@ -53,3 +53,15 @@ def start_ci(slug, file, branch, sha, sleep=time.sleep) -> bool:
     gh.run(["api", f"repos/{gh._repo(slug)}/actions/workflows/{gh._seg(file, 'the CI workflow')}/dispatches",
             "--method", "POST", "-f", f"ref={gh._branch(branch, 'the base branch')}"])
     return True
+
+
+def ran_on(slug, file, sha, tip, sleep=time.sleep) -> str:
+    """The commit the run start_ci asked for is listed on: sha, or the branch's tip now (tip() reads it)
+    when the branch moved first. "" when GitHub lists a run of the workflow on neither yet."""
+    for left in reversed(range(ASKS)):
+        for commit in dict.fromkeys((sha, tip())):
+            if any(run["file"] == file for run in on_commit(slug, commit)):
+                return commit
+        if left:
+            sleep(WAIT)
+    return ""

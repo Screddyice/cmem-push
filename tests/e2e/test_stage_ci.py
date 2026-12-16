@@ -1,6 +1,7 @@
 """GitHub starts no CI for a merge made with a workflow's own token, and promote refuses a commit without
 checks: stage starts the CI workflow on a base tip that has no run of it."""
 import json
+import shlex
 
 from fakes.stage_fakes import hub  # noqa: F401
 
@@ -24,7 +25,7 @@ def test_a_landing_without_a_ci_run_gets_one_and_only_one(run_cli, hub):
     code, found, err = stage(run_cli, hub)
     tip = hub.tip("staging")
     assert code == 0 and found["ci"] == {"workflow": "ci.yml", "sha": tip, "state": "started", "why": ""}, err
-    assert f"asked GitHub to start ci.yml on staging: {tip[:8]} had no run of it" in err and len(started(hub)) == 1
+    assert f"started ci.yml on {tip[:8]}, which had no run of it" in err and len(started(hub)) == 1
     code, found, _ = stage(run_cli, hub)
     assert code == 0 and found["ci"] is None and len(started(hub)) == 1
 
@@ -40,6 +41,22 @@ def test_a_start_github_refuses_ends_the_run_red_and_the_next_run_tries_again(ru
     assert asked == 3, "a push just before the run may have started CI that GitHub does not list yet"
     code, found, _ = stage(run_cli, hub)
     assert code == 0 and found["ci"]["state"] == "started" and len(started(hub)) == 2
+
+
+def test_when_staging_moves_first_the_report_names_the_commit_that_got_the_run(run_cli, hub):
+    """A start names a branch. Someone lands on staging while the deploy runs, so CI runs on their commit."""
+    origin = shlex.quote(str(hub.repo.origin))
+    moves = (f"new=$(git -C {origin} commit-tree -p refs/heads/staging -m meanwhile 'refs/heads/staging^{{tree}}') && "
+             f"git -C {origin} update-ref refs/heads/staging $new")
+    (hub.repo.path / ".cmem-push.json").write_text(json.dumps(
+        {"stage": {"ci_workflow": "ci.yml"}, "deploy": {"staging": moves}}))
+    hub.open(1)
+    code, found, err = stage(run_cli, hub)
+    landed, tip = found["landed"][0]["commit"], hub.tip("staging")
+    assert code == 0 and landed != tip and list(hub.state()["actions_runs"]) == [tip], err
+    assert found["ci"] == {"workflow": "ci.yml", "sha": landed, "state": "moved",
+                           "why": f"staging moved to {tip}, which has a run of it"}
+    assert f"no run of ci.yml is seen on {landed[:8]}: staging moved to {tip}" in err
 
 
 def test_a_landing_whose_push_started_ci_gets_no_second_run(run_cli, hub):
