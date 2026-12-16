@@ -244,7 +244,7 @@ def _check(cfg: Config, root: Path, bad) -> None:
             made = datetime(2026, 1, 2, 3, 4, 5).strftime(tag)
         except ValueError:
             made = ""
-        if not _is_branch(root, made) or not gitio.run(root, "check-ref-format", f"refs/tags/{made}").ok:
+        if not _is_branch(root, made) or not _git_takes(root, "tag", f"refs/tags/{made}"):
             raise bad("promote.tag", "must give a tag name git accepts")
 
 
@@ -297,9 +297,14 @@ def _is_branch(root: Path, name: str) -> bool:
     """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
     if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"(?:[A-Z]+_)*HEAD", name):
         return False  # HEAD, FETCH_HEAD, ORIG_HEAD...: git reads those from .git before any branch
-    asked = gitio.run(root, "check-ref-format", f"refs/heads/{name}")  # .lock, a leading dot, a control char
+    return _git_takes(root, "branch", f"refs/heads/{name}")  # .lock, a leading dot, a control char
+
+
+def _git_takes(root: Path, kind: str, ref: str) -> bool:
+    asked = gitio.run(root, "check-ref-format", ref)
     if asked.code not in (0, 1):  # git could not answer: that is a blocked run, not a bad name
-        raise gitio.GitError(f"{root}: cannot check the branch name {name!r}: {asked.err.strip() or asked.code}")
+        name = ref.split("/", 2)[2]
+        raise gitio.GitError(f"{root}: cannot check the {kind} name {name!r}: {asked.err.strip() or asked.code}")
     return asked.ok
 
 

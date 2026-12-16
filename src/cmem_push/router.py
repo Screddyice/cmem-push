@@ -22,6 +22,7 @@ from .jev import has_secret
 
 NAME = "route-model"
 RUN_SECONDS = 3600  # the router gives each model its own limit; this covers a slow model and a fallback
+_OPTIONAL = {"served_models": list, "model": str, "via": str, "reply": str}  # null or left out: not given
 _HOST = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 QUIET = {"LLMJURY_CROSS_REVIEW": "off"}  # set for the router and every model it starts
 
@@ -96,15 +97,14 @@ def _result(done: proc.Result) -> RouterResult:
         raise RouterError(f"the model router gave no result (exit {done.code}): {said}")
     ok, attempts = entry.get("ok"), entry.get("attempts")
     if (not isinstance(ok, bool) or not isinstance(attempts, list) or not all(isinstance(a, dict) for a in attempts)
-            or not isinstance(entry.get("served_models") or [], list)):
+            or any(entry.get(name) is not None and not isinstance(entry[name], kind)
+                   for name, kind in _OPTIONAL.items())):
         raise RouterError(f"the model router's result has an unknown shape: {json.dumps(entry)[:300]}")
     if ok != (done.code == 0):  # the router exits 0 only when a model served; anything else is a broken router
         raise RouterError(f"the model router's exit code ({done.code}) does not agree with its result "
                           f"(ok is {str(ok).lower()})")
     served = [name for name in entry.get("served_models") or [] if isinstance(name, str) and name]
-    routed = entry.get("model") if isinstance(entry.get("model"), str) else None
-    via = entry.get("via") if isinstance(entry.get("via"), str) else None
-    output = entry.get("reply") if isinstance(entry.get("reply"), str) else ""
+    routed, via, output = entry.get("model"), entry.get("via"), entry.get("reply") or ""
     if ok:
         return RouterResult(True, ", ".join(served) or routed, output, attempts, "", via)
     tried = "; ".join(f"{a.get('via')}:{a.get('model')} ({a.get('kind') or 'failed'})" for a in attempts)

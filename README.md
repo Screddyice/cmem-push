@@ -7,7 +7,7 @@ production, and promote.
 Every step is a `cmem-push` subcommand and a user-wide skill, so you can type `/cmem-pr` in Claude
 Code or run `cmem-push pr` in a terminal.
 
-Status: being built. Each section below is filled in by the PR that ships it.
+Status: every command below is built, except the `eval triage` suite.
 
 ## Built for Claude Mem
 
@@ -1409,8 +1409,8 @@ the first time; a different number of cases, or a selection that leaves out a ca
 a result for, is refused with exit 2. The cost of every sitting is added up on the run; a sitting
 that was killed before it could record its cost counts as none.
 
-`eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet:
-it replays the `triage` command, so it comes after that command.
+`eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet
+and exits 3. It will replay the `triage` command on closed pull requests.
 
 The cases are small pull requests whose answer is known. `cmem_push.evalcases` reads them:
 
@@ -1764,7 +1764,8 @@ A value that cannot work stops the command with exit code 2 and names the key:
   `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
   and `HOLD`. `triage.protected_verdict` must be one of the names.
 - `database.version` needs both `file` and `pattern`, and the pattern has one group around the number.
-- `promote.tag` must produce a tag name git accepts; `""` means no tag.
+- `promote.tag` must produce a tag name git accepts; `""` means no tag. When git cannot run to check a
+  tag or branch name, the command is blocked (exit 3): that says nothing about the setting.
 - `promote.overlap_ignore` is a list of globs, each naming a file; `[]` makes every shared file count.
 - The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
 
@@ -1915,7 +1916,7 @@ The exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHE
 ## Path rules
 
 `cmem_push/paths.py` decides which changed files a rule is about. `pr` uses it through the diff
-gates; the other commands that will (`review`, `stage` and `triage`) are not built yet.
+gates; `review`, `stage`, `triage` and `resolve` use it too.
 
 - Globs start at the repo root. `*` and `?` stay inside one folder name, `**` is any number of
   folders, and `dist/` or `dist/**` is everything under `dist`. `README.md` means the one at the
@@ -2150,7 +2151,7 @@ reported as a failed call.
 `pr` runs that ended ok count), the last `stage` and `promote`, and the parked PRs, which it asks
 GitHub for (see `stage`).
 
-The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
+The tools `cmem-push` starts (`git`, `gh` and your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
 stopped. A command is done when it exits: a process it leaves running in the background, such as a
@@ -2356,7 +2357,8 @@ result.ok, result.model, result.output, result.attempts, result.reason
 - `output` is the start of the model's reply. The router keeps only the first 400 characters, so
   ask the model to write anything longer into a file in the folder.
 - A router that runs past `timeout` (one hour by default), prints no result, or prints one that
-  does not agree with its exit code raises `RouterError`. Nothing is retried here.
+  does not agree with its exit code or has a field of the wrong type raises `RouterError`. Nothing
+  is retried here.
 - A task that matches a secret pattern is never sent.
 
 Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fixture.
@@ -2459,8 +2461,8 @@ real or partly real) is in [`evals/first-combined-review`](evals/first-combined-
 `tests/unit/test_first_combined_review.py` recomputing its numbers.
 
 `evals/review/cases` holds small pull requests with known answers: some have a real defect, and the
-rest are correct changes that only look risky. They will measure how often each reviewer catches a
-defect, how often it raises a false alarm, and whether the merge score keeps safe and unsafe changes
+rest are correct changes that only look risky. `eval` uses them to measure how often each
+reviewer catches a defect, how often it raises a false alarm, and whether the merge score keeps safe and unsafe changes
 apart. `tests/unit/test_eval_corpus.py` keeps every case valid, and `evals/review/README.md` explains
 the format and how to add a case. The set has 24 cases: 16 defects, two in each of eight
 categories, and 8 clean changes.

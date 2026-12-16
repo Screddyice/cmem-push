@@ -136,11 +136,26 @@ def test_a_relative_router_path_is_read_from_where_the_command_was_run(fake_rout
     assert router.run("claude", "task", tmp_path).ok  # the router itself starts in tmp_path, not here
 
 
-@pytest.mark.parametrize("served", [1, True, "claude-opus-5-5", {"a": 1}])
+@pytest.mark.parametrize("served", [1, True, "claude-opus-5-5", {"a": 1}, False, 0, "", {}])
 def test_served_models_that_are_not_a_list_are_an_unknown_shape(fake_router, tmp_path, served):
     fake_router.set(entry={**SERVED, "served_models": served})
     with blocked("unknown shape"):
         router.run("claude", "task", tmp_path)
+
+
+@pytest.mark.parametrize("name", ["model", "via", "reply"])
+@pytest.mark.parametrize("value", [5, False, [], {}])
+def test_a_text_field_that_is_not_text_is_an_unknown_shape_not_a_field_left_out(fake_router, tmp_path, name, value):
+    fake_router.set(entry={**SERVED, name: value})
+    with blocked("unknown shape"):
+        router.run("claude", "task", tmp_path)
+
+
+@pytest.mark.parametrize("name", ["served_models", "model", "via", "reply"])
+def test_a_field_that_is_null_or_left_out_is_one_the_router_did_not_give(fake_router, tmp_path, name):
+    for entry in ({**SERVED, name: None}, {key: value for key, value in SERVED.items() if key != name}):
+        fake_router.set(entry=entry)
+        assert router.run("claude", "task", tmp_path).ok
 
 
 def test_the_router_is_started_with_the_jurys_own_hook_off(fake_router, tmp_path, monkeypatch):
