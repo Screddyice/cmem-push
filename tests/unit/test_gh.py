@@ -158,3 +158,35 @@ def test_an_unmatched_call_fails_loudly(fake_gh):
     with pytest.raises(gh.GhError) as caught:
         gh.permission(SLUG, "octo")
     assert "no rule matches" in str(caught.value)
+
+
+def test_no_output_where_json_was_expected_is_a_failed_call_not_an_empty_answer(fake_gh):
+    """A gh that exits 0 and prints nothing has not said "no PRs" or "no statuses"."""
+    fake_gh.rule(r"^pr list ", "")
+    fake_gh.rule(r"/statuses", "  \n")
+    fake_gh.rule(r"/check-runs", "")
+    fake_gh.rule(r"/comments", "")
+    for call in (lambda: gh.pr_list(SLUG, base="staging"), lambda: gh.statuses(SLUG, "abc"),
+                 lambda: gh.check_runs(SLUG, "abc"), lambda: gh.pr_comments(SLUG, 9)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "nothing" in str(caught.value) and caught.value.exit_code == 3
+
+
+def test_an_empty_list_from_gh_is_still_an_empty_answer(fake_gh):
+    fake_gh.rule(r"^pr list ", [])
+    fake_gh.rule(r"/statuses|/comments", "[]")
+    assert gh.pr_list(SLUG) == [] and gh.statuses(SLUG, "abc") == [] and gh.pr_comments(SLUG, 9) == []
+
+
+@pytest.mark.parametrize("ref", ["--admin", "-R", "", None])
+def test_a_pr_ref_gh_would_read_as_a_flag_is_refused(fake_gh, ref):
+    """gh pr merge --admin would merge the current branch's PR past its protections."""
+    fake_gh.rule(r"^pr ", {"labels": [], "mergeable": "MERGEABLE"})
+    for call in (lambda: gh.pr_view(SLUG, ref), lambda: gh.pr_merge(SLUG, ref, "abc"),
+                 lambda: gh.pr_edit(SLUG, ref, title="t"), lambda: gh.pr_comment(SLUG, ref, "hi"),
+                 lambda: gh.pr_labels(SLUG, ref), lambda: gh.pr_mergeable(SLUG, ref)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert caught.value.exit_code == 3
+    assert fake_gh.calls() == []

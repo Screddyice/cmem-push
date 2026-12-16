@@ -55,6 +55,8 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
         wanted, got = _kind(default), _kind(value)
         if key in base and got != wanted and not (isinstance(default, float) and got == "a whole number"):
             raise ConfigError(f'{where}: "{prefix}{key}" must be {wanted}')
+        if key in base and isinstance(default, list) and not all(isinstance(i, str) and i.strip() for i in value):
+            raise ConfigError(f'{where}: "{prefix}{key}" must be a list of names')
         if isinstance(value, dict):
             value = _merge(default if key in base else {}, over.get(key, {}), where, f"{prefix}{key}.")
         out[key] = value
@@ -77,6 +79,11 @@ def load(repo) -> Config:
     for key in ("base", "production"):  # these become git arguments, so they must not read as options
         if cfg[key].startswith("-") or re.search(r"\s", cfg[key]) or not (cfg[key] or key == "base"):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
+    if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
+        raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
+    for section, key in (("review", "max_rounds"), ("limits", "diff_bytes"), ("limits", "files")):
+        if cfg[section][key] < 1:  # zero or less would switch the gate off
+            raise ConfigError(f'{path}: "{section}.{key}" must be 1 or more')
     cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
     unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
     cfg["commands"].update(_detect_commands(root, unset))

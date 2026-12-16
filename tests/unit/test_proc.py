@@ -56,3 +56,9 @@ def test_a_timeout_also_stops_what_the_command_started(tmp_path):
     assert result.timed_out and result.code == 124
     time.sleep(1.5)
     assert not late.exists(), "a process the command started outlived the timeout"
+
+
+def test_a_working_directory_that_is_gone_is_not_a_missing_binary(tmp_path):
+    result = proc.run(py("print('hi')"), cwd=tmp_path / "gone")
+    assert not result.ok and not result.missing
+    assert "no such directory" in result.err and "gone" in result.err

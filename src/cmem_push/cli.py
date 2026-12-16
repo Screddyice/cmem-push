@@ -60,8 +60,8 @@ def _run(args, target: Path) -> int:
     config.channel()  # a channel that does not exist would leave this run out of every ledger
     try:
         args.repo = gitio.root(target)
-    except gitio.GitError:
-        if getattr(sys.modules[args.func.__module__], "NEEDS_REPO", True):
+    except gitio.GitError:  # a mistyped --repo is a usage error even for a command that needs no repo
+        if getattr(sys.modules[args.func.__module__], "NEEDS_REPO", True) or not target.is_dir():
             raise
     if args.repo:
         args.branch = gitio.branch(args.repo)
@@ -92,6 +92,8 @@ def main(argv=None) -> int:
         code = _run(args, target)
     except CmemError as exc:
         code, error = exc.exit_code, str(exc)
+    except KeyboardInterrupt:  # stopped by hand: still one ledger row, as a run that did not finish
+        code, error = 3, "interrupted"
     except Exception as exc:  # a crash is a check that could not run: blocked, never a pass
         code, error = 3, f"{type(exc).__name__}: {exc}"
         traceback.print_exc()

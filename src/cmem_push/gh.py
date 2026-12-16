@@ -48,6 +48,8 @@ def _json(text: str):
             pos += len(text[pos:]) - len(text[pos:].lstrip())
     except ValueError as exc:
         raise GhError(f"gh printed something that is not JSON: {exc}") from None
+    if not docs:  # an empty list is "[]"; no output at all is a call that did not answer
+        raise GhError("gh printed nothing where JSON was expected")
     if len(docs) == 1:
         return docs[0]
     return [item for doc in docs for item in (doc if isinstance(doc, list) else [doc])]
@@ -73,9 +75,17 @@ def default_branch(slug) -> str:
     return api(f"repos/{slug}")["default_branch"]
 
 
+def _pr(ref) -> str:
+    """A PR number, branch or URL as one gh argument. A branch can be named --admin: never pass that on."""
+    ref = "" if ref is None else str(ref)
+    if not ref or ref.startswith("-"):
+        raise GhError(f"refusing the PR reference {ref!r}: gh would read it as a flag, or as no PR at all")
+    return ref
+
+
 def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
     """One PR by number, branch or URL."""
-    return _json(run(["pr", "view", ref, "--repo", slug, "--json", fields]))
+    return _json(run(["pr", "view", _pr(ref), "--repo", slug, "--json", fields]))
 
 
 def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
@@ -94,7 +104,7 @@ def pr_create(slug, base, head, title, body, draft=False) -> str:
 
 
 def pr_edit(slug, number, title=None, body=None) -> None:
-    args = ["pr", "edit", number, "--repo", slug] + (["--title", title] if title is not None else [])
+    args = ["pr", "edit", _pr(number), "--repo", slug] + (["--title", title] if title is not None else [])
     run(args + (["--body-file", "-"] if body is not None else []), input=body)
 
 
@@ -104,11 +114,11 @@ def pr_merge(slug, number, sha, method="squash") -> None:
         raise ValueError(f"merge method must be one of {MERGE_METHODS}")
     if not sha:
         raise ValueError("pr_merge needs the head sha that was checked")
-    run(["pr", "merge", number, "--repo", slug, f"--{method}", "--match-head-commit", sha])
+    run(["pr", "merge", _pr(number), "--repo", slug, f"--{method}", "--match-head-commit", sha])
 
 
 def pr_comment(slug, number, body) -> None:
-    run(["pr", "comment", number, "--repo", slug, "--body-file", "-"], input=body)
+    run(["pr", "comment", _pr(number), "--repo", slug, "--body-file", "-"], input=body)
 
 
 def pr_comments(slug, number) -> list[dict]:

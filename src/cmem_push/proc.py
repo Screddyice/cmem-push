@@ -40,6 +40,8 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                                  env={**os.environ, **env} if env else None)
     except OSError as exc:
+        if cwd is not None and not os.path.isdir(cwd):  # the folder is gone, not the binary
+            return Result(126, "", f"cannot run in {cwd}: no such directory")
         return Result(127, "", str(exc), missing=True)
     with child:
         try:

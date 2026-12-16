@@ -55,6 +55,15 @@ def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
     ({"base": "--output=/tmp/x"}, '"base" must be a branch name'),
     ({"base": "two words"}, '"base" must be a branch name'),
     ({"production": ""}, '"production" must be a branch name'),
+    ({"review": {"threshold": 0}}, '"review.threshold" must be above 0 and at most 1'),
+    ({"review": {"threshold": -1}}, '"review.threshold" must be above 0 and at most 1'),
+    ({"review": {"threshold": 1.5}}, '"review.threshold" must be above 0 and at most 1'),
+    ({"review": {"max_rounds": 0}}, '"review.max_rounds" must be 1 or more'),
+    ({"limits": {"diff_bytes": 0}}, '"limits.diff_bytes" must be 1 or more'),
+    ({"limits": {"files": -3}}, '"limits.files" must be 1 or more'),
+    ({"review": {"trusted_reviewers": ["octo", ""]}}, '"review.trusted_reviewers" must be a list of names'),
+    ({"review": {"trusted_reviewers": [5]}}, '"review.trusted_reviewers" must be a list of names'),
+    ({"database": {"data_checks": [None]}}, '"database.data_checks" must be a list of names'),
 ])
 def test_a_value_of_the_wrong_type_is_a_config_error_naming_the_key(git_repo, data, named):
     (git_repo.path / ".cmem-push.json").write_text(json.dumps(data))
@@ -189,3 +198,12 @@ def test_actor_prefers_the_override_then_ci_then_gh(fake_gh, monkeypatch):
     assert config.actor() == "ci-bot"
     monkeypatch.setenv("CMEM_PUSH_ACTOR", "someone")
     assert config.actor() == "someone"
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity"])
+def test_a_threshold_that_is_not_a_real_number_is_a_config_error(git_repo, number):
+    """Python's JSON reader takes these. -Infinity would let every score pass the review gate."""
+    (git_repo.path / ".cmem-push.json").write_text('{"review": {"threshold": %s}}' % number)
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2 and "review.threshold" in str(caught.value)

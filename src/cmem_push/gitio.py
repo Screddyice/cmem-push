@@ -16,6 +16,13 @@ def run(repo, *args) -> proc.Result:
     return proc.run(["git", *map(str, args)], cwd=repo)
 
 
+def _plain(*names) -> None:
+    """Refuse a ref, remote or path git would read as an option. A branch can be named --output=x."""
+    for name in names:
+        if str(name).startswith("-"):
+            raise GitError(f"refusing {str(name)!r}: git would read it as an option, not a name")
+
+
 def git(repo, *args) -> str:
     """Run git in repo and return stdout without the trailing newline. Raises GitError on failure."""
     result = run(repo, *args)
@@ -33,7 +40,9 @@ def root(path=".") -> Path:
         return Path(result.out.strip())
     if result.missing:
         raise GitError("git not found")
-    raise GitError(f"not a git repository: {path}", exit_code=2)
+    said = result.err.strip()  # a broken config or an unsafe owner is not the same as no repo: say which
+    raise GitError(f"not a git repository: {path}" + ("" if "not a git repository" in said else f" ({said})"),
+                   exit_code=2)
 
 
 def parse_slug(url: str) -> str | None:
@@ -63,19 +72,22 @@ def ref_exists(repo, ref) -> bool:
 
 
 def merge_base(repo, a, b) -> str:
+    _plain(a, b)
     return git(repo, "merge-base", a, b)
 
 
 def is_ancestor(repo, a, b) -> bool:
+    _plain(a, b)
     result = run(repo, "merge-base", "--is-ancestor", a, b)
     if result.code not in (0, 1):
         raise GitError(f"cannot compare {a} and {b}: {result.err.strip()}")
     return result.ok
 
 
-def _diff(repo, *args) -> str:
+def _diff(repo, a, b, *options) -> str:
     """git diff the same for everyone: no colour and no external diff tool from the person's config."""
-    return git(repo, "diff", "--no-color", "--no-ext-diff", *args)
+    _plain(a, b)
+    return git(repo, "diff", "--no-color", "--no-ext-diff", *options, a, b)
 
 
 def diff_text(repo, a, b) -> str:
@@ -83,12 +95,12 @@ def diff_text(repo, a, b) -> str:
 
 
 def diff_stat(repo, a, b) -> str:
-    return _diff(repo, "--stat", a, b)
+    return _diff(repo, a, b, "--stat")
 
 
 def diff_names(repo, a, b) -> list[str]:
     """Changed paths as they are on disk. -z stops git quoting names that are not plain ASCII."""
-    return [name for name in _diff(repo, "--name-only", "-z", a, b).split("\0") if name]
+    return [name for name in _diff(repo, a, b, "--name-only", "-z").split("\0") if name]
 
 
 def is_dirty(repo) -> bool:
@@ -97,21 +109,37 @@ def is_dirty(repo) -> bool:
 
 def worktree_add(repo, path, ref) -> Path:
     """A detached work tree of ref at path."""
+    _plain(path, ref)
     git(repo, "worktree", "add", "-q", "--detach", path, ref)
     return Path(path)
 
 
 def worktree_remove(repo, path) -> None:
+    _plain(path)
     git(repo, "worktree", "remove", "--force", path)
 
 
 def fetch(repo, remote="origin", *refs) -> None:
+    _plain(remote, *refs)
     git(repo, "fetch", "-q", "--prune", remote, *refs)
 
 
 def push(repo, refspec, remote="origin", lease=None) -> None:
-    """Push refspec. lease="branch:sha" pushes only if the remote branch is still at sha.
+    """Push refspec ("source:branch") as a fast-forward. It never deletes a branch or rewrites one.
 
-    With a lease git also allows an update that is not a fast-forward, so check ancestry first.
+    lease="branch:sha" pushes only if the remote branch is still at sha. With a lease git would also
+    replace history, so the source must contain sha or nothing is pushed.
     """
-    git(repo, "push", "-q", *([f"--force-with-lease={lease}"] if lease else []), remote, refspec)
+    _plain(remote, refspec)
+    source = refspec.partition(":")[0]
+    if not source or source.startswith("+"):
+        raise GitError(f"refusing to push {refspec!r}: it would delete or overwrite a branch")
+    options = []
+    if lease:
+        branch, _, sha = lease.partition(":")
+        if not branch or not sha:
+            raise GitError(f'a push lease must be "branch:sha", not {lease!r}')
+        if not is_ancestor(repo, sha, source):
+            raise GitError(f"refusing to push {source} over {branch}: it does not contain {sha}")
+        options = [f"--force-with-lease={lease}"]
+    git(repo, "push", "-q", *options, remote, refspec)

@@ -131,3 +131,63 @@ def test_a_diff_with_bytes_that_are_not_utf8_is_still_returned(git_repo):
     git_repo.git("add", "latin.txt")
     git_repo.git("commit", "-m", "latin-1 file")
     assert "+caf" in gitio.diff_text(git_repo.path, base, "HEAD")
+
+
+def test_a_name_git_would_read_as_an_option_is_refused(git_repo, tmp_path):
+    """A branch can be named --output=x. Passed on as it is, git diff would write that file and print nothing."""
+    repo = git_repo.path
+    for call in (lambda: gitio.diff_text(repo, "--output=leak.txt", "HEAD"),
+                 lambda: gitio.diff_stat(repo, "HEAD", "--output=leak.txt"),
+                 lambda: gitio.diff_names(repo, "--output=leak.txt", "HEAD"),
+                 lambda: gitio.merge_base(repo, "--all", "HEAD"),
+                 lambda: gitio.is_ancestor(repo, "--all", "HEAD"),
+                 lambda: gitio.worktree_add(repo, tmp_path / "wt", "--force"),
+                 lambda: gitio.worktree_remove(repo, "--force"),
+                 lambda: gitio.fetch(repo, "origin", "--upload-pack=touch leak.txt"),
+                 lambda: gitio.fetch(repo, "--all"),
+                 lambda: gitio.push(repo, "--mirror"),
+                 lambda: gitio.push(repo, "HEAD:refs/heads/x", remote="--all")):
+        with pytest.raises(gitio.GitError) as caught:
+            call()
+        assert "option" in str(caught.value) and caught.value.exit_code == 3
+    assert not (repo / "leak.txt").exists() and not (tmp_path / "wt").exists()
+
+
+def test_push_never_deletes_or_overwrites_a_branch(git_repo):
+    repo = git_repo.path
+    before = git_repo.git("ls-remote", "origin")
+    git_repo.git("checkout", "-q", "--orphan", "unrelated")
+    git_repo.commit("other.txt", "x\n")
+    for refspec in (":refs/heads/staging", "+HEAD:refs/heads/main", ""):
+        with pytest.raises(gitio.GitError):
+            gitio.push(repo, refspec)
+    with pytest.raises(gitio.GitError):  # git itself refuses a push that is not a fast-forward
+        gitio.push(repo, "HEAD:refs/heads/main")
+    assert git_repo.git("ls-remote", "origin") == before
+
+
+def test_push_with_a_lease_refuses_a_commit_that_does_not_contain_the_old_one(git_repo):
+    """A lease lets git replace history. The old commit must be inside the new one, or nothing is pushed."""
+    repo = git_repo.path
+    old = gitio.head_sha(repo)
+    git_repo.git("checkout", "-q", "--orphan", "unrelated")
+    sha = git_repo.commit("other.txt", "x\n")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(repo, f"{sha}:refs/heads/main", lease=f"main:{old}")
+    assert "does not contain" in str(caught.value)
+    with pytest.raises(gitio.GitError):  # a lease without the sha would trust whatever was fetched last
+        gitio.push(repo, f"{sha}:refs/heads/main", lease="main")
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == old
+
+
+def test_a_repo_git_cannot_read_says_why(git_repo):
+    (git_repo.path / ".git" / "config").write_text("[broken\n")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.root(git_repo.path)
+    assert "bad config" in str(caught.value)
+
+
+def test_a_folder_that_is_gone_is_not_reported_as_git_missing(git_repo, tmp_path):
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.git(tmp_path / "gone", "status")
+    assert "git not found" not in str(caught.value) and "no such directory" in str(caught.value)

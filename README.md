@@ -65,14 +65,20 @@ there, and every key is optional:
 What is left out is detected:
 
 - `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
-  (the repo's default branch), otherwise `production`.
+  (the repo's default branch), otherwise `production`. This reads what the last `git fetch` left in
+  the checkout and does not ask GitHub. A checkout that never fetched `staging` (a single-branch
+  clone, or the default CI checkout) falls through to the default branch, so set `base` in the file
+  where that matters.
 - `commands` come from the `Makefile` (`lint`, `test` and `e2e` targets), then the `package.json`
   scripts, then `pyproject.toml` (pytest and ruff). A later file is read only when a command is
   still not found. Set a command to `""` to switch it off.
 
 A config file that is not valid JSON, or that gives a key the wrong type (`"threshold": "high"`,
 `"hosted": "false"`), stops the command with exit code 2 and names the file and the key. `base` and
-`production` must be branch names. Keys `cmem-push` does not know are kept as they are.
+`production` must be branch names. A value that would switch a gate off is refused the same way:
+`review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
+`limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
+empty entries. Keys `cmem-push` does not know are kept as they are.
 
 These environment variables change where things live:
 
@@ -88,12 +94,13 @@ These environment variables change where things live:
 | `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else your `gh` login | Who is running the command |
 
 Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
-config error) or 3 (blocked: a tool or check could not run). Each run of a command adds a row (a
-usage error stops before any command starts, so it adds none) to the ledger at
-`$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it back: recent runs in this repo,
-how long PRs took to open (only `pr` runs that ended ok count), and the last `stage` and `promote`.
-`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is not
-signed in.
+config error) or 3 (blocked: a tool or check could not run). A `--repo` path that does not exist
+is exit 2 for every command, `doctor` included. A run you stop with Ctrl-C exits 3 and is recorded
+as blocked. Each run of a command adds a row (a usage error stops before any command starts, so it
+adds none) to the ledger at `$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it
+back: recent runs in this repo, how long PRs took to open (only `pr` runs that ended ok count), and
+the last `stage` and `promote`. `cmem-push doctor` lists the tools it found and exits 3 when `git`
+or `gh` is missing or `gh` is not signed in.
 
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
@@ -125,6 +132,18 @@ To add a command, add one file to `src/cmem_push/commands/` with a `register(sub
 The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger. The ledger
 schema changes only through a new numbered file in `src/cmem_push/migrations/`; a migration that
 already ran is never edited.
+
+Commands reach git and GitHub only through `gitio.py` and `gh.py`, and those two refuse what a gate
+should never do by accident:
+
+- A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
+  `--output=x`, and git or `gh` would read it as an option.
+- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`) or forces
+  one (`+source:branch`). With `lease="branch:sha"` it pushes only if the remote branch is still at
+  `sha` and the source contains `sha`.
+- `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
+- A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
+  as "no PRs" or "no statuses".
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.

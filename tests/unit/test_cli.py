@@ -21,6 +21,8 @@ def register(subparsers):
 def run(args):
     if args.boom == "known":
         raise CmemError("bad setting", exit_code=2)
+    if args.boom == "stop":
+        raise KeyboardInterrupt
     if args.boom:
         raise RuntimeError("kaboom")
     args.detail["greeting"] = "hi"
@@ -155,3 +157,20 @@ def test_repo_expands_a_tilde_that_no_shell_expanded(hello, git_repo, sandbox, c
 
 def test_cmem_error_defaults_to_blocked():
     assert CmemError("x").exit_code == 3 and CmemError("x", exit_code=2).exit_code == 2
+
+
+def test_a_repo_path_that_does_not_exist_is_exit_2_for_every_command(hello, tmp_path, capsys):
+    """A command that runs without a repo must still not pass on a mistyped --repo."""
+    hello(needs_repo=False)
+    assert cli.main(["hello", "--repo", str(tmp_path / "typo"), "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert "no such directory" in json.loads(out)["error"] and "hello there" not in err
+    assert cli.main(["doctor", "--repo", str(tmp_path / "typo")]) == 2
+
+
+def test_a_run_stopped_by_hand_is_recorded_as_blocked(hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "stop", "--json"]) == 3
+    out, err = capsys.readouterr()
+    assert json.loads(out)["error"] == "interrupted" and "Traceback" not in err
+    assert ledger.last("hello")["outcome"] == "blocked"
