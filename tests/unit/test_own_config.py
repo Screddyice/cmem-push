@@ -1,5 +1,9 @@
 """This repo's own .cmem-push.json: the settings the tool runs itself with."""
 import json
+import os
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 from cmem_push import calibration, config
@@ -17,6 +21,21 @@ def test_the_pass_mark_compares_a_measured_probability():
     marks = {"threshold": OWN["review"].get("threshold", config.DEFAULTS["review"]["threshold"]), "calibration": points}
     assert calibration.passes(marks, 0.62), "a score like a clean approval's passes"
     assert not calibration.passes(marks, 0.03), "a score like a blocked change's gets another review"
+
+
+def test_pr_runs_the_end_to_end_tests_once():
+    """`test` is the whole suite, end-to-end tests included, so a separate `e2e` command would run them a
+    second time on every `pr`. The whole suite stays in `test` because the trial merge in `stage`, the
+    proof's fallback and `resolve` run `test` alone, and each of them must still run the e2e tests."""
+    assert OWN["commands"]["test"] == "python3 -m pytest -q"
+    assert OWN["commands"]["e2e"] == ""
+    root = Path(__file__).resolve().parents[2]
+    command = shlex.split(OWN["commands"]["test"])[1:] + ["--collect-only", "-p", "no:cacheprovider"]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, sys.path))}  # HOME is a temp folder: no user site
+    ran = subprocess.run([sys.executable, *command], cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, ran.stdout[-2000:] + ran.stderr[-2000:]
+    listed = ran.stdout
+    assert any(line.startswith("tests/e2e/") for line in listed.splitlines()), "`test` no longer collects tests/e2e"
 
 
 def test_a_proof_runs_only_the_test_files_it_added():
