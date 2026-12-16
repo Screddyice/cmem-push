@@ -1047,7 +1047,8 @@ earlier run, so the usual order is: run `triage`, read the table, run `triage --
 - A close posts one comment and then closes the PR. The comment gives the reason, cites the commit
   or PR that made this one unnecessary, and says how the author is credited, read from git and
   stated as it is: author of the carrying commit, named in a `Co-authored-by` line, their own
-  commits on the base, part of the PR that replaces it under their own name, or not credited. No
+  commits on the base, part of the PR that replaces it under their own name, named there as author or co-author when it
+  rewrote their work, or not credited. No
   email address is posted. The branch is never deleted. A PR someone reopens is not closed again
   unless new commits bring a new verdict.
 - A hold adds the `hold` label, which keeps `stage` from merging the PR, and records `held`. The
@@ -1087,8 +1088,9 @@ path outside the repo, is a config error (exit 2).
 as already on the base when one of these holds, tried in this order:
 
 1. the patch-id of the PR's whole diff equals a base commit's, which is how a squash merge shows up;
-2. base commits whose subject ends in `(#<n>)` for this PR change every file the PR changes (a
-   subject alone is not evidence, and the report names such a commit when it misses files);
+2. base commits whose subject ends in `(#<n>)` for this PR change every file the PR changes and are
+   no older than its newest commit (a subject alone is not evidence: the report names such a commit
+   when it misses files, or when the PR got commits after it);
 3. the head is an ancestor of the base;
 4. `git cherry` shows every commit applied;
 5. merging the head into the base in memory gives the base's own tree.

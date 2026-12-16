@@ -82,6 +82,23 @@ def test_a_base_commit_named_for_the_pr_that_misses_its_files_does_not_land_it(r
     assert not found.there and "util.py" in found.detail, "a commit that carries part of the PR does not land it"
 
 
+def test_a_pr_that_got_more_commits_after_the_commit_named_for_it_is_not_landed_by_that_commit(repo, monkeypatch):
+    """The commit that names the PR is evidence for the work that existed when it was made, not for later work."""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00+00:00")
+    sha = pr_branch(repo, 7, [("app.py", changed("LINE ONE\n"))])
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-02T00:00:00+00:00")
+    squash = repo.commit("app.py", changed("Line One, reworded by the maintainer\n"), "Reword line one (#7)")
+    assert check(repo, 7, sha).how == "subject"
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-03T00:00:00+00:00")
+    repo.git("checkout", "-q", "pr-7")
+    later = repo.commit("app.py", changed("LINE ONE\n", "LINE THIRTY\n"), "one more fix, after the landing")
+    repo.git("push", "-q", "origin", "HEAD:refs/pull/7/head")
+    repo.git("checkout", "-q", "main")
+    found = check(repo, 7, later)
+    assert (found.there, found.commit) == (False, None), found.detail
+    assert squash[:7] in found.detail and "after it" in found.detail
+
+
 def test_a_head_that_is_an_ancestor_of_the_base_is_there(repo):
     sha = pr_branch(repo, 7, [("app.py", changed("LINE ONE\n"))])
     repo.git("merge", "-q", "--no-ff", "-m", "Merge the branch", "pr-7")

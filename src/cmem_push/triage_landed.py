@@ -103,6 +103,11 @@ def _cited(repo, how, commit) -> Landed:
                   detail=f"already on the base: commit {commit[:7]} ({subject}) carries it ({how})")
 
 
+def _newest(repo, *log_args) -> int:
+    """The newest commit time (when it was committed, in seconds) among the commits log_args names, 0 for none."""
+    return max(map(int, gitio.git(repo, "log", "--format=%ct", *log_args).split()), default=0)
+
+
 def already_there(repo, number, head_ref, base_ref, patch_ids=None) -> Landed:
     """Whether the PR's changes are on base_ref already, with the commit that carried them when known."""
     head, base = _sha(repo, head_ref), _sha(repo, base_ref)
@@ -123,7 +128,10 @@ def already_there(repo, number, head_ref, base_ref, patch_ids=None) -> Landed:
             named.append(commit)
             touched.update(gitio.diff_names(repo, f"{commit}^", commit))
     missed = sorted(set(gitio.diff_names(repo, fork, head)) - touched)
-    if named and not missed:  # a subject alone is not evidence: the named commits must change every file of the PR
+    # a subject alone is not evidence: the named commits must change every file of the PR, and be at least as new
+    # as its newest commit, because a commit cannot have carried work that was done after it
+    late = bool(named) and _newest(repo, f"{fork}..{head}") > max(_newest(repo, "-1", commit) for commit in named)
+    if named and not missed and not late:
         return _cited(repo, "subject", named[0])
     if gitio.is_ancestor(repo, head, base):
         return Landed(True, "ancestor", detail=f"already on the base: its head {head[:7]} is part of the base")
@@ -142,9 +150,12 @@ def already_there(repo, number, head_ref, base_ref, patch_ids=None) -> Landed:
     detail = "not on the base"
     if applied:
         detail = f"{applied} of {total} commits are on the base already; left: " + "; ".join(left)
-    if named:
+    if named and missed:
         detail += (f"; commit {named[0][:7]} names #{int(number)} in its subject but the PR's changes to "
                    + ", ".join(missed) + " are not in it")
+    elif named:
+        detail += (f"; commit {named[0][:7]} names #{int(number)} in its subject, but the PR has commits made "
+                   "after it")
     return Landed(False, applied=applied, total=total, left=left, detail=detail)
 
 

@@ -42,9 +42,30 @@ def test_the_same_change_recommitted_under_another_author_is_not_credit(prs):
     assert "keep you as their author" not in how and "not credited" in how
 
 
-def test_a_replacing_pr_without_these_commits_says_so(prs):
-    repo, fork, mine = prs
+def other_fix(repo, fork, message):
+    """#8: another fix of the same file, committed by a maintainer. Returns its head."""
     repo.git("checkout", "-q", "-b", "pr-8", fork)
-    other = repo.commit("app.py", "fixed another way\n", "another fix")
+    (repo.path / "app.py").write_text("fixed another way\n")
+    repo.git("add", "app.py")
+    repo.git("commit", "-q", "--author", "Maint <maint@example.invalid>", "-m", message)
+    return repo.git("rev-parse", "HEAD")
+
+
+def test_a_replacing_pr_without_these_commits_or_their_author_says_so(prs):
+    repo, fork, mine = prs
+    other = other_fix(repo, fork, "another fix")
+    assert repo.git("cherry", other, mine).startswith("+"), "git finds no equal commit in #8"
     _, how, _ = credit(repo, fork, mine, other)
-    assert how == "#8 does not contain your commits, so you are not credited there as it stands."
+    assert how == ("#8 does not contain your commits and does not name you as an author or co-author, so you are "
+                   "not credited there as it stands.")
+
+
+def test_a_replacing_pr_that_rewrote_the_work_and_names_the_author_is_not_called_uncredited(prs):
+    """A squash or rewrite carries no equal commit, but a Co-authored-by line is credit, and the comment
+    must not tell the contributor they have none."""
+    repo, fork, mine = prs
+    me = f"{repo.git('config', 'user.name')} <{repo.git('config', 'user.email')}>"
+    other = other_fix(repo, fork, f"another fix\n\nCo-authored-by: {me}")
+    assert repo.git("cherry", other, mine).startswith("+"), "git finds no equal commit in #8"
+    _, how, _ = credit(repo, fork, mine, other)
+    assert how == "#8 does not contain your commits as they are, but it names you as an author or co-author."

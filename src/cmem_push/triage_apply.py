@@ -60,8 +60,11 @@ def credit(repo, row, mine, shapes) -> tuple[str, str, str]:
         elif contained:
             how = (f"#{other['number']} has the same changes as your commits, but under another author, "
                    "so you are not credited there as it stands.")
+        elif authors & theirs:  # rewritten or squashed: no equal commit, but an author or Co-authored-by line is credit
+            how = f"#{other['number']} does not contain your commits as they are, but it names you as an author or co-author."
         else:
-            how = f"#{other['number']} does not contain your commits, so you are not credited there as it stands."
+            how = (f"#{other['number']} does not contain your commits and does not name you as an author or "
+                   "co-author, so you are not credited there as it stands.")
         return f"Replaced by #{other['number']} ({other['title']}).", how, f"replaced by #{other['number']}"
     return ("No commit or pull request replaces it.", "Nothing of it was merged, so there is no credit to record.",
             "declined")

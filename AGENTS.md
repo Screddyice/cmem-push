@@ -521,7 +521,8 @@ size at which reviewers still answered at least nine times in ten.
    The PR's changes are already on the base when one of these holds, tried in this order:
    the patch-id of the PR's whole diff (merge base to head) equals the patch-id of a commit on the
    base, which is how a squash merge shows up; base commits whose subject ends in `(#<n>)` for this
-   PR change every file the PR changes (a subject alone is not evidence); the head is an ancestor
+   PR change every file the PR changes and are no older than its newest commit (a subject alone is
+   not evidence); the head is an ancestor
    of the base; `git cherry` shows every commit applied; or merging
    the head into the base in memory (`git merge-tree --write-tree`) gives the base's own tree.
    On Claude Mem (measured on 40 merged PRs, 2026-12-15) the squash patch-id found 39 of 39 it
