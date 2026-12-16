@@ -3,7 +3,8 @@
 decide(text, questions, context=None, timeout=30) returns {"answers", "cost", "clipped"}, or None
 when JEV could not answer. must_decide is the same call but raises JevError (exit 3) saying why.
 A None is never a pass: the caller stops or raises. Each call may be billed, so it is sent once and
-never retried, not even after a timeout.
+never retried, not even after a timeout. cost is in dollars, or None when JEV reported no usable
+number: an unknown cost is not a free call, so a caller that adds costs up says when one is missing.
 
 Question shapes (ids match ^[a-z][a-z0-9_]{0,63}$, at most 10 a call):
     {"type": "choice", "criteria": {label: description}, "instructions": "..."}
@@ -11,21 +12,20 @@ Question shapes (ids match ^[a-z][a-z0-9_]{0,63}$, at most 10 a call):
     {"type": "noul", "criteria": {"true": "...", "false": "..."}, "instructions": "..."}
         answers {"noul": <probability of true>}; read it with probability()
 
-Text that matches a secret pattern is refused here, before anything leaves the machine.
+Text that matches the secret pattern (secrets.py) is refused here, before anything leaves the machine.
 """
 import json
+import math
 import re
 
 from . import CmemError, config, proc
+from .secrets import SECRET, has_secret  # noqa: F401  (callers may take has_secret from here)
 
 TEXT_LIMIT = 29_000     # characters of text JEV is sent
 CONTEXT_LIMIT = 20_000  # characters of context
 REQUEST_BYTES = 60_000  # the whole request, as sent
 MAX_QUESTIONS = 10
 QUESTION_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-# What may never be sent to a model. jury.py, router.py and reviewing.py use this same pattern.
-SECRET = re.compile(r"(AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|"
-                    r"sk-[A-Za-z0-9_-]{24,}|xox[baprs]-[A-Za-z0-9-]{20,})")
 
 
 class JevError(CmemError):
@@ -35,10 +35,6 @@ class JevError(CmemError):
     def __init__(self, message: str, refused: bool = False):
         super().__init__(message, exit_code=3)
         self.refused = refused
-
-
-def has_secret(text: str) -> bool:
-    return bool(SECRET.search(text or ""))
 
 
 def decide(text, questions, context=None, timeout=30) -> dict | None:
@@ -52,7 +48,7 @@ def decide(text, questions, context=None, timeout=30) -> dict | None:
 
 
 def must_decide(text, questions, context=None, timeout=30) -> dict:
-    """JEV's answers as {"answers": {id: answer}, "cost": dollars, "clipped": bool}, or JevError."""
+    """JEV's answers as {"answers": {id: answer}, "cost": dollars or None, "clipped": bool}, or JevError."""
     arguments, clipped = _arguments(text, questions, context)
     launcher = config.jev_launcher()
     if not launcher.is_file():
@@ -72,13 +68,13 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     answers = result.get("answers")
     if not isinstance(answers, dict):
         raise JevError("JEV replied without an answers object")
-    missing = [name for name in questions if not isinstance(answers.get(name), dict)]
-    if missing:
+    missing = [name for name in questions if not (isinstance(answers.get(name), dict) and answers[name])]
+    if missing:  # an empty object is no answer either
         raise JevError(f"JEV gave no answer for: {', '.join(missing)}")
     usage = result.get("usage")
     cost = usage.get("cost") if isinstance(usage, dict) else None
-    paid = isinstance(cost, (int, float)) and not isinstance(cost, bool)
-    return {"answers": answers, "cost": float(cost) if paid else 0.0, "clipped": clipped}
+    known = isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0
+    return {"answers": answers, "cost": float(cost) if known else None, "clipped": clipped}
 
 
 def _arguments(text, questions, context) -> tuple[dict, bool]:
@@ -118,6 +114,8 @@ def _result(done: proc.Result) -> dict:
             reply = json.loads(line)
         except ValueError:
             continue
+        if isinstance(reply, dict) and reply.get("id") == 1 and "error" in reply:
+            raise JevError(f"JEV refused the handshake: {_short(reply['error'])}")  # whatever follows is not trusted
         if not isinstance(reply, dict) or reply.get("id") != 2:
             continue
         if "error" in reply or not isinstance(reply.get("result"), dict):

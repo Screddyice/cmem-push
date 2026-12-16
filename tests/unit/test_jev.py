@@ -1,8 +1,9 @@
+import json
 import math
 
 import pytest
 
-from cmem_push import CmemError, jev
+from cmem_push import CmemError, jev, secrets
 from fakes.model_fakes import fake_jev  # noqa: F401
 
 CHOICE = {"reviewer": {"type": "choice", "criteria": {"devin": "big refactors", "codex": "logic errors"},
@@ -41,7 +42,7 @@ def test_a_request_over_the_byte_limit_is_cut_until_it_fits(fake_jev):
     fake_jev.set(answers={"safe": {"noul": 0.5}})
     result = jev.decide("é" * 29000, NOUL)  # 29,000 characters, but far more than 60,000 bytes on the wire
     arguments = fake_jev.calls()[0]
-    assert len(jev.json.dumps(arguments).encode()) <= jev.REQUEST_BYTES
+    assert len(json.dumps(arguments).encode()) <= jev.REQUEST_BYTES
     assert 5000 < len(arguments["state"]["text"]) < 29000 and set(arguments["state"]["text"]) == {"é"}
     assert result["clipped"] is True
 
@@ -61,6 +62,34 @@ def test_a_jev_that_cannot_answer_is_none_and_names_why(fake_jev, mode, why):
     with pytest.raises(jev.JevError, match=why) as blocked:
         jev.must_decide("text", NOUL)
     assert blocked.value.exit_code == 3 and isinstance(blocked.value, CmemError)
+
+
+def test_a_refused_handshake_is_blocked_even_when_an_answer_follows(fake_jev):
+    fake_jev.set(answers={"safe": {"noul": 0.99}}, mode="init_error")
+    assert jev.decide("text", NOUL) is None
+    with pytest.raises(jev.JevError, match="refused the handshake: .*unsupported protocol version"):
+        jev.must_decide("text", NOUL)
+
+
+@pytest.mark.parametrize("empty", [{}, None, [], "0.9"])
+def test_an_empty_answer_to_a_question_is_not_an_answer(fake_jev, empty):
+    fake_jev.set(answers={"safe": empty})
+    assert jev.decide("text", NOUL) is None
+    with pytest.raises(jev.JevError, match="no answer for: safe"):
+        jev.must_decide("text", NOUL)
+
+
+@pytest.mark.parametrize("cost", ["free", None, True, -0.01, math.nan, math.inf, {"usd": 1}])
+def test_a_cost_jev_did_not_report_as_a_number_is_unknown_not_free(fake_jev, cost):
+    fake_jev.set(answers={"safe": {"noul": 0.9}}, cost=cost)
+    assert jev.decide("text", NOUL)["cost"] is None
+
+
+def test_an_answer_without_usage_has_an_unknown_cost_and_a_reported_zero_is_zero(fake_jev):
+    fake_jev.set(answers={"safe": {"noul": 0.9}}, mode="no_usage")
+    assert jev.decide("text", NOUL) == {"answers": {"safe": {"noul": 0.9}}, "cost": None, "clipped": False}
+    fake_jev.set(answers={"safe": {"noul": 0.9}}, cost=0)
+    assert jev.decide("text", NOUL)["cost"] == 0.0
 
 
 def test_a_missing_launcher_is_none_and_blocked(sandbox, monkeypatch):
@@ -103,7 +132,12 @@ def test_a_secret_is_never_sent(fake_jev, where):
     "xoxb-" + "1234567890-abcdefghij",
 ])
 def test_has_secret_knows_the_patterns(sample):
-    assert jev.has_secret(f"token = {sample}") and not jev.has_secret("token = os.environ['TOKEN']")
+    assert secrets.has_secret(f"token = {sample}") and not secrets.has_secret("token = os.environ['TOKEN']")
+    assert not secrets.has_secret(None) and not secrets.has_secret("")
+
+
+def test_jev_refuses_with_the_one_pattern_in_secrets():
+    assert jev.SECRET is secrets.SECRET and jev.has_secret is secrets.has_secret
 
 
 @pytest.mark.parametrize("questions", [
