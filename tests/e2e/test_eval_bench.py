@@ -103,8 +103,8 @@ def test_bench_reports_on_review_rounds_heads_reviewers_sizes_findings_and_cost(
     assert review["reviewers"]["grok"]["timed_out"] == 2 and review["reviewers"]["devin"]["answered"] == 2
     assert [(b["up_to"], b["asked"], b["timed_out"]) for b in review["sizes"]] == [(5000, 2, 0), (35000, 5, 3)]
     assert review["findings"] == {"fixed": 1, "dismissed": 0, "open": 2}
-    assert review["cost"] == {"jev_cost": 0.006, "jev_calls": 5, "runs_without_jev_cost": 1, "reviewer_cost": None,
-                              "reviewer_cost_measured": False}
+    assert review["cost"] == {"jev_cost": 0.006, "jev_cost_from_rows": 0, "jev_calls": 5, "runs_without_jev_cost": 1,
+                              "reviewer_cost": None, "reviewer_cost_measured": False}
     assert "reviewers $" not in err and "0.0100" not in err  # the row's JEV share is not shown again as reviewers
     assert [flag["flag"] for flag in answer["flags"]] == ["duplicate work"]
     assert "review by devin: 2 of 20 asks" in answer["not_enough"]

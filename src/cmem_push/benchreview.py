@@ -183,13 +183,25 @@ def duplicates(rows) -> list[dict]:
 
 def cost(rows, runs) -> dict:
     """What review cost, each dollar once: JEV as the runs recorded it. A review row's cost is its round's
-    share of that same JEV spend, so it is not added again. The reviewer CLIs report no cost, so theirs is
-    not measured (None), never shown as a dollar figure."""
-    costs = [_field(run, "jev_cost") for run in runs]
-    known = [value for value in costs if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    share of that same JEV spend, so it is added only when no run that recorded a cost holds the row (a
+    run that was killed leaves rows and no cost of its own). The reviewer CLIs report no cost, so theirs
+    is not measured (None), never shown as a dollar figure."""
+    def number(value) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    known, priced, held = [], set(), set()  # held: rows listed by a run that recorded its cost
+    for run in runs:
+        value, listed = _field(run, "jev_cost"), _field(run, "reviews", [])
+        if number(value):
+            known.append(value)
+            priced.add(run["id"])
+            held.update(listed if isinstance(listed, list) else [])
+    from_rows = sum(row["cost"] for row in rows if number(row.get("cost"))
+                    and row["run_id"] not in priced and row["id"] not in held)
     calls = [_field(run, "jev_calls", 0) for run in runs]
-    return {"jev_cost": round(sum(known), 6), "jev_calls": sum(value for value in calls if isinstance(value, int)),
-            "runs_without_jev_cost": len(costs) - len(known),
+    return {"jev_cost": round(sum(known) + from_rows, 6), "jev_cost_from_rows": round(from_rows, 6),
+            "jev_calls": sum(value for value in calls if isinstance(value, int)),
+            "runs_without_jev_cost": len(runs) - len(known),
             "reviewer_cost": None, "reviewer_cost_measured": False}
 
 

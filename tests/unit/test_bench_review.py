@@ -78,8 +78,21 @@ def test_findings_cost_and_reviews_repeated_on_one_head():
     runs = [run(1, jev_cost=0.004, jev_calls=3), run(2, run={"jev_cost": 0.001, "jev_calls": 1}), run(3)]
     # A row's cost is its round's share of the run's JEV spend, already in the run's jev_cost: it is not
     # added again, and nothing measures what a reviewer CLI costs, so that is reported as not measured.
-    assert benchreview.cost(rows, runs) == {"jev_cost": 0.005, "jev_calls": 4, "runs_without_jev_cost": 1,
+    assert benchreview.cost(rows, runs) == {"jev_cost": 0.025, "jev_calls": 4, "runs_without_jev_cost": 1,
+                                            "jev_cost_from_rows": 0.02,
                                             "reviewer_cost": None, "reviewer_cost_measured": False}
+
+
+def test_a_rounds_jev_share_is_counted_from_its_row_only_when_no_run_recorded_it():
+    """A run that was killed leaves its rows and no cost of its own. Those dollars were spent, so they are
+    counted from the rows; a row whose run did record its cost is in that run's figure already."""
+    rows = [review(1, "s1", 1, cost=0.003, run_id=1), review(1, "s1", 2, "codex", cost=0.002, run_id=1),
+            review(2, "t1", 1, cost=0.004, run_id=2), review(3, "u1", 1, cost=0.006)]
+    listed = review(4, "v1", 1, cost=0.001)
+    runs = [run(1, jev_cost=0.005, jev_calls=4), run(2), run(5, jev_cost=0.001, jev_calls=1, reviews=[listed["id"]])]
+    found = benchreview.cost(rows + [listed], runs)
+    assert found["jev_cost"] == 0.016 and found["jev_cost_from_rows"] == 0.01, "0.005 + 0.001 from runs, 0.004 + 0.006 from rows"
+    assert found["runs_without_jev_cost"] == 1 and found["reviewer_cost"] is None
 
 
 def test_flags_name_the_reviewer_that_times_out_and_the_repeated_review():

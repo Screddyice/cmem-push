@@ -1428,7 +1428,9 @@ review (pass mark 0.80)
 ```
 
 - Cost counts each dollar once. The JEV figure is what the review runs recorded. A `reviews` row's
-  `cost` is that round's share of the same JEV spend, so it is not added again. The reviewer CLIs
+  `cost` is that round's share of the same JEV spend, so it is not added again. It is counted from
+  the row only when no run that recorded a cost holds that row, which is what a killed run leaves
+  behind; the line then says how much came from rows (`jev_cost_from_rows`). The reviewer CLIs
   report no cost, so the JSON gives `reviewer_cost: null` and `reviewer_cost_measured: false`
   instead of a dollar figure.
 
