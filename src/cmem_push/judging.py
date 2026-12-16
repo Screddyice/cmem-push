@@ -17,8 +17,8 @@ pieces that did not pass. When nobody answers on a piece either, the pieces are 
 the size, before the review gives up.
 
 Up to review.lanes pieces are in flight at once. A piece's review, second looks, proofs and score stay in
-its lane, and the parts come back in piece order, so the same answers give the same outcome with any
-number of lanes.
+its lane, and the parts come back in piece order, so while every reviewer answers, the same
+answers give the same outcome with any number of lanes. After a miss, timing decides who is asked first.
 """
 import dataclasses
 import re

@@ -517,8 +517,9 @@ reviewed in pieces and how many.
 
 Up to `review.lanes` pieces are in flight at once (`judging._pieces`, also for `preflight --review`).
 A piece's review, second looks, proofs and score stay in its lane and the parts come back in piece
-order, so the same answers give the same outcome with any number of lanes. A reviewer that gave no
-answer in any lane is asked last by pieces that start after that. No reviewer or no score in one lane
+order, so while every reviewer answers, the same answers give the same outcome with any number of
+lanes. A reviewer that gave no answer in any lane is asked last by pieces that start after that, so
+after a miss timing decides who those pieces ask first, and that can change the outcome. No reviewer or no score in one lane
 is still exit 3 with no status: no new piece starts, the lanes in flight finish, and the error of the
 lowest-numbered failed piece is raised. Changes to the shared `jury.Run` hold `jury.BOOKS`; the shared
 `proving.Prover` gives each proof its own work tree. Ctrl-C calls `proc.halt()`, which stops every

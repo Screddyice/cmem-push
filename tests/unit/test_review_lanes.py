@@ -1,5 +1,6 @@
 """judging.py and proving.py: the pieces of a big diff are reviewed and proven in lanes, several at once."""
 import json
+import os
 import random
 import re
 import signal
@@ -186,6 +187,17 @@ def test_a_reviewer_that_gave_no_answer_is_asked_last_by_the_pieces_that_start_a
         assert {peer for _, peer in later} == {"codex"}
 
 
+def test_after_a_miss_only_the_pieces_that_had_not_started_ask_someone_else_first(git_repo, calls, monkeypatch):
+    """codex misses piece 1 only. When that miss lands decides who later pieces ask first, as documented."""
+    for wait, first in ((0, "devin"), (1.0, "codex")):  # the miss lands early, then after every piece started
+        fake = calls(lambda peer, piece, second: None if (peer, piece) == ("codex", 1) else review(), delay=0.05)
+        real = fake.ask_review
+        monkeypatch.setattr(reviewing, "ask_review", lambda run, peers, instructions, *rest, **kw: (
+            time.sleep(wait if piece_of(instructions) == 1 else 0), real(run, peers, instructions, *rest, **kw))[1])
+        judging.judge(reviewing.Run(), load(git_repo, 2), ["codex", "devin"], subject())
+        assert [peer for piece, peer, _ in fake.log if piece == 8] == [first]
+
+
 def test_a_miss_from_any_lane_reaches_on_miss_whole(git_repo, calls):
     calls(lambda peer, piece, second: None if peer == "slow" else review())
     missed = []
@@ -228,11 +240,11 @@ def test_progress_lines_from_a_lane_name_the_piece_and_the_finding(git_repo, cal
 
 def test_ctrl_c_stops_every_lane_and_the_commands_they_started(git_repo, calls, monkeypatch):
     calls(lambda peer, piece, second: review())
-    started = threading.Event()
+    started, nap = threading.Event(), f"30.{os.getpid()}"  # a length no other command on the machine uses
 
     def ask_review(run, reviewers, instructions, content, author, where=""):
         started.set()
-        proc.run(["sleep", "30"])
+        proc.run(["sleep", nap])
         return reviewing.Review("codex", None, "approve", "s", [], 1.0, [])
     monkeypatch.setattr(reviewing, "ask_review", ask_review)
     main = threading.main_thread().ident
@@ -246,7 +258,7 @@ def test_ctrl_c_stops_every_lane_and_the_commands_they_started(git_repo, calls, 
     with pytest.raises(KeyboardInterrupt):
         judging.judge(reviewing.Run(), load(git_repo, 4), ["codex"], subject())
     assert time.monotonic() - began < 10, "the sleeps were stopped, not waited out"
-    assert subprocess.run(["pgrep", "-f", "^sleep 30$"], capture_output=True).stdout == b""
+    assert subprocess.run(["pgrep", "-f", f"^sleep {nap}$"], capture_output=True).stdout == b""
     assert proc.run(["true"]).ok, "the next command runs: nothing is left halted"
 
 
