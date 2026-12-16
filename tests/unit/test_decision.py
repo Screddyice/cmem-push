@@ -112,6 +112,21 @@ def test_a_pull_requests_statuses_must_have_been_settled_first():
     assert decision.ask([decision.about_pull(facts, "a", 3)])[0]["reasons"] == []
 
 
+def test_every_word_github_has_for_a_check_gets_its_reason():
+    """A table of the answers, not of the code: a word that turns green by mistake fails here."""
+    failing, running, waiting = "checks failing: ci", "checks still running: ci", "checks waiting for a maintainer's approval: ci"
+    want = {("completed", word): reason for reason, words in (
+        (None, ("success", "neutral", "skipped")), (waiting, ("action_required",)),
+        (failing, ("failure", "cancelled", "timed_out", "stale", "startup_failure", "a_new_word", "", None))) for word in words}
+    want.update({(word, None): running for word in ("queued", "in_progress", "requested", "pending", "a_new_word")})
+    want[("waiting", None)] = waiting
+    states = {"success": None, "pending": running, "failure": failing, "error": failing, "a_new_word": failing, "": failing}
+    asked = [decision.about_checks(SHA, [{"name": "ci", "status": status, "conclusion": said}], []) for status, said in want]
+    asked += [decision.about_checks(SHA, [], [{**STATUS, "context": "ci", "state": state}]) for state in states]
+    found = [answer["reasons"] for answer in decision.ask(asked)]
+    assert found == [[reason] if reason else [] for reason in (*want.values(), *states.values())]
+
+
 def test_who_set_a_status_is_asked_only_until_one_counts():
     asked = []
 

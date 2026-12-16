@@ -121,6 +121,7 @@ def test_a_ready_pull_request_has_no_reasons():
     ({"base": "main"}, "targets main, not staging"),
     ({"mergeable": "CONFLICTING"}, "conflicts with staging: left for resolve"),
     ({"mergeable": "UNKNOWN"}, "GitHub has not said whether it can be merged"),
+    ({"mergeable": "A_NEW_WORD"}, "GitHub has not said whether it can be merged"),
     ({"runs": []}, "has no checks on aaaaaaaa"),
     ({"runs": [run(), RED, run("lint", conclusion="timed_out")]}, "checks failing: e2e, lint"),
     ({"runs": [run(), run("build", "queued", None)]}, "checks still running: build"),
