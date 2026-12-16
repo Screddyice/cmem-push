@@ -113,7 +113,8 @@ Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outc
 3. Red-first proof: run the changed tests against the base code. At least one must fail there and
    pass on the branch. Production code changed with no test change fails the gate unless
    `--no-tests-reason "<why>"` is given, which is recorded in the PR body.
-4. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded),
+4. Diff gates: size (35,000 bytes and 50 files by default, lockfiles and generated files excluded;
+   over it the change is split, and only `--no-split` or `--check` makes size a failure),
    secret patterns, debug residue, and `README.md` touched.
 5. Push, then open the PR (`--draft` for unfinished work) with what/why/how-tested and the real
    test output. If a PR already exists, update it.
@@ -131,7 +132,7 @@ Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outc
    check results and all findings so far. The probability of yes is the merge score.
 5. Decide: a blocking finding fails. A score of 0.80 or more passes. Under 0.80, run one more
    adversarial review with the next reviewer (a different model) and score again, up to
-   `review.max_rounds` (default 3). Still under 0.80 fails and asks for a person.
+   `review.max_rounds` (default 3). Still under 0.80 fails and is recorded; it asks nobody.
 6. Publish: the `cmem-push/review` status, one PR comment listing reviewers, models, rounds, score
    and findings, and, when `review.hosted` is true, a `/devin review` comment for Devin's hosted
    review.
@@ -161,11 +162,12 @@ answers `{choice, confidence, probabilities}`; `{"type": "noul", "criteria": {"t
 "instructions": ...}` answers `{noul: <probability of true>}`. Text is capped at 29,000 characters.
 
 JEV or every reviewer unavailable exits 3 and sets no success status. A diff that matches a secret
-pattern is never sent to JEV or a reviewer. `--all` reviews every open PR into the base branch.
+pattern is never sent to JEV or a reviewer. `--all` reviews every open PR into the base branch,
+and into production in the two-branch model.
 
 ### `stage`: land ready PRs on staging
 
-A PR is ready when it targets the base branch, is not a draft, has no `hold` label, is mergeable,
+A PR is ready when it targets the base branch (or production, see "`stage` in version 2"), is not a draft, has no `hold` label, is mergeable,
 has at least one check and all checks green on its head SHA, and has a successful
 `cmem-push/review` status on that same SHA. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
@@ -350,6 +352,9 @@ most one reviewer is sent at a time.
 `pr` splits instead of failing. A change over the limit is turned into a stack of PRs
 (`<branch>-part-1`, `-part-2`, ...) unless `--no-split` is given:
 
+`pr --split` does the same to a PR that is already open on a branch of ours. `pr --check` runs the
+diff gates only, for CI, and sets `cmem-push/size`; it never splits.
+
 1. Group the changed files into units that must travel together: a source file with its tests
    (by name, and by `split.pairs`, a list of `{"source": glob, "tests": glob}`; every changed file
    that matches either glob of one entry is one unit), a migration with the code that needs it.
@@ -393,7 +398,9 @@ size at which reviewers still answered at least nine times in ten.
 `cmem-push triage [--pr N ...] [--author LOGIN] [--limit N] [--apply] [--comment]`. Without
 `--apply` it changes nothing on GitHub.
 
-1. Take stock. Each open PR into the base branch gets a state from its last `pr_actions` row:
+1. Take stock. Each open PR into the base branch, and into production in the two-branch model,
+   gets a state from its last `pr_actions` row (a `triaged`, `finished`, `skipped` or `incident` row
+   keeps the state the row before it gave, and `landed` or `closed` is `done`):
    `new` (no row); `blocked` (looked at again only if the author pushed or replied since); `held`
    (left alone, new activity reported); `approved` (triaged afresh, protected paths allowed);
    `done` (the ledger says merged or closed but it is open, so say why). `triage.import` names a
@@ -581,40 +588,9 @@ the same way. A rate-limit mark never skips, and an availability mark older than
 ignored. The report names each skipped model with the reason. A skipped
 model is never a pass and never a miss, and a run in which every model was skipped is exit 3.
 
-Nothing waits. Review runs on its own: every outcome below has a next step the tool takes, and
-none of them is a question to a person. The first core PR of this repo showed each way a review
-stalls: it was five times the size limit, was reviewed in pieces, and after twelve fix commits four
-of six pieces had still not passed.
-
-- Too big. A PR over the limit on a branch this tool may restack is split by `pr --split` into a
-  stack and the parts are reviewed, not the pieces. Pieces are only for a contributor's branch.
-  The hourly run does this for a PR opened by hand, and `pr --check` sets `cmem-push/size` in CI.
-- A blocking finding is proven before it blocks. A different model is asked for a test that fails
-  because of it. The test runs in the clean worktree with the repo's own test command and a time
-  limit. It fails: the finding is `confirmed` and the test is kept. It passes, or no test can be
-  written: the finding is `disputed`, listed with the evidence, shown to the scorer as disputed,
-  and does not block. About half the blocking labels on the core PR were wrong. In the ledger a
-  confirmed finding stays `open` with its test's path in `note`; a disputed one is `dismissed`
-  with a note that starts `disputed:`.
-- A confirmed finding is fixed. On our own branch `resolve` takes the confirmed findings with
-  their failing tests as its gap list, fixes, runs the gates and pushes. On a contributor's branch
-  the findings and tests are posted and `resolve` works on our own branch that carries their
-  commits.
-- Only what changed is reviewed again. A pass belongs to the diff it was given for (a hash of the
-  part's or piece's diff), so a fix to part 3 of a stack does not send parts 1 and 2 back to
-  review. Parts above a changed part are restacked and their gates re-run. The hash is kept in
-  the status description, and a pass is carried to a new head only from a status whose creator
-  `stage` would trust.
-- Nobody answered. The next reviewer is asked, then the diff is cut smaller, then the PR is left
-  for the next hourly run, which reviews every open PR that has no status on its head. Exit 3 for
-  this run; no status is set.
-- Unsure. A score under the threshold with nothing confirmed gets another round from a different
-  model, up to `review.max_rounds`.
-- Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
-  `review.max_rounds` without a pass, the PR is parked: a failure status, the label `parked`, one
-  comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
-  the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
-  Removing the label, or a new commit by a person, puts it back in the queue.
+Unsettled. A score still under the threshold after `review.max_rounds` sets a failure status and
+records the PR `blocked` with its open findings. It asks nobody. `resolve` can take the blocking
+findings as a gap list.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff
@@ -771,7 +747,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
+  "review": {"context_files": [], "context_chars": 40000},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
@@ -826,7 +802,7 @@ skills/             cmem-triage, cmem-resolve, cmem-eval, cmem-bench
 ```
 
 `/cmem-push` runs the path in this order and stops at the first gate that fails: triage, resolve,
-review, stage, preflight, promote. The first two are for PRs that are already open. `triage` runs
+review, stage, preflight, promote. In the one-branch model `preflight --pr N` runs before `stage`. The first two are for PRs that are already open. `triage` runs
 when the repo sets `triage.verdicts`, and `resolve` runs only for a PR that cannot land as it is.
 Your own new change starts with `pr` and goes straight to `review`. Each command also runs on its
 own, and checks for itself what it needs.

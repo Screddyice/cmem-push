@@ -32,11 +32,6 @@ The pipeline measures itself. `eval` runs the reviewers against 24 changes with 
 turns both into a recommended reviewer order and pass mark. It recommends; it never changes the
 settings itself.
 
-Review runs without anyone watching it. A change that is too big is split into a stack of small
-PRs. A blocking finding has to be proven with a failing test before it blocks, and a proven one is
-fixed and reviewed again. When no reviewer answers, the next hourly run tries again. A PR that
-runs out of tries is parked with a note on what is open, and the rest of the queue carries on.
-
 ## Install
 
 _Not built yet._
