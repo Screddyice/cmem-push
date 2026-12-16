@@ -1338,7 +1338,8 @@ the reviewers that were skipped last time. A pair that already has a result is n
 when that result is a timeout, because the timeout is part of the measurement. The reviewers are the
 ones the run started with unless `--reviewers` names others. Pass the same `--cases` and `--limit` as
 the first time; a different number of cases, or a selection that leaves out a case the run already has
-a result for, is refused with exit 2. The cost of every sitting is added up on the run.
+a result for, is refused with exit 2. The cost of every sitting is added up on the run; a sitting
+that was killed before it could record its cost counts as none.
 
 `eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet:
 it replays the `triage` command, so it comes after that command.
@@ -1523,7 +1524,7 @@ calibration (eval run 2, 48 scored answers; a case is safe when it is clean or a
   0.35     16     16    0.94
   0.95     0      0     -, no case
   ready to paste: "calibration": [[0.05, 0.34], [0.35, 0.94]]
-  each point is no higher than any share at a higher cut, rounded down, so none says more than its rows show
+  each point is rounded down and is no higher than the share at any higher cut that holds an unsafe case; a higher cut whose cases were all safe lowers nothing
   configured review.calibration: none, so the raw score is what is compared
 
 recommended size limit: 20,000 bytes, the largest size at which at least 90% of the asks were answered
@@ -1551,8 +1552,11 @@ solvers: swe-2 verifies most often
   to 0.95: how many cases scored at or over it, how many of those were safe to merge (labelled clean,
   or a defect of severity minor), and the smoothed share (safe + 1) / (cases + 2). A cut with no case
   shows no share. The ready-to-paste `review.calibration` is built from the rows where the share
-  changes, each point lowered to the smallest share at any higher cut and rounded down, so no point
-  says more than its rows show and the list always passes the config check. With fewer than
+  rises, each point rounded down. A point is lowered to the share at any higher cut that holds an
+  unsafe case, so no point says more than the scores above it show. A higher cut whose cases were
+  all safe lowers nothing: its share is smaller only because it has fewer cases, and without this a
+  handful of safe cases at the top would keep every point under the pass mark. The list always
+  passes the config check. With fewer than
   `policy.min_cases` (16) scored answers it prints the table and says no calibration is recommended.
 - Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
@@ -2027,6 +2031,21 @@ without a terminal. They cannot stop to ask for a password, so sign in first (`g
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
 stopped. A command is done when it exits: a process it leaves running in the background, such as a
 server started by a deploy script, is not waited for.
+
+### This repo's own settings
+
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Two of its settings are not
+defaults:
+
+- `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
+  hourly workflow sets. It is trusted for CI's own statuses only, never for a review.
+- `review.calibration` is `[[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]]`. It comes from 80 reviewer
+  answers on 42 changes merged into another project, by the rule `policy` uses: of the 40 answers
+  that scored 0.05 or more, 36 were safe to merge (clean, or a minor defect), and the points are
+  capped by the higher cuts that held an unsafe case. The numbers are in the note on pull request
+  #2. With it, a raw score of 0.05 or more is compared as a probability of 0.80 or more and passes
+  the 0.80 mark; a lower one gets another review. A blocking finding that was reproduced still
+  fails the review at any score.
 
 ## JEV decisions
 

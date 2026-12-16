@@ -142,8 +142,18 @@ def test_the_calibration_table_counts_the_safe_cases_at_or_over_each_raw_cut_and
     assert (at_15["cases"], at_15["safe"], at_15["share"]) == (10, 10, 11 / 12), "a minor defect is safe"
     top, = (row for row in found["rows"] if row["cut"] == 0.65)
     assert top == {"cut": 0.65, "cases": 0, "safe": 0, "share": None}, "no probability for a row with no case"
-    assert found["recommended"] == [[0.05, 0.78], [0.15, 0.83]], "11/12 at 0.15 is capped by 5/6 above it"
+    assert found["recommended"] == [[0.05, 0.78], [0.15, 0.91]], "5/6 above 0.15 is every case safe: it caps nothing"
     assert config_ok(found["recommended"])
+
+
+def test_cases_that_were_all_safe_never_lower_a_point_however_few_they_are():
+    """The smoothed share of two safe cases is 3/4, lower than 23/24 for all twenty-two. That is fewer cases,
+    not a sign that a higher score is less safe, so it must not pull the point down or nothing could ever pass."""
+    data = [scored("clean", 0.2)] * 20 + [scored("clean", 0.9)] * 2
+    found = policymarks.calibration(SETTINGS, data)
+    shares = {row["cut"]: row["share"] for row in found["rows"]}
+    assert shares[0.2] == 23 / 24 and shares[0.9] == 3 / 4
+    assert found["recommended"] == [[0.05, 0.95]] and config_ok(found["recommended"])
 
 
 def config_ok(points) -> bool:

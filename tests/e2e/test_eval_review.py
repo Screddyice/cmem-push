@@ -224,6 +224,20 @@ def test_resume_finishes_a_run_that_jev_cut_short(bench):
     assert len(records.eval_runs("review")) == 1
 
 
+def test_resume_finishes_a_run_whose_first_sitting_was_killed_before_it_could_close_it(bench):
+    """A sitting that is killed outright never closes its run, so the run has no cost on record. That is the
+    run resume is for, and adding to a cost that is not there must not end the second sitting in a traceback."""
+    run = records.start_eval_run("review", 3, ["devin"])
+    records.add_eval_result(run, "tenant-a", "defect", "devin", category="tenant", verdict="changes_requested",
+                            named=True, caught=True, false_alarm=False, score=0.03, seconds=1.0)
+    assert records.eval_runs("review")[0]["jev_cost"] is None
+    bench.jury.set(chain=["devin"], peers={"devin": CHANGES})
+    bench.jev.set(answers=JEV, cost=0.001)
+    code, answer, err = bench("review", "--resume", "--reviewers", "devin")
+    assert code == 0 and "Traceback" not in err and answer["resumed"] is True, err
+    assert len(rows()) == 3 and records.eval_runs("review")[0]["jev_cost"] > 0
+
+
 def test_resume_needs_a_run_and_the_same_selection_of_cases(bench):
     code, answer, _ = bench("review", "--resume")
     assert code == 2 and "no eval run to resume" in answer["error"]

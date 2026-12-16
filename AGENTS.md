@@ -869,8 +869,9 @@ never merges and never closes anything.
    Calibration. From the newest review eval run's scored cases, for each raw cut from 0.05 to 0.95 in
    steps of 0.05: the cases at or over the cut, how many are safe (labelled clean, or a defect of
    severity minor), and the smoothed share (safe + 1) / (cases + 2), never a share for a cut with no
-   case. It prints a ready-to-paste `review.calibration` from the rows where the share changes, each
-   point capped by the shares at higher cuts so the list never rises past what was measured, and with
+   case. It prints a ready-to-paste `review.calibration` from the rows where the share rises, each
+   point capped by the share at any higher cut that holds an unsafe case (a higher cut whose cases
+   were all safe caps nothing), and with
    fewer than `policy.min_cases` cases it says so and recommends none.
 3. Extra rounds and solvers: whether rounds two and three pay for themselves, and which model's
    resolutions verify most often.
