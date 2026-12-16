@@ -552,6 +552,11 @@ request lands in a later run. A restack that conflicts changes nothing and is le
 A fork's branch is not ours to push to and is not restacked. The machine that runs `stage` needs a
 git identity (`user.name` and `user.email`) for that commit.
 
+For `bench`, every `stage` and `promote` run records three things in its ledger detail: `scheduled`
+(the repo's schedule started it), `dry_run`, and `nothing_to_do` (the run ended without finding any
+work). A run held by an incident or by a red base branch had work it could not do, so it does not
+count as having nothing to do.
+
 The stage and promote tests run against `tests/fakes/stage_hub`, a stand-in for GitHub behind the
 `gh` command. It keeps pull requests, checks and statuses in a file, reads heads from the test's
 bare origin, and really merges there, so a test sees what a merge leaves behind.
@@ -562,7 +567,70 @@ _Not built yet._
 
 ### promote
 
-_Not built yet._
+`cmem-push promote` moves the production branch to the staging commit that passed every check, and
+to no other commit. `cmem-push promote --dry-run` checks the same things and says what would move.
+A dry run changes nothing, so anyone who can read the repo can run it.
+
+Who may promote. The schedule promotes on its own: a run counts as scheduled when
+`GITHUB_EVENT_NAME` is `schedule`, and the account it runs as needs write permission. Any other
+real run has to say `--manual`, and `--manual` is for an admin of the repo. Anything else stops
+with exit 3 before a thing is read.
+
+What has to be true. The two commits are read once and pinned, and everything after is about those
+two commits, not about branch names that can move:
+
+- production is an ancestor of the staging commit. If production has commits staging does not,
+  nothing moves until they are in staging;
+- no incident is open (see `stage`);
+- the staging commit has a `cmem-push/staging` success from an account `stage` would trust;
+- at least one check ran on the staging commit and every check is green: none failing, none still
+  running;
+- two pull requests that changed the same file were reviewed together. Each one was reviewed alone, so
+  when two or more in this promotion touch one file, the staging commit also needs a
+  `cmem-push/integration` success from a trusted account. With no overlap the report says it is not
+  needed. A commit that came from no merged pull request is named as a warning;
+- preflight passes. `promote` loads `cmem_push.preflight` only at this point and calls
+  `run_preflight(config, <staging commit>, <production commit>)`. If it cannot be loaded the run is
+  blocked (exit 3), never passed. A real run writes the result as the `cmem-push/preflight` status
+  on the staging commit;
+- neither branch moved while this was checked. If one did, the run stops and the next run checks
+  the new commit.
+
+Every reason is listed and a refusal changes nothing (exit 1). Then production is moved to the
+pinned commit as a fast-forward, with a lease on the commit production was pinned at, so a branch
+that moved in the last second is not overwritten. Nothing to promote is exit 0. In a repo with one
+branch (`base` equals `production`) a merged pull request is already in production, and `promote`
+says so and exits 0.
+
+Backup. When the variable named by `database.production_url_env` is set and the engine is not
+`postgres`, it names the real sqlite production database. `promote` copies it before production moves,
+with sqlite's backup API, checks the copy, and keeps it under
+`CMEM_PUSH_HOME/<channel>/backups/<owner>__<repo>/` where only you can read it. The name holds the
+time and the commit production was on. If the database is not on this machine or cannot be copied,
+the run stops with exit 3 and nothing moves. Backups are never deleted for you. A postgres database
+is not backed up here.
+
+Tag. The promoted commit is tagged with `promote.tag`, a time format filled in with the UTC time
+(`prod-20260102-030405`). An empty string means no tag. An existing tag is never moved. If the tag
+cannot be pushed, production has already moved: the run says so and exits 1.
+
+Deploy. In the same run, `deploy.production`, then `deploy.smoke.production`, then `promote.after`
+run in a clean work tree of the promoted commit, stopping at the first that fails. What
+`promote.after` prints is shown, so it can be a reminder of a step a person still has to take. A
+command that fails is exit 1 and one that could not run is exit 3, and both say that production
+moved. Nothing is rolled back. The ledger keeps the promotion as unfinished, and the next run on the
+same machine backs the database up and runs the commands again, even with nothing new to promote. A
+CI runner that starts with an empty ledger cannot know this: there, rerun the deploy by hand or land
+a fix and promote that.
+
+Issues. Last, `promote` lists the issues the promoted pull requests named, by GitHub's link or by
+words like `Fixes #12` in the description, and says which are still open. GitHub may need a moment
+to close one after the push. If they cannot be read that is a warning: the promotion stands.
+
+`--json` prints one object with `refused` (the reasons), `would_promote` or `promoted` (`from`, `to`,
+`commits`), `preflight` (the report), `prs`, `overlap` (shared paths with their pull
+requests), `issues`, `backup` (a path), `tag`, `ran` (the production commands), `after` (what
+`promote.after` printed), `failed` (what went wrong after production moved), `would_run` (a dry run) and `warnings`.
 
 ### install, init, status, doctor
 

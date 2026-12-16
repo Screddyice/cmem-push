@@ -123,7 +123,9 @@ def api(state, argv, stdin):
         return {}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/pulls", path)
     if found:
-        return [{"number": pr["number"]} for pr in state["prs"].values() if pr.get("merge_commit") == found[1]]
+        return [{"number": pr["number"], "merged_at": pr["merge_commit"] and "2026-01-02T03:04:05Z",
+                 "merge_commit_sha": pr["merge_commit"]}
+                for pr in state["prs"].values() if pr.get("merge_commit") == found[1]]
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)", path)
     if found:
         email = git(state["origin"], "log", "-1", "--format=%ae", found[1])
