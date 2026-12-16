@@ -164,11 +164,10 @@ def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float:
     try:
         result = jev.must_decide(evidence_text, {"safe_to_merge": question})
     except jev.JevError as exc:  # refused means nothing was sent; any other failure may still have been billed
+        if exc.answered:  # JEV replied without a number from 0 to 1: the call is counted with what it cost
+            run.count_jev(exc.cost)
+            raise ReviewBlocked(f"no score: {exc}") from exc
         run.jev_calls += 0 if exc.refused else 1
         raise
     run.count_jev(result["cost"])
-    score = jev.probability(result["answers"]["safe_to_merge"])
-    if score is None:
-        raise ReviewBlocked("no score: JEV answered without a number from 0 to 1: "
-                            f"{str(result['answers']['safe_to_merge'])[:200]}")
-    return score
+    return jev.probability(result["answers"]["safe_to_merge"])
