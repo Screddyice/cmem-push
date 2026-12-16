@@ -82,6 +82,10 @@ def split(args, pr) -> Split:
 def _checkout(args, branch, sha):
     """A folder with the pull request's branch checked out at its head: this one, or a work tree."""
     repo = args.repo
+    try:
+        gitio._plain(branch, sha)  # a contributor names the branch: one git reads as an option picks the wrong tree
+    except gitio.GitError as refused:
+        raise _Cannot(str(refused)) from None
     if args.branch == branch and args.sha == sha:
         yield repo
         return
@@ -89,7 +93,8 @@ def _checkout(args, branch, sha):
     if there and gitio.git(repo, "rev-parse", f"refs/heads/{branch}") != sha:
         raise _Cannot(f"the local branch {branch} is not at the pull request's head")
     tree = Path(tempfile.mkdtemp(prefix="cmem-split-")) / "tree"
-    added = gitio.run(repo, "worktree", "add", "-q", tree, branch) if there else \
+    # --force: another work tree may have the branch checked out. It is at the head, and nothing here moves it.
+    added = gitio.run(repo, "worktree", "add", "-q", "--force", tree, branch) if there else \
         gitio.run(repo, "worktree", "add", "-q", "-b", branch, tree, sha)
     if not added.ok:
         shutil.rmtree(tree.parent, ignore_errors=True)

@@ -92,6 +92,34 @@ def test_the_checked_out_branch_is_split_where_it_is_and_a_local_branch_elsewher
     assert len(ran) == 1 and scene.repo.git("branch", "--list", "feat/retry") != ""
 
 
+def test_a_branch_another_work_tree_has_checked_out_at_the_head_is_still_split(scene, pr_command, splitter, tmp_path):
+    pr_command(True)
+    ran = splitter()
+    sha = scene.head()
+    scene.repo.git("checkout", "-q", "--detach", "origin/staging")
+    scene.repo.git("worktree", "add", "-q", str(tmp_path / "other"), "feat/retry")  # a person's own work tree
+    made = handoff.split(args_for(scene, branch=""), {**OURS, "headRefOid": sha})
+    assert (made.parts, made.why) == ([21, 22], "")
+    run, = ran
+    assert (run["branch"], run["head"]) == ("feat/retry", sha) and run["tree"] != str(tmp_path / "other")
+    assert "cmem-split" not in scene.repo.git("worktree", "list"), "the work tree this run made is removed"
+    assert (tmp_path / "other").is_dir() and scene.repo.git("rev-parse", "refs/heads/feat/retry") == sha, \
+        "the other work tree and the branch are left as they were"
+
+
+@pytest.mark.parametrize("name, oid", [("--detach", None), ("-x", None), ("feat/new", "--orphan")])
+def test_a_branch_or_head_git_would_read_as_an_option_is_refused_and_runs_nothing(scene, pr_command, splitter, name, oid):
+    pr_command(True)
+    ran = splitter()
+    sha = scene.head()
+    if not oid:
+        scene.repo.git("update-ref", f"refs/heads/{name}", sha)  # git lets a ref be named like an option
+    scene.repo.git("checkout", "-q", "--detach", "origin/staging")
+    made = handoff.split(args_for(scene, branch=""), {**OURS, "headRefName": name, "headRefOid": oid or sha})
+    assert made.parts == [] and "git would read it as an option" in made.why and ran == []
+    assert "cmem-split" not in scene.repo.git("worktree", "list")
+
+
 @pytest.mark.parametrize("answer, why", [
     ({"code": 1, "parts": (), "error": "the tests fail on part 2"}, "`pr --split` ended with exit 1: the tests fail on part 2"),
     ({"code": 0, "parts": ()}, "`pr --split` made no stack: the change could not be split into parts that pass on their own"),

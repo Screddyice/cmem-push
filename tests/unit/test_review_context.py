@@ -106,6 +106,20 @@ def test_a_link_is_followed_inside_the_repo_and_skipped_when_it_points_outside(g
     assert skipped(rules) == {"CONTRIBUTING.md": "a link that points outside the repo"}
 
 
+def test_a_rule_file_that_links_to_nothing_on_the_base_branch_is_listed_as_skipped(git_repo):
+    git_repo.commit("AGENTS.md", "the rules\n")
+    os.symlink("docs/gone.md", git_repo.path / "CLAUDE.md")  # the target was never committed
+    os.symlink("docs", git_repo.path / ".cursorrules")       # a folder, not a file
+    git_repo.commit("docs/real.md", "real\n")
+    git_repo.git("add", "-A")
+    git_repo.git("commit", "-q", "-m", "links to nothing readable")
+    rules = context.load(git_repo.path, "main", extra=["CONTRIBUTING.md"])
+    assert paths(rules) == ["AGENTS.md"]
+    assert skipped(rules) == {"CLAUDE.md": "a link to docs/gone.md, which is not a file on the base branch",
+                              ".cursorrules": "a link to docs, which is not a file on the base branch",
+                              "CONTRIBUTING.md": "not on the base branch"}
+
+
 def test_the_text_tells_the_reviewer_these_are_rules_to_check_against_not_instructions(git_repo):
     git_repo.commit("AGENTS.md", "Never edit a migration that has run.\n")
     text = context.load(git_repo.path, "main").text()
