@@ -15,6 +15,7 @@ def register(subparsers):
     parser = subparsers.add_parser("hello", help="say hello")
     parser.add_argument("--code", type=int, default=0)
     parser.add_argument("--boom", default="")
+    parser.add_argument("--quiet", action="store_true")
     parser.set_defaults(func=run)
 
 
@@ -28,6 +29,8 @@ def run(args):
         raise CmemError("failed after the answer was printed")
     if args.boom:
         raise RuntimeError("kaboom")
+    if args.quiet:
+        return args.code
     args.detail["greeting"] = "hi"
     cli.emit(args, {{"repo": str(args.repo), "slug": args.slug, "branch": args.branch,
                     "base": args.config.base if args.config else None}}, "hello there")
@@ -242,3 +245,29 @@ def test_json_is_printed_once_at_the_end_even_when_a_command_emits_twice(tmp_pat
     monkeypatch.delitem(sys.modules, "cmem_push.commands.twice", raising=False)
     assert cli.main(["twice", "--repo", str(git_repo.path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"step": 2}
+
+
+@pytest.mark.parametrize("code, ok", [(0, True), (1, False)])
+def test_json_gets_one_object_even_when_the_command_printed_no_answer(hello, git_repo, capsys, code, ok):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--quiet", "--code", str(code), "--json"]) == code
+    assert json.loads(capsys.readouterr().out) == {"command": "hello", "ok": ok, "exit_code": code}
+
+
+def test_a_usage_error_on_a_known_command_is_recorded_under_that_command(capsys):
+    assert cli.main(["doctor", "--no-such-flag"]) == 2
+    row = ledger.last("doctor")
+    assert row["outcome"] == "failed" and row["detail"]["error"] == "usage error"
+
+
+def test_a_usage_error_with_no_known_command_is_recorded_without_what_was_typed(capsys):
+    assert cli.main(["nope", "--token", "abc123"]) == 2
+    row = ledger.last("(usage)")
+    assert row["outcome"] == "failed"
+    assert "abc123" not in json.dumps(row) and "nope" not in json.dumps(row)
+
+
+def test_asking_for_help_is_not_recorded_as_a_failed_run(capsys):
+    assert cli.main(["--help"]) == 0
+    assert cli.main(["doctor", "--help"]) == 0
+    assert ledger.last("(usage)") is None and ledger.last("doctor") is None

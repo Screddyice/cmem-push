@@ -36,9 +36,10 @@ class _Subparsers:
     """Hands every command a parser that already has the shared flags."""
 
     def __init__(self, real):
-        self.real = real
+        self.real, self.names = real, set()
 
     def add_parser(self, name, **kwargs):
+        self.names.add(name)
         parser = self.real.add_parser(name, **kwargs)
         parser.add_argument("--repo", default=".", help="repository path (default: current directory)")
         parser.add_argument("--json", action="store_true", help="one JSON object on stdout, text on stderr")
@@ -60,7 +61,17 @@ def build_parser() -> argparse.ArgumentParser:
             continue
         if hasattr(module, "register"):
             module.register(subparsers)
+    parser.command_names = subparsers.names
     return parser
+
+
+def _record(command, where, branch, sha, started, clock, code, detail) -> None:
+    """One ledger row. The contract has three outcomes: a usage or config error (2) is failed, like 1."""
+    try:
+        ledger.record_run(command, where, branch, sha, started, int((time.monotonic() - clock) * 1000),
+                          {0: "ok", 3: "blocked"}.get(code, "failed"), detail)
+    except Exception as exc:  # the ledger must never hide the command's own result
+        print(f"cmem-push: ledger: could not record this run: {exc}", file=sys.stderr)
 
 
 def _run(args, target: Path) -> int:
@@ -82,16 +93,18 @@ def _run(args, target: Path) -> int:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
+    started, clock = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.monotonic()
+    parser = build_parser()
     try:
-        args = build_parser().parse_args(argv)
-    except (SystemExit, CmemError) as stop:  # a usage error, or a command file that cannot be loaded
-        usage = isinstance(stop, SystemExit)
-        code = (stop.code if isinstance(stop.code, int) else 2) if usage else stop.exit_code
-        error = "usage error" if usage else str(stop)
-        if not usage:
-            print(f"cmem-push: {error}", file=sys.stderr)
-        if code and "--json" in argv:
-            print(json.dumps({"command": None, "ok": False, "exit_code": code, "error": error}))
+        args = parser.parse_args(argv)
+    except SystemExit as stop:  # argparse has printed the usage error, or the help that was asked for
+        code = stop.code if isinstance(stop.code, int) else 2
+        if code:
+            if "--json" in argv:
+                print(json.dumps({"command": None, "ok": False, "exit_code": code, "error": "usage error"}))
+            # Recorded under the command when one was named, and never with what was typed after it.
+            named = argv[0] if argv and argv[0] in parser.command_names else "(usage)"
+            _record(named, "", "", "", started, clock, code, {"error": "usage error"})
         return code
     target = Path(args.repo).expanduser().resolve()
     args.repo = args.slug = args.branch = args.sha = args.config = None
@@ -99,7 +112,6 @@ def main(argv=None) -> int:
     for name, why in BROKEN.items():
         if name != args.command:
             print(f"cmem-push: warning: {why}", file=sys.stderr)
-    started, clock = datetime.now(timezone.utc).isoformat(timespec="seconds"), time.monotonic()
     try:
         code = _run(args, target)
     except CmemError as exc:
@@ -112,17 +124,13 @@ def main(argv=None) -> int:
     if error:
         args.detail["error"] = error
         print(f"cmem-push {args.command}: {error}", file=sys.stderr)
-    if args.json and (error or args.emitted):  # exactly one object, printed last, never a success beside a failure
-        answer = args.answer
+    if args.json:  # exactly one object, printed last, never a success beside a failure
+        answer = args.answer if args.emitted else {"command": args.command, "ok": code == 0, "exit_code": code}
         if error:
             answer = {"command": args.command, "ok": False, "exit_code": code, "error": error}
             if args.emitted:
                 answer["partial"] = args.answer
         print(json.dumps(answer, default=str))
-    try:  # the contract has three outcomes: a usage or config error (2) is recorded as failed, like 1
-        ledger.record_run(args.command, args.slug or str(args.repo or target), args.branch or "",
-                          args.sha or "", started, int((time.monotonic() - clock) * 1000),
-                          {0: "ok", 3: "blocked"}.get(code, "failed"), args.detail)
-    except Exception as exc:  # the ledger must never hide the command's own result
-        print(f"cmem-push: ledger: could not record this run: {exc}", file=sys.stderr)
+    _record(args.command, args.slug or str(args.repo or target), args.branch or "", args.sha or "",
+            started, clock, code, args.detail)
     return code

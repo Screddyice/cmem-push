@@ -97,8 +97,9 @@ These environment variables change where things live:
 Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
 config error) or 3 (blocked: a tool or check could not run). A `--repo` path that does not exist
 is exit 2 for every command, `doctor` included. A run you stop with Ctrl-C exits 3 and is recorded
-as blocked. Each run of a command adds a row (a usage error stops before any command starts, so it
-adds none) to the ledger at `$CMEM_PUSH_HOME/<channel>/ledger.db`. `cmem-push status` reads it
+as blocked. Each run of a command adds a row to the ledger at `$CMEM_PUSH_HOME/<channel>/ledger.db`.
+A usage error adds one too, under the command it named or `(usage)` when it named none, and never
+with what was typed after it; asking for `--help` adds none. `cmem-push status` reads it
 back: recent runs in this repo, how long PRs took to open (only `pr` runs that ended ok count), and
 the last `stage` and `promote`. `cmem-push doctor` lists the tools it found and exits 3 when `git`
 or `gh` is missing or `gh` is not signed in.
@@ -155,7 +156,8 @@ should never do by accident:
   it reaches a GitHub API path, so a value cannot point a call at another endpoint.
 - `base` and `production` must be branch names as git defines them. A revision or a refspec
   (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
-- With `--json` a command prints exactly one object, when it ends. If it fails after giving an
+- With `--json` a command prints exactly one object, when it ends, even if it gave no answer of its
+  own (then `command`, `ok` and `exit_code`). If it fails after giving an
   answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
   `partial`, so a success never sits beside a failing exit code.
 - A command file that cannot be imported stays in the command list and exits 3 when asked for. The
