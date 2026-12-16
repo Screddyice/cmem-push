@@ -81,8 +81,12 @@ gate should never do by accident:
   one (`+source:branch`), or whose target is not one branch name. With `lease="branch:sha"` it pushes only if the remote branch is still at
   `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git
   checks a lease on that branch alone.
+- `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
 - Command output comes back byte for byte as UTF-8 text: line ends are not rewritten, so a diff of
   a file with Windows line ends still shows them.
+- A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
+  as "no PRs" or "no statuses". The same goes for JSON in a shape the call does not expect, and for
+  opening a PR that prints no URL. One `gh` call gets 120 seconds.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
