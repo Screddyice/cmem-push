@@ -344,8 +344,8 @@ the head with `commands.test` and a time limit of 15 minutes.
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. It is shown to the scorer and in the report as disputed, with the evidence |
 | `unproven` | No test command, no router, a timeout, or a head whose tests already fail | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
-Only files the model added are run: anything it changed in an existing file is undone first, so
-its own fix cannot make its test pass. With a score under the threshold and nothing confirmed, the
+Only files the model added are run: anything it changed in an existing file is undone first, even
+when it staged or committed the change, so its own fix cannot make its test pass. With a score under the threshold and nothing confirmed, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
