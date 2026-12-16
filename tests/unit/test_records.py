@@ -63,7 +63,10 @@ def test_findings_come_as_text_pairs_or_objects_and_change_outcome(sandbox):
     (lambda: records.add_findings(1, ["no severity here"]), "[blocking] or [minor]"),
     (lambda: records.add_findings(1, [("major", "x")]), "severity"),
     (lambda: records.add_findings(1, ["[minor]   "]), "empty"),
-    (lambda: records.add_findings(99, ["[minor] x"]), "cannot add the findings"),
+    (lambda: records.add_findings(99, ["[minor] x"]), "no review 99"),
+    (lambda: records.add_findings(99, []), "no review 99"),
+    (lambda: records.add_findings(True, ["[minor] x"]), "review_id must be a whole number"),
+    (lambda: records.set_finding_outcome(True, "fixed"), "finding_id must be a whole number"),
     (lambda: records.set_finding_outcome(1, "resolved"), "outcome"),
     (lambda: records.set_finding_outcome(99, "fixed"), "no finding 99"),
     (lambda: records.add_pr_action(REPO, 7, "a1", "merged"), "action"),
@@ -75,13 +78,27 @@ def test_findings_come_as_text_pairs_or_objects_and_change_outcome(sandbox):
     (lambda: records.add_review(REPO, 7, "a1", "devin", score=2), "cannot record the review"),
     (lambda: records.add_review(REPO, 7, "a1", ""), "cannot record the review"),
     (lambda: records.add_resolution(REPO, 7, "a1", "rebase"), "kind"),
-    (lambda: records.add_resolution(REPO, None, "a1", "merge"), "cannot record the resolution"),
+    (lambda: records.add_resolution(REPO, None, "a1", "merge"), "PR number"),
+    (lambda: records.add_resolution(REPO, 7, "a1", "merge", attempt=1.5), "attempt must be a whole number"),
+    (lambda: records.add_resolution(REPO, 7, "a1", "merge", seconds="fast"), "seconds must be a number"),
+    (lambda: records.add_resolution(REPO, 7, "a1", "merge", run_id=True), "run_id must be a whole number"),
+    (lambda: records.add_resolution(REPO, 7, "a1", "merge", verified="no"), "verified must be true or false"),
+    (lambda: records.add_eval_result(1, "c1", "defect", "devin", caught=1), "caught must be true or false"),
+    (lambda: records.put_baseline(REPO, "a1", "t", [], "fast"), "seconds must be a number"),
+    (lambda: records.put_baseline(REPO, "a1", "t", None, 1), "list of test names"),
+    (lambda: records.start_eval_run("review", 1.5, ["devin"]), "cases must be a whole number"),
+    (lambda: records.start_eval_run("review", "24", ["devin"]), "cases must be"),
+    (lambda: records.start_eval_run("review", 1, "devin,"), "reviewer name is empty"),
+    (lambda: records.add_eval_result(1, "c1", "defect", "devin", noise=0.5), "noise must be a whole number"),
+    (lambda: records.finish_eval_run(1, "free"), "jev_cost must be a number"),
     (lambda: records.start_eval_run("", 1, ["devin"]), "cannot start the eval run"),
     (lambda: records.add_eval_result(99, "c1", "defect", "devin"), "cannot record the eval result"),
     (lambda: records.finish_eval_run(99, 0.1), "no eval run 99"),
     (lambda: records.add_review(REPO, 7, "a1", "devin", seconds="fast"), "seconds must be a number"),
     (lambda: records.add_review(REPO, 7, "a1", "devin", score=float("nan")), "score must be a number"),
-    (lambda: records.add_review(REPO, 7, "a1", "devin", round=True), "round must be a number"),
+    (lambda: records.add_review(REPO, 7, "a1", "devin", round=True), "round must be a whole number"),
+    (lambda: records.add_review(REPO, 7, "a1", "devin", round=1.5), "round must be a whole number"),
+    (lambda: records.add_review(REPO, 7, "a1", "devin", blocking=0.5), "blocking must be a whole number"),
     (lambda: records.add_pr_action(REPO, 7, "a1", "triaged", confidence="sure"), "confidence must be a number"),
 ])
 def test_a_bad_value_is_refused_by_name_and_nothing_is_written(sandbox, call, named):
@@ -233,6 +250,9 @@ def test_an_email_address_never_reaches_the_ledger(sandbox):
     with pytest.raises(LedgerError) as caught:  # a name column takes a login or a model name, never an address
         records.add_review(REPO, 7, "a1", "dev@example.com")
     assert "email" in str(caught.value) and review == 1
+    pinned = records.add_findings(review, ["[minor] pins lodash@4.17.21 and actions/checkout@v4, ask x@y.example"])
+    assert raw("SELECT text FROM findings WHERE id = ?", pinned[0]) == [
+        ("pins lodash@4.17.21 and actions/checkout@v4, ask [email removed]",)]
 
 
 def test_a_ledger_that_cannot_be_read_raises_and_is_never_an_empty_answer(tmp_path):
@@ -250,6 +270,11 @@ def test_a_ledger_that_cannot_be_read_raises_and_is_never_an_empty_answer(tmp_pa
     records.put_baseline(REPO, "a1", "t", ["x"], 1, db=good)
     with sqlite3.connect(good) as conn:
         conn.execute("UPDATE baselines SET failures_json = '{not json'")
+    with pytest.raises(LedgerError) as caught:
+        records.get_baseline(REPO, "a1", "t", db=good)
+    assert "damaged" in str(caught.value)
+    with sqlite3.connect(good) as conn:
+        conn.execute("UPDATE baselines SET failures_json = '{}'")  # JSON, but not a list of names
     with pytest.raises(LedgerError) as caught:
         records.get_baseline(REPO, "a1", "t", db=good)
     assert "damaged" in str(caught.value)
