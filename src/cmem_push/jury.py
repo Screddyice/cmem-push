@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import CmemError, config, proc
-from .jev import has_secret
+from .secrets import has_secret
 
 ASK_SECONDS = 200        # one reviewer, one answer
 LIST_SECONDS = 30        # listing the reviewers asks no model
@@ -63,6 +63,15 @@ class Run:
 
     def skip(self, peer: str, reason: str) -> None:
         self.skipped.setdefault(peer, reason)  # the first reason is the one reported
+
+    def count_jev(self, cost: float | None) -> None:
+        """One more JEV call. A cost JEV did not report (None) is unknown, not free: the report says so."""
+        self.jev_calls += 1
+        note = "JEV reported no cost for at least one call; jev_cost leaves those calls out"
+        if cost is not None:
+            self.jev_cost += cost
+        elif note not in self.notes:
+            self.notes.append(note)
 
 
 @dataclass(frozen=True)

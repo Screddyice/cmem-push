@@ -119,20 +119,24 @@ change or whether a pull request is safe to merge. It starts the launcher named 
 ```python
 from cmem_push import jev
 
-question = {"safe": {"type": "noul", "criteria": {"true": "...", "false": "..."},
-                     "instructions": "Is this pull request safe to merge into staging?"}}
-result = jev.decide(evidence, question)
+questions = {"safe": {"type": "noul", "criteria": {"true": "...", "false": "..."},
+                      "instructions": "Is this pull request safe to merge into staging?"}}
+result = jev.decide(evidence, questions)  # one to ten questions, each under its own id
 score = jev.probability(result["answers"]["safe"]) if result else None
 ```
 
 - `decide` returns `{"answers", "cost", "clipped"}`, or `None` when JEV could not answer. `None` is
   never a pass. `must_decide` makes the same call and raises `JevError` (exit 3) with the reason.
+  A refused handshake, or an empty answer to a question, counts as no answer.
+- `cost` is in dollars. It is `None` when JEV reported no usable number, so an unknown cost is
+  never counted as a free call.
 - `settled(answer)` gives the label of a `choice` answer, or `None` when JEV is unsure: confidence
   under 0.80, the top two probabilities closer than 0.20, or the label `needs_review`.
 - Each request is sent once. A request that timed out may have been billed, so it is not sent again.
 - Text is cut to 29,000 characters, context to 20,000 and the whole request to 60,000 bytes.
   `clipped` says when something was cut.
-- A request that matches a secret pattern (`jev.has_secret`) is refused before anything is sent.
+- A request that matches the secret pattern (`src/cmem_push/secrets.py`, the one pattern every
+  module that sends text to a model checks) is refused before anything is sent.
 
 Tests use `tests/fakes/jev`, a stand-in launcher, through the `fake_jev` fixture in
 `tests/fakes/model_fakes.py`.
@@ -190,7 +194,9 @@ for peer in jury.reviewers("claude", run):    # "claude" wrote the change
 - `failed`: anything else. Try the next reviewer.
 - No failure is a pass. A jury that cannot run, or that lost one of the four functions the bridge
   uses, raises `JuryError` (exit 3).
-- Text that matches a secret pattern is never sent to a reviewer.
+- Text that matches the secret pattern (`secrets.py`) is never sent to a reviewer.
+- `run.count_jev(cost)` counts one JEV call on the run. A call whose cost JEV did not report adds a
+  note to `run.notes` and nothing to `run.jev_cost`, so an unknown cost is never shown as free.
 
 ## Review and merge score
 

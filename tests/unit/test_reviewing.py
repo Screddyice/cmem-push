@@ -161,6 +161,16 @@ def test_merge_score_is_one_noul_question_on_the_evidence(fake_jev):
     assert run.jev_calls == 2 and run.jev_cost == pytest.approx(0.0004)
 
 
+def test_a_score_whose_cost_jev_did_not_report_is_noted_not_counted_as_free(fake_jev):
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.9}}, cost=0.0002)
+    run = reviewing.Run()
+    reviewing.merge_score(run, "the evidence")
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.9}}, mode="no_usage")
+    assert reviewing.merge_score(run, "more evidence") == 0.9
+    assert (run.jev_calls, run.jev_cost) == (2, 0.0002)
+    assert len(run.notes) == 1 and "JEV reported no cost" in run.notes[0]
+
+
 def test_a_jev_that_cannot_be_reached_is_blocked_never_a_score(fake_jev):
     fake_jev.set(mode="silent")
     run = reviewing.Run()

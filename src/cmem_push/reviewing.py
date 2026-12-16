@@ -165,6 +165,5 @@ def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float | 
     except jev.JevError as exc:  # refused means nothing was sent; any other failure may still have been billed
         run.jev_calls += 0 if exc.refused else 1
         raise
-    run.jev_calls += 1
-    run.jev_cost += result["cost"]
+    run.count_jev(result["cost"])
     return jev.probability(result["answers"]["safe_to_merge"])
