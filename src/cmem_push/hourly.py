@@ -103,11 +103,19 @@ def trim(log: Path, most: int = LOG_BYTES) -> None:
         os.truncate(log, 0)
 
 
+def _hears_ctrl_c() -> None:
+    """Runs in the command's process before the command does. A run started in the background (nohup, a
+    shell's &) is made to ignore Ctrl-C and its commands would inherit that; one that ignores it could
+    never be told to stop, only killed when its grace was over."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def start(cmd, cwd, held, limit) -> int | None:
     """Run one command to its end, with its output going where ours goes. None when its time ran out."""
     try:
         child = subprocess.Popen(cmd, cwd=cwd, env={**os.environ, **QUIET}, stdin=subprocess.DEVNULL,
-                                 pass_fds=() if held is None else (held,), start_new_session=True)
+                                 pass_fds=() if held is None else (held,), start_new_session=True,
+                                 preexec_fn=_hears_ctrl_c)  # this process starts no threads, so this is safe
     except OSError as exc:
         say(f"could not start {cmd[0]}: {exc}")
         return 3

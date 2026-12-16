@@ -248,7 +248,8 @@ How each part works:
   to catch every kind of failure your test runner prints: one it misses cannot be told from a pass.
 
   The baseline needs the whole suite to run. If your test command stops at its first failure
-  (`pytest -x`, `--exitfirst`, `--maxfail=N`, `--bail`, `--fail-fast`, `go test -failfast`), a failure
+  (`pytest -x`, also among other short flags as in `pytest -xvs`, `--exitfirst`, `--maxfail=N`, `--bail`,
+  `--fail-fast`, `go test -failfast`), a failure
   already on the base would hide every test after it, so a failing run is never cleared: the step
   fails and names the flag. Take the flag out of `commands.test` to use the baseline.
 
@@ -1737,10 +1738,13 @@ model.
 The ledger survives between runs. Each run restores the newest saved ledger from the Actions cache
 before it starts and saves its own at the end, also when the run failed, so `promote` sees an
 unfinished deploy or an incident an earlier `stage` or `promote` run recorded. Both workflows share
-the `cmem-push-ledger-` cache key prefix. A ledger that cannot be restored (the first run, a cache
-GitHub evicted after 7 days unused, or a cache that fails to load) does not stop the run: the run
-warns that the ledger started empty, in its log and its summary, so nobody reads its result as "no
-earlier failures". Two runs that overlap each save their own copy and the newer one wins.
+the `cmem-push-ledger-` cache key prefix. When no saved ledger is found (the first run, or a cache
+GitHub evicted after 7 days unused) the run goes on and warns that the ledger started empty, in its
+log and its summary, so nobody reads its result as "no earlier failures". When the restore step
+itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
+earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
+every later run restores. Run the workflow again. Two runs that overlap each save their own copy and
+the newer one wins.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
@@ -1775,8 +1779,11 @@ A run with nobody watching must not go round in circles or spend twice on the sa
 - The LLM Jury's own Stop hook is off (`LLMJURY_CROSS_REVIEW=off`) in what the run starts. With it on,
   every answer from a model that works on a PR would set off another review.
 
-A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. The
-exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
+A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. A
+command that is stopped is told first, with the signal Ctrl-C sends, and has 30 seconds to stop its
+models and record the run before it is killed. That holds when the run itself was started in the
+background (`nohup`, a shell's `&`), where Ctrl-C is ignored: the commands it starts still hear it.
+The exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
 
 ## Path rules
 

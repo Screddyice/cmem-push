@@ -310,8 +310,9 @@ Scheduled workflows run from `main`, so both become active once they reach produ
 
 Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions cache first
 (`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with
-`if: always()`. A restore that misses or fails never fails the run; the run warns that the ledger
-started empty.
+`if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
+warns that the ledger started empty. A restore that errors stops the job before the command runs, and
+that run saves nothing, so an empty ledger never replaces the good one.
 
 CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
 and `promote`, which only read statuses that a person's machine set.
