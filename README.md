@@ -45,10 +45,43 @@ _Not built yet._
 
 ## Configuration
 
-_Not built yet._
+The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
+without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
+SSH agent or a credential helper). When one runs out of time, it and everything it started is
+stopped. A command is done when it exits: a process it leaves running in the background, such as a
+server started by a deploy script, is not waited for.
 
 ## Development
 
-_Not built yet._
+Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.
+
+```sh
+python3 -m pip install pytest
+python3 -m pytest -q                 # everything
+```
+
+When you add behaviour, break the new line on purpose and check that a test fails. A test that
+still passes with the line broken proves nothing.
+
+Tests never reach the network or your real tools. `tests/conftest.py` gives every test a temp
+`HOME` and `CMEM_PUSH_HOME`, and these fixtures:
+
+- `git_repo`: a throwaway repo with a bare `origin`, `main` and `staging` pushed, and an origin URL
+  that reads as `acme/widget`.
+- `fake_gh`: a stand-in for `gh` driven by rules. `fake_gh.rule(r"^api user$", {"login": "octo"})`
+  answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
+  was run. The rules are data, so `tests/fakes/gh` itself never needs editing.
+
+Commands reach git and GitHub only through the wrappers in `src/cmem_push/`, and those refuse what a
+gate should never do by accident:
+
+- Command output comes back byte for byte as UTF-8 text: line ends are not rewritten, so a diff of
+  a file with Windows line ends still shows them.
+
+CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
+pushes to `staging` and `main`.
+
+Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
+requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).
