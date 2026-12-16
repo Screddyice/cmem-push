@@ -110,3 +110,16 @@ def test_an_ordinary_push_that_leaves_the_change_as_it_was_carries_the_pass_on_a
     new = scene.at()
     code, data, err = review(run_cli, scene)
     assert (code, data["sha"], data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, new, old, 1), err
+
+
+def test_a_blocked_change_is_still_blocked_twelve_ordinary_pushes_later_on_a_machine_with_no_ledger(
+        run_cli, scene, fake_jury, fake_jev, monkeypatch, sandbox):
+    old, _, digest = passed(run_cli, scene, fake_jury, fake_jev)
+    had(scene, old, {"state": "failure", "description": f"failed: 1 blocking finding in round 1 diff:{digest}"})
+    monkeypatch.setenv("CMEM_PUSH_HOME", str(sandbox / "fresh"))
+    for n in range(12):
+        scene.repo.git("commit", "-q", "--allow-empty", "-m", f"run the checks again {n}")
+        new = scene.at()
+    code, data, err = review(run_cli, scene)
+    assert (code, data["sha"], data["outcome"], data["repeat_of"]) == (1, new, "fail", old), err
+    assert len(fake_jury.calls("ask_peer")) == 1, "the same change gets no fresh chance to pass"

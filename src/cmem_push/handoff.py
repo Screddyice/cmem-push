@@ -86,7 +86,7 @@ def _checkout(args, branch, sha):
         gitio._plain(branch, sha)  # a contributor names the branch: one git reads as an option picks the wrong tree
     except gitio.GitError as refused:
         raise _Cannot(str(refused)) from None
-    if args.branch == branch and args.sha == sha:
+    if gitio.branch(repo) == branch and gitio.head_sha(repo) == sha:  # now: args has where it was when the run started
         yield repo
         return
     there = gitio.ref_exists(repo, f"refs/heads/{branch}")

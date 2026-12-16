@@ -15,7 +15,9 @@ Only this tool writes these rows. A machine without them, a fresh CI runner, rem
 """
 from . import calibration, ledger
 
-RUNS = 200  # review runs looked through, newest first
+# The most runs of one repo looked through, newest first: over a year of hourly ones, read in under half a second.
+# A blocked verdict that falls out of reach would give the same change a fresh chance to pass.
+RUNS = 10_000
 
 
 def keep(args, result) -> dict:
@@ -37,7 +39,7 @@ def keep(args, result) -> dict:
 
 
 def _pulls(slug, number):
-    for row in ledger.recent_runs(RUNS, command="review"):
+    for row in ledger.recent_runs(RUNS, command="review", repo=slug):  # other repos' runs must not fill it
         for pull in reversed((row.get("detail") or {}).get("pulls") or []):
             if pull.get("repo") == slug and pull.get("pr") == number:
                 yield pull
