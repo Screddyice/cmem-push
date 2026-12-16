@@ -39,6 +39,29 @@ _Not built yet._
 
 _Not built yet._
 
+## Records
+
+The ledger keeps what each command needs to know the next time it runs. Migration `0002_records.sql`
+adds seven tables. `cmem_push.records` reads and writes the first three; the functions for
+`resolutions`, `baselines`, `eval_runs` and `eval_results` come in the next PR.
+
+| Tables | What they hold | Functions |
+|---|---|---|
+| `reviews`, `findings` | every review round and what it found | `add_review`, `add_findings`, `set_finding_outcome`, `reviews_for`, `open_findings` |
+| `pr_actions` | what was done to each PR; the last row for a PR wins | `add_pr_action`, `last_pr_action`, `pr_actions`, `open_incidents` |
+
+```python
+from cmem_push import records
+
+records.add_review("owner/repo", 12, sha, "devin", score=0.4, findings=["[blocking] deletes by name"])
+records.add_pr_action("owner/repo", 12, sha, "blocked", note="one blocking finding")
+records.open_findings("owner/repo", 12)
+```
+
+The tables are created the next time a command opens the ledger. A write returns the new row's id.
+A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
+logins: an email address is taken out of notes before they are saved and refused as a reviewer name.
+
 ## Schedules
 
 _Not built yet._
