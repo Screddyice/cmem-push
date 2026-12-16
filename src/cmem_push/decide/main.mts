@@ -1,6 +1,7 @@
 /** decision.py runs this file with Node, which drops the types itself: there is no build step.
  *      node main.mts     {"questions": [...]} on stdin, {"answers": [...]} on stdout, in the same order
- *  Exit 0 with every answer, or 3 with {"error": "..."} and no answer at all. */
+ *  One line each. It answers a line as soon as it is there, so it can be asked again while it runs, and ends with
+ *  its input. Exit 0 with every answer, or 3 at the first line it cannot answer, with {"error": "..."} for it. */
 import { answer } from "./decide.mts";
 import { questions } from "./parse.mts";
 
@@ -11,11 +12,18 @@ declare const process: {
   exitCode: number;
 };
 
+const reply = (line: string) =>
+  process.stdout.write(JSON.stringify({ answers: questions(line).map(answer) }) + "\n");
+
 try {
   let asked = "";
   process.stdin.setEncoding("utf8");
-  for await (const chunk of process.stdin) asked += chunk;
-  process.stdout.write(JSON.stringify({ answers: questions(asked).map(answer) }) + "\n");
+  for await (const chunk of process.stdin) {
+    const lines = (asked + chunk).split("\n");
+    asked = lines.pop() ?? "";
+    lines.forEach(reply);
+  }
+  if (asked) reply(asked);
 } catch (failed) {
   process.stdout.write(JSON.stringify({ error: failed instanceof Error ? failed.message : "unknown failure" }) + "\n");
   process.exitCode = 3;

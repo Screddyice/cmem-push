@@ -22,7 +22,7 @@ This file is the shared contract. If the code and this file disagree, fix one of
 ## Ground rules
 
 - Python 3.11+, standard library only at runtime. One part is TypeScript: the decision whether a commit or
-  pull request may move on (`decide/`), because its types rule out wrong states a review would have to find.
+  pull request may move on, and what a triage opinion comes to (`decide/`), because its types rule out wrong states a review would have to find.
   Node runs it as it is, with no build step and no package: 22.18 or newer in the 22 line, or 23.6 and later.
   `pytest` and a pinned `typescript` (the type check) are the only dev dependencies.
 - Test first. Write the test, watch it fail, then write the code. Every PR shows the real test output.
@@ -94,10 +94,12 @@ src/cmem_push/
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
                     over stdin and stdout; it never imports the jury in-process
   decide/           the decision in TypeScript: facts.mts (the types that carry the rules), parse.mts (JSON
-                    to typed facts; a wrong shape is an error), decide.mts (every reason), main.mts
+                    to typed facts; a wrong shape is an error), decide.mts (every reason), triage.mts (what
+                    a reviewer's opinion and JEV's answer come to), main.mts
   decision.py       sends the facts of a whole run to decide/ as one JSON object on stdin, in one Node
                     process, and checks the answer. No Node, an old one, a crash, a timeout or an odd
-                    answer is exit 3, never "no reasons"
+                    answer is exit 3, never "no reasons". conversation() keeps one process open for the
+                    rounds of one triage verdict (`proc.Talk`)
   workflows.py      GitHub Actions runs on a commit: leaves out our own scheduled jobs, starts CI
   migrations/       NNNN_name.sql for the ledger
   commands/         one module per subcommand
@@ -131,6 +133,7 @@ What the checks, the statuses and GitHub's own facts say about a commit or pull 
 `decide/`, asked through `decision.py` (`staging.judge`, `staging.status_on`), and nowhere else. Python
 reads those facts and who set each status (`staging.Trust`). The version 2 rules (`rules.py`), the order of
 a stack, incidents and preflight are still Python. All open pull requests go to one Node process.
+`decide/triage.mts` decides whether a triage opinion settles the verdict (step 4 of `triage`).
 
 `stage` trusts a `cmem-push/review` status only when the account that created it has admin
 permission on the repo or is listed in `review.trusted_reviewers`. Anyone with write access can
@@ -331,7 +334,8 @@ the repo. `--dry-run` reports without changing anything.
   `--tool-ref` name where the workflows fetch the tool from.
 - `status`: recent runs, how long PRs took to open, the last staging and production runs, and the
   parked PRs, which it asks GitHub for.
-- `doctor`: which tools are present and signed in, and whether Node is new enough for `stage` and `promote`.
+- `doctor`: which tools are present and signed in, and whether Node is new enough for `stage`, `promote` and
+  `triage`.
 
 ## Config: `.cmem-push.json` (every key optional)
 
@@ -600,7 +604,7 @@ size at which reviewers still answered at least nine times in ten.
    overlapping PRs' titles. It returns one verdict from `triage.verdicts`, its evidence, a
    numbered gap list when the verdict asks for more work, and the PR it overlaps if any. JEV then
    answers one `choice` over the same verdicts from that evidence. JEV agreeing with confidence at
-   or above the threshold settles it. Otherwise a second reviewer on a different model looks, up
+   or above the threshold settles it; an unsure answer names no verdict. Otherwise a second reviewer on a different model looks, up
    to `review.max_rounds`. A `land` verdict with a gap in its list contradicts itself and settles
    nothing, whatever JEV says; only a finding labelled `[minor]` is not a gap there. The whole diff,
    description, review threads and maintainer comments are checked for a secret before any is cut to fit.

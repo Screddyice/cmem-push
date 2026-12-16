@@ -1,7 +1,14 @@
 /** What a decision is made from, and what it can be. Each rule that can be a type is one here, so code
  *  that breaks it does not compile; tests/types/wrong.mts holds one wrong line for each. */
 
+import type { Triage } from "./triage.mts";
+
 export type NonEmpty<T> = readonly [T, ...T[]];
+export function some<T>(items: readonly T[]): NonEmpty<T> | null {
+  const [first, ...rest] = items;
+  return first === undefined ? null : [first, ...rest];
+}
+
 export type Reason = string;
 
 /** It may move on, or every reason it may not. "Refused, no reason" and "allowed, but" cannot be written. */
@@ -80,4 +87,5 @@ export type Pull =
 export type Question =
   | { readonly ask: "land"; readonly pull: Pull; readonly onto: string }
   | { readonly ask: "checks"; readonly commit: Commit }
-  | { readonly ask: "status"; readonly context: string; readonly commit: Omit<Commit, "runs"> };
+  | { readonly ask: "status"; readonly context: string; readonly commit: Omit<Commit, "runs"> }
+  | { readonly ask: "triage"; readonly triage: Triage };

@@ -1,6 +1,8 @@
 /** The boundary: unknown JSON in, typed facts out. A wrong shape is an error, never a default. */
 import { CONCLUSIONS, MERGEABLE, SETTERS, STATUS_STATES } from "./facts.mts";
 import type { Commit, Known, Pull, Question, Run, Status } from "./facts.mts";
+import { hear, LABELS, Listed, NEXT, REVIEWERS } from "./triage.mts";
+import type { Answer, Entry, Opinion, Triage } from "./triage.mts";
 
 const wrong = (at: string, want: string): never => {
   throw new Error(`${at} is not ${want}`);
@@ -16,6 +18,12 @@ const word = <const T extends readonly string[]>(value: unknown, at: string, kno
   const said = text(value, at);
   return known.find((one): one is T[number] => one === said) ?? "unrecognised";
 };
+
+/** One of this tool's own words: any other is an error. */
+const one = <const T extends readonly string[]>(value: unknown, at: string, known: T): T[number] =>
+  known.find((each): each is T[number] => each === value) ?? wrong(at, `one of ${known.join(", ")}`);
+
+const number = (value: unknown, at: string): number => (typeof value === "number" ? value : wrong(at, "a number"));
 
 /** The fields of an object. One that is not there is undefined, which no reader below accepts. */
 function fields(value: unknown, at: string): (key: string) => [unknown, string] {
@@ -33,10 +41,10 @@ function run(value: unknown, at: string): Run {
 }
 
 function status(value: unknown, at: string): Status {
-  const get = fields(value, at), [said, where] = get("setter");
+  const get = fields(value, at);
   return { context: text(...get("context")), state: word(...get("state"), STATUS_STATES),
     description: text(...get("description")), creator: text(...get("creator")),
-    setter: SETTERS.find((one) => one === said) ?? wrong(where, `one of ${SETTERS.join(", ")}`) };
+    setter: one(...get("setter"), SETTERS) };
 }
 
 const part = (value: unknown, at: string): Omit<Commit, "runs"> => {
@@ -47,12 +55,40 @@ const commit = (value: unknown, at: string): Commit =>
   ({ ...part(value, at), runs: list(...fields(value, at)("runs"), run) });
 
 function pull(value: unknown, at: string): Pull {
-  const get = fields(value, at), [draft, where] = get("draft"), [asks, when] = get("asks");
+  const get = fields(value, at), [draft, where] = get("draft");
   if (draft === "theirs") return { draft };
   return { draft: draft === "no" || draft === "ours" ? draft : wrong(where, "no, ours or theirs"),
     labels: list(...get("labels"), text), parked: text(...get("parked")), base: text(...get("base")),
-    mergeable: word(...get("mergeable"), MERGEABLE), asks: typeof asks === "number" ? asks : wrong(when, "a number"),
+    mergeable: word(...get("mergeable"), MERGEABLE), asks: number(...get("asks")),
     commit: commit(...get("commit")) };
+}
+
+/** JEV is a model service: a part of its answer that is missing or odd makes it unsure, and stops nothing. */
+function answer(value: unknown, at: string): Answer {
+  const get = fields(value, at), [choice] = get("choice"), [confidence] = get("confidence"), [odds] = get("probabilities");
+  const found = new Map<string, number>(), given = typeof odds === "object" && odds !== null ? Object.entries(odds) : [];
+  for (const [label, odd] of given) if (typeof odd === "number") found.set(label, odd);
+  return { choice: typeof choice === "string" ? choice : null, confidence: typeof confidence === "number" ? confidence : null,
+    odds: found.size === given.length ? found : null };
+}
+
+function triage(value: unknown, at: string): Triage {
+  const get = fields(value, at), threshold = number(...get("threshold"));
+  const verdicts = list(...get("verdicts"), (item, where): Entry => {
+    const entry = fields(item, where);
+    return { name: text(...entry("name")), next: one(...entry("next"), NEXT) };
+  });
+  const opinions = list(...get("opinions"), (item, where): Opinion => {
+    const said = fields(item, where), [name, named] = said("verdict");
+    return { reviewer: text(...said("reviewer")), reason: text(...said("reason")),
+      says: Listed.find(verdicts, text(name, named)) ?? wrong(named, "a verdict of this repo"),
+      findings: list(...said("findings"), (finding, place) => {
+        const part = fields(finding, place);
+        return { label: one(...part("label"), LABELS), text: text(...part("text")) };
+      }),
+      jev: hear(answer(...said("answer")), verdicts, threshold) };
+  });
+  return { opinions, rounds: number(...get("rounds")), reviewers: one(...get("reviewers"), REVIEWERS) };
 }
 
 function question(value: unknown, at: string): Question {
@@ -61,7 +97,8 @@ function question(value: unknown, at: string): Question {
     case "land": return { ask, pull: pull(...get("pull")), onto: text(...get("onto")) };
     case "checks": return { ask, commit: commit(...get("commit")) };
     case "status": return { ask, context: text(...get("context")), commit: part(...get("commit")) };
-    default: return wrong(where, "land, checks or status");
+    case "triage": return { ask, triage: triage(value, at) };
+    default: return wrong(where, "land, checks, status or triage");
   }
 }
 

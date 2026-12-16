@@ -1,7 +1,7 @@
 """triage: take stock of the open PRs and say what should happen to each. It changes nothing on GitHub
 unless asked to: --comment posts each new verdict as one comment on its PR, and --apply carries out
 settled close and hold verdicts (full mode only)."""
-from .. import CmemError, cli, config, gh, gitio, jev, jury, modes, paths, records, reviewing, steps
+from .. import CmemError, cli, config, decision, gh, gitio, jev, jury, modes, paths, records, reviewing, steps
 from .. import triage_apply, triage_facts, triage_landed, triage_stock, triage_verdict
 
 HEADER = ("PR", "author", "verdict", "conf", "edit", "mergeable", "CI", "reason")
@@ -127,7 +127,7 @@ def run(args) -> int:
             except _OverLimit:
                 row["reason"] = f"not judged in this run: --limit {args.limit} was reached"
                 continue
-            except (reviewing.ReviewBlocked, jev.JevError, jury.JuryError) as exc:
+            except (reviewing.ReviewBlocked, jev.JevError, jury.JuryError, decision.DecisionError) as exc:
                 state["down"] = state["down"] or str(exc)
                 row["reason"] = f"not judged: {state['down']}"
                 continue

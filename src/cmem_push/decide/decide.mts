@@ -1,8 +1,9 @@
 /** The decision: may this commit or pull request move on, and if not, every reason. It reads nothing and
  *  changes nothing. */
-import { TrustedStatus } from "./facts.mts";
-import type { Check, Checks, CheckState, Commit, Conclusion, Decision, NonEmpty, Pull, Question, Reason,
-  Run, StatusState, Verdict } from "./facts.mts";
+import { some, TrustedStatus } from "./facts.mts";
+import type { Check, Checks, CheckState, Commit, Conclusion, Decision, Pull, Question, Reason, Run, StatusState,
+  Verdict } from "./facts.mts";
+import { aboutTriage } from "./triage.mts";
 
 const OWN = "cmem-push/"; // this tool's own statuses say nothing about the code, so they are no checks
 const REVIEW = `${OWN}review`;
@@ -19,11 +20,6 @@ const REPORTED: Readonly<Record<StatusState, CheckState>> = {
 const HELD: Readonly<Record<Exclude<CheckState, "green">, string>> = {
   failing: "checks failing", running: "checks still running", waiting: "checks waiting for a maintainer's approval",
 };
-
-function some<T>(items: readonly T[]): NonEmpty<T> | null {
-  const [first, ...rest] = items;
-  return first === undefined ? null : [first, ...rest];
-}
 
 export function decision(reasons: readonly Reason[]): Decision {
   const found = some(reasons);
@@ -115,6 +111,7 @@ export function answer(question: Question) {
   switch (question.ask) {
     case "checks": return aboutChecks(question.commit);
     case "status": return aboutStatus(question.commit, question.context);
+    case "triage": return aboutTriage(question.triage);
     case "land": {
       const { pull, onto } = question, read = pull.draft === "theirs" ? null : pull.commit;
       return { decision: decision(landReasons(pull, onto)), checks: read && aboutChecks(read),

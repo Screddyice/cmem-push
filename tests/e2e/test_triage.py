@@ -161,6 +161,17 @@ def test_when_no_reviewer_answers_the_run_is_blocked_and_records_nothing(run_cli
     assert len(world.jury.calls("ask_peer")) == 1, "the second PR does not wait on reviewers that just failed"
 
 
+def test_without_node_no_model_is_asked_and_nothing_is_recorded(run_cli, world, monkeypatch):
+    world.pr(7, edit())
+    world.pr(8, edit("LINE 1!\n"))
+    world.publish()
+    monkeypatch.setenv("CMEM_PUSH_NODE", "/nowhere/node")
+    code, data, err = triage(run_cli, world)
+    assert code == 3 and records.pr_actions(SLUG) == [] and "Node was not found" in err
+    assert all("not judged" in row["reason"] and row["verdict"] is None for row in data["prs"])
+    assert world.jury.calls("ask_peer") == [] and world.jev.calls() == []
+
+
 def test_pr_author_and_limit_choose_what_is_looked_at(run_cli, world):
     world.pr(1, [("a.txt", "x\n")], author="ann")
     world.pr(2, [("b.txt", "x\n")], author="bob")

@@ -7,12 +7,19 @@ GitHub, sends the facts and gets the decision:
 Each answer has "reasons", and an empty list means yes. One about checks also has "failing" and "waiting"
 (names); one about a status has "state" (None: none that counts), "description" and "ignored" (accounts whose
 status did not count); one about a pull request has "checks", "review" and "preflight", each such an answer,
-or None for a draft that was not read. Node that is missing, too old, stopped or that answers in another
+or None for a draft that was not read. Triage asks again after every reviewer, so it keeps one process open:
+
+    with decision.conversation() as ask:
+        ask([decision.about_triage(...)])                                       as often as needed
+
+Its answer has "do" ("ask" the next reviewer, "settle" with "verdict", or "block" with "reason"), and
+"opinions" with what JEV said of each. Node that is missing, too old, stopped or that answers in another
 shape raises DecisionError (exit 3): no answer is never an answer without reasons.
 """
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import CmemError, proc
@@ -72,15 +79,36 @@ def about_pull(facts: dict, onto: str, asks: int) -> dict:
         "commit": {key: facts[key] for key in ("sha", "runs", "statuses")}}}
 
 
+def about_triage(verdicts: dict, threshold: float, rounds: int, opinions: list[dict], reviewers: str) -> dict:
+    """verdicts is triage.verdicts. An opinion is one of its names and the reviewer's "reason" and "findings",
+    with JEV's "answer" to it as JEV sent it. reviewers is "left", "none left" or "none answered"."""
+    return {"ask": "triage", "threshold": threshold, "rounds": rounds, "reviewers": reviewers,
+            "verdicts": [{"name": name, "next": spec["next"]} for name, spec in verdicts.items()],
+            "opinions": [{**{key: said[key] for key in ("reviewer", "verdict", "reason", "answer")},
+                          "findings": [{"label": "none" if each.flagged else each.severity, "text": each.text}
+                                       for each in said["findings"]]} for said in opinions]}
+
+
 def ask(questions: list[dict]) -> list[dict]:
     """The answers, in the order of the questions."""
     if not questions:
         return []
-    done = proc.run([node(), str(PROGRAM)], input=json.dumps({"questions": questions}), timeout=TIMEOUT)
+    return _answers(questions, proc.run([node(), str(PROGRAM)], input=json.dumps({"questions": questions}),
+                                        timeout=TIMEOUT))
+
+
+@contextmanager
+def conversation():
+    """ask() for questions that depend on earlier answers: one process, started at the first one."""
+    with proc.Talk([node(), str(PROGRAM)], TIMEOUT) as talk:
+        yield lambda questions: _answers(questions, talk.ask(json.dumps({"questions": questions})))
+
+
+def _answers(questions: list[dict], done) -> list[dict]:
     try:
         said = json.loads(done.out)
-        if done.code == 0 and len(said["answers"]) == len(questions):
-            return [_READ[question["ask"]](answer) for question, answer in zip(questions, said["answers"])]
+        if done.code == 0 and "error" not in said and len(said["answers"]) == len(questions):
+            return [_READ[question["ask"]](answer, question) for question, answer in zip(questions, said["answers"])]
         why = str(said.get("error") or f"it answered {len(said['answers'])} of {len(questions)} questions")
     except (ValueError, TypeError, KeyError, AttributeError):
         why = _why(done)
@@ -110,21 +138,46 @@ def _reasons(answer: dict) -> list[str]:
     raise TypeError("not a decision")
 
 
-def _checks(answer: dict) -> dict:
+def _checks(answer: dict, _question=None) -> dict:
     return {"reasons": _reasons(answer), "failing": _texts(answer["failing"]), "waiting": _texts(answer["waiting"])}
 
 
-def _status(answer: dict) -> dict:
+def _status(answer: dict, _question=None) -> dict:
     state, (description,) = answer["state"], _texts([answer["description"]])
     if state is not None:
         _texts([state])
     return {"reasons": _reasons(answer), "state": state, "description": description, "ignored": _texts(answer["ignored"])}
 
 
-def _land(answer: dict) -> dict:
+def _land(answer: dict, _question=None) -> dict:
     parts = {"checks": _checks, "review": _status, "preflight": _status}
     return {"reasons": _reasons(answer),
             **{key: None if answer[key] is None else read(answer[key]) for key, read in parts.items()}}
 
 
-_READ = {"checks": _checks, "status": _status, "land": _land}
+def _triage(answer: dict, question: dict) -> dict:
+    """A verdict has to be one of the repo's own with its own next step, and one that lands has no gap."""
+    found, heard = answer["outcome"], answer["opinions"]
+    if found["do"] not in ("ask", "settle", "block") or len(heard) != len(question["opinions"]):
+        raise TypeError("not an outcome")
+    for one in heard:
+        _texts([one["jev"], *one["minor"], *([] if one["but"] is None else [one["but"]])])
+        if type(one["sure"]) is not bool or type(one["confidence"]) not in (int, float):
+            raise TypeError("not what JEV said")
+    out = {"do": found["do"], "opinions": heard}
+    if found["do"] == "block":
+        out["reason"] = "; ".join(_texts(found["reasons"]))
+        if not out["reason"]:
+            raise TypeError("ended without a reason")
+    if found["do"] == "settle":
+        verdict = found["verdict"]
+        gaps = _texts(verdict.get("gaps", []))
+        if ({"name": verdict["name"], "next": verdict["next"]} not in question["verdicts"] or (verdict["next"] == "land" and gaps)
+                or type(verdict["confidence"]) not in (int, float)):
+            raise TypeError("not a verdict")
+        out["verdict"] = {**{key: verdict[key] for key in ("name", "next", "confidence")},
+                          "reason": _texts([verdict["reason"]])[0], "gaps": gaps}
+    return out
+
+
+_READ = {"checks": _checks, "status": _status, "land": _land, "triage": _triage}

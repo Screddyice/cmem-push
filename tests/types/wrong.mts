@@ -4,6 +4,8 @@ import { TrustedStatus } from "../../src/cmem_push/decide/facts.mts";
 import type { Check, Checks, CheckState, Conclusion, Decision, Pull, Question, Status,
   Verdict } from "../../src/cmem_push/decide/facts.mts";
 import { checkReasons, landReasons } from "../../src/cmem_push/decide/decide.mts";
+import { Listed } from "../../src/cmem_push/decide/triage.mts";
+import type { Jev, Outcome, Settled } from "../../src/cmem_push/decide/triage.mts";
 
 declare const status: Status;
 declare const pull: Pull;
@@ -44,10 +46,37 @@ export const blind = landReasons({ draft: "no", labels: [], parked: "", base: "a
 // @ts-expect-error the raw list of runs is not a set of checks: an empty one would look fine
 export const raw = checkReasons([], "a");
 
+const about = { name: "MERGE", confidence: 0.9, reason: "fine" };
+declare const label: Listed;
+declare const heard: Jev;
+// @ts-expect-error a verdict that lands the pull request and lists what must change first
+export const landsWithGaps: Settled = { ...about, next: "land", gaps: ["add a test"] };
+// @ts-expect-error the same with an empty list: there is no such field at all
+export const landsWithRoom: Settled = { ...about, next: "land", gaps: [] };
+// @ts-expect-error a verdict that asks for work and leaves the gap list out
+export const unlisted: Settled = { ...about, next: "finish" };
+// @ts-expect-error a next step this tool does not know
+export const nowhere: Settled = { ...about, next: "merge", gaps: [] };
+// @ts-expect-error a name nobody looked up in the repo's list
+export const invented: Listed = { name: "MERGE", next: "land" };
+// @ts-expect-error making a listed name without the list
+export const listed = new Listed({ name: "MERGE", next: "land" });
+// @ts-expect-error using the answer of the look-up without asking whether the name was there
+export const unknown: Jev = { sure: true, label: Listed.find([], said), confidence: 0.9 };
+// @ts-expect-error an answer JEV was not sure about, with a name in it
+export const guess: Jev = { sure: false, label, said: "MERGE", confidence: 0.5 };
+// @ts-expect-error reading the name before asking whether JEV was sure
+export const eager = heard.label;
+// @ts-expect-error it ends without a verdict and without a reason
+export const unexplained: Outcome = { do: "block", reasons: [] };
+// @ts-expect-error the next reviewer is asked although there is a verdict
+export const asksAgain: Outcome = { do: "ask", verdict: { ...about, next: "land" } };
+
 export function kind(question: Question): string {
   switch (question.ask) {
     case "land": return "a pull request";
     case "checks": return "a commit";
+    case "triage": return "an opinion";
     // @ts-expect-error a kind of question without an answer ("status" here)
     default: return question satisfies never;
   }
