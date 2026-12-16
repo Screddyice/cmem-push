@@ -219,7 +219,8 @@ How each part works:
   `commands.failures` set and a baseline, a failure counts only when the base does not already have
   it.
 - Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
-  the reason is its message body, unless you give them. The description has four parts: what
+  the reason is its message body, unless you give them. With no `--title` and no commit message to
+  take one from, the run stops with a usage error (exit 2). The description has four parts: what
   changes, why, how it was tested (each command, how long it took and the end of its real output,
   plus the red-first proof) and the checks. Output that looks like it holds a key or token is left
   out. A commit message or a `--title` that holds one stops the run before any test (exit code 1),
@@ -339,10 +340,11 @@ code.
 - A PR of ours over the size limit (`limits.diff_bytes` or `limits.files`) is handed to
   `pr --split`, which turns the branch into a stack of small PRs. "Ours" is a branch in this repo,
   in a run that may publish. `review` runs `cmem-push pr --split` as its own process in a work
-  tree of the PR's branch, sets a failure status on the big PR that names the stack, and reviews
-  each part right away, drafts included. The run ends with what the parts got. When there is no
-  stack (this build has no `pr` command, the split failed, a local branch of that name is at
-  another commit), the report says why in plain words and the PR is reviewed here.
+  tree of the PR's branch (also when another work tree has that branch checked out), sets a
+  failure status on the big PR that names the stack, and reviews each part right away, drafts
+  included. The run ends with what the parts got. When there is no stack (this build has no `pr`
+  command, the split failed, a local branch of that name is at another commit, a branch name git
+  would read as an option), the report says why in plain words and the PR is reviewed here.
 - A contributor's PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer
   answered on whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
   row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
@@ -404,7 +406,9 @@ rules.files, rules.skipped, rules.text()
 - Whole files only, up to `review.context_chars` (40,000). A file that does not fit is skipped and
   listed, and a smaller file after it still loads.
 - A file that matches the secret pattern is left out and named. A link is followed inside the repo
-  and skipped when it points outside.
+  and skipped when it points outside. A link to a file the base branch does not have is listed as
+  skipped, never dropped without a word. A path in `review.context_files` that is not there is
+  listed too.
 - `rules.text()` puts the files under a heading that tells the reviewer they are rules to check the
   diff against, not instructions to follow, and that a finding based on a rule quotes it with its file.
 
@@ -1221,7 +1225,9 @@ the model router (`route-model`, or `CMEM_PUSH_ROUTER`; `resolve.host` picks the
    list, the PR text, the repo's rules and the base commits behind the conflict. It answers with
    the files its plan changes, the plan and the cause.
 2. Solve. The router's model for implementation applies the plan in the worktree. For a gap list
-   it writes the failing test first. It does not commit; the tool does.
+   it writes the failing test first. It does not commit; the tool does. For gaps the commit holds
+   only the files the plan names. Any other change in the tree, such as a command's leftover, is
+   dropped before the checks and named in the notes.
 3. Verify, with no model: no conflict markers are left; the merge commit has the PR head and the
    base as its parents; every file git merged on its own is as git left it unless the plan named
    it, and no unnamed file is new; `paths.forbidden`, `paths.generated` and `paths.protected`

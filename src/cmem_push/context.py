@@ -66,14 +66,14 @@ def load(repo, ref, extra=(), limit=LIMIT) -> Rules:
 
     def take(path, named, shown=None, depth=0):
         shown = shown or path
-        if path in seen:
-            return
-        seen.add(path)
         mode = tree.get(path)
         if mode is None or mode == _SUBMODULE:
             if named:
                 rules.skipped.append((shown, "not on the base branch"))
             return
+        if path in seen:
+            return
+        seen.add(path)
         shown_blob = gitio.run(repo, "show", f"{ref}:{path}")
         if not shown_blob.ok:
             raise gitio.GitError(f"cannot read {path} on {ref}: {shown_blob.err.strip()}")
@@ -82,6 +82,8 @@ def load(repo, ref, extra=(), limit=LIMIT) -> Rules:
             target = posixpath.normpath(posixpath.join(posixpath.dirname(path), text.strip()))
             if target.startswith(("../", "/")) or target == "..":
                 rules.skipped.append((shown, "a link that points outside the repo"))
+            elif tree.get(target) in (None, _SUBMODULE):
+                rules.skipped.append((shown, f"a link to {target}, which is not a file on the base branch"))
             else:
                 take(target, named, target, depth)
             return

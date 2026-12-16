@@ -116,6 +116,41 @@ def test_gaps_get_a_commit_of_their_own_and_the_configured_commands_decide(world
     assert done.verified and len(world.router.calls()) == 1, "a plan that names no file needs no solver"
 
 
+def test_the_gaps_commit_holds_only_the_files_the_plan_names_and_strays_are_never_committed(world):
+    pr = world.pr(7, [("app.py", MINE)], title="Shout line one")
+    job = start(world, pr, {"commands": {"test": "test ! -e scratch.txt && test ! -e report.xml", "lint": ""}})
+    before = gitio.head_sha(job.tree.path)
+    (job.tree.path / "report.xml").write_text("<testsuite/>\n")  # left by a command run earlier in this tree
+    (job.tree.path / "app.py").write_text("changed by nobody's plan\n")
+    world.router.steps({"reply": "FILES: none\nCAUSE: already done"})
+    done = loop.work(job, "gaps", ["check the edit is in its source"])
+    assert (done.verified, done.attempts) == (True, 1), done.failures
+    assert gitio.head_sha(job.tree.path) == before, "nothing was named, so nothing is committed"
+    assert gitio.git(job.tree.path, "status", "--porcelain") == "", "and the strays were not left for the checks"
+    assert any("app.py" in note and "report.xml" in note for note in done.notes), done.notes
+    (job.tree.path / "report.xml").write_text("<testsuite/>\n")
+    world.router.steps({"reply": "FILES: tests/test_app.py\nCAUSE: no test"},
+                       {"write": {"tests/test_app.py": "assert 1\n", "scratch.txt": "notes\n"}})
+    done = loop.work(job, "gaps", ["add a test for line one"])
+    assert (done.verified, done.attempts) == (True, 1), done.failures
+    assert gitio.git(job.tree.path, "diff", "--name-only", f"{before}..HEAD").splitlines() == ["tests/test_app.py"]
+    assert gitio.git(job.tree.path, "status", "--porcelain") == ""
+    assert any("report.xml" in note and "scratch.txt" in note for note in done.notes), done.notes
+
+
+def test_a_plan_that_names_a_file_the_long_way_round_still_gets_it_committed(world):
+    """git lists a changed file by its plain path; a plan may write ./more.py or tests/../more.py for the same file."""
+    pr = world.pr(7, [("app.py", MINE)], title="Shout line one")
+    job = start(world, pr, {"commands": {"test": "", "lint": ""}})
+    before = gitio.head_sha(job.tree.path)
+    world.router.steps({"reply": "FILES: ./more.py, tests/../other.py\nCAUSE: two files"},
+                       {"write": {"more.py": "one\n", "other.py": "two\n"}})
+    done = loop.work(job, "gaps", ["add the two files"])
+    assert (done.verified, done.attempts) == (True, 1), done.failures
+    assert gitio.git(job.tree.path, "diff", "--name-only", f"{before}..HEAD").splitlines() == ["more.py", "other.py"]
+    assert not any("not committed" in note for note in done.notes), done.notes
+
+
 def test_a_failing_command_fails_the_attempt_unless_the_base_fails_the_same_way(world):
     pr = world.pr(7, [("app.py", MINE)])
     plan, solve = {"reply": "FILES: x.txt\nCAUSE: c"}, {"write": {"x.txt": "x\n"}}

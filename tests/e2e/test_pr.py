@@ -199,6 +199,16 @@ def test_pr_needs_a_branch_of_its_own(run_cli, git_repo, fake_gh, change):
     assert code == 2 and "Make a branch" in out["error"] and fake_gh.calls("^pr (create|edit)") == []
 
 
+def test_no_title_and_no_commit_message_to_take_one_from_is_a_usage_error(run_cli, git_repo, fake_gh, change):
+    change()
+    git_repo.git("checkout", "-q", "-b", "silent", "main")
+    git_repo.git("checkout", "-q", "feat", "--", ".")  # the same proven change, in one commit with no message
+    git_repo.git("commit", "-q", "--allow-empty-message", "-m", "")
+    code, out, err = pr(run_cli, git_repo)
+    assert code == 2 and "--title" in out["error"] and "Traceback" not in err, (out, err)
+    assert pushed(git_repo, "silent") == [] and fake_gh.calls("^pr (create|edit)") == []
+
+
 def test_a_key_in_a_commit_message_or_the_title_stops_the_run_before_anything_leaves(run_cli, git_repo, fake_gh, change):
     key = "AKIA" + "ABCDEFGHIJKLMNOP"  # built here so this file never holds a line the gate would stop
     change()
