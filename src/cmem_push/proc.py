@@ -57,4 +57,4 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
         except BaseException:  # Ctrl-C reaches only this process, so pass it on by hand
             _stop(child)
             raise
-    return Result(child.returncode, out, err, missing=shell and child.returncode == 127)
+    return Result(child.returncode, out, err, missing=shell and child.returncode == 127 and "not found" in err.lower())  # the shell says so

@@ -197,3 +197,29 @@ def test_a_trigger_body_is_not_mistaken_for_a_transaction(tmp_path):
         "CREATE TABLE a (x);\nCREATE TABLE log (x);\n"
         "CREATE TRIGGER note AFTER INSERT ON a\nBEGIN\n  INSERT INTO log VALUES (new.x);\nEND;\n")
     assert ledger.migrate(tmp_path / "ledger.db", folder) == ["0001_trigger"]
+
+
+@pytest.mark.parametrize("tail", ["COMMIT", "commit  ", "ROLLBACK -- no semicolon\n"])
+def test_a_transaction_statement_without_a_semicolon_at_the_end_is_refused_too(tmp_path, tail):
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_tail.sql").write_text(f"CREATE TABLE a (x);\n{tail}")
+    with pytest.raises(ledger.LedgerError) as caught:
+        ledger.migrate(tmp_path / "ledger.db", folder)
+    assert "transaction" in str(caught.value)
+
+
+def test_a_migrations_folder_that_is_not_there_is_an_error_not_nothing_to_do(tmp_path):
+    with pytest.raises(ledger.LedgerError) as caught:
+        ledger.migrate(tmp_path / "ledger.db", tmp_path / "no-such-folder")
+    assert "no-such-folder" in str(caught.value)
+
+
+def test_two_migrations_with_one_number_are_named_as_a_duplicate(tmp_path):
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_a.sql").write_text("CREATE TABLE a (x);\n")
+    (folder / "0001_b.sql").write_text("CREATE TABLE b (x);\n")
+    with pytest.raises(ledger.LedgerError) as caught:
+        ledger.migrate(tmp_path / "ledger.db", folder)
+    assert "0001" in str(caught.value) and "same number" in str(caught.value)

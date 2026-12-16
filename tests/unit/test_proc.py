@@ -108,3 +108,8 @@ def test_a_timeout_keeps_what_the_command_had_already_said():
     assert result.timed_out and result.code == 124
     assert "got this far" in result.out
     assert "and warned" in result.err and "timed out after 0.5s" in result.err
+
+
+def test_a_shell_command_that_ran_and_exited_127_is_not_a_missing_binary():
+    result = proc.run("exit 127")
+    assert result.code == 127 and not result.missing

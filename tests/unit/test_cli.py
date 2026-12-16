@@ -27,6 +27,11 @@ def run(args):
     if args.boom == "late":
         cli.emit(args, {{"where": args.repo}}, "half done")
         raise CmemError("failed after the answer was printed")
+    if args.boom == "exit":
+        raise SystemExit(args.code)
+    if args.boom == "claims-ok":
+        cli.emit(args, {{"ok": True, "found": 3}})
+        return args.code
     if args.boom:
         raise RuntimeError("kaboom")
     if args.quiet:
@@ -69,7 +74,7 @@ def test_a_new_command_file_is_discovered_with_the_shared_flags(hello, git_repo,
     assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 0
     out, err = capsys.readouterr()
     assert json.loads(out) == {"repo": str(git_repo.path), "slug": "acme/widget", "branch": "main",
-                               "base": "staging"}
+                               "base": "staging", "ok": True, "exit_code": 0}
     assert "hello there" in err
     assert cli.main(["hello", "--repo", str(git_repo.path)]) == 0
     assert capsys.readouterr().out == "hello there\n"
@@ -131,7 +136,8 @@ def test_outside_a_git_repo_is_exit_2(hello, tmp_path, capsys):
 def test_a_command_can_opt_out_of_needing_a_repo(hello, tmp_path, capsys):
     hello(needs_repo=False)
     assert cli.main(["hello", "--repo", str(tmp_path), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"repo": "None", "slug": None, "branch": None, "base": None}
+    assert json.loads(capsys.readouterr().out) == {"repo": "None", "slug": None, "branch": None, "base": None,
+                                                   "ok": True, "exit_code": 0}
 
 
 def test_an_unknown_channel_stops_the_command_before_it_runs(hello, git_repo, capsys, monkeypatch):
@@ -244,7 +250,7 @@ def test_json_is_printed_once_at_the_end_even_when_a_command_emits_twice(tmp_pat
     monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
     monkeypatch.delitem(sys.modules, "cmem_push.commands.twice", raising=False)
     assert cli.main(["twice", "--repo", str(git_repo.path), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"step": 2}
+    assert json.loads(capsys.readouterr().out) == {"step": 2, "ok": True, "exit_code": 0}
 
 
 @pytest.mark.parametrize("code, ok", [(0, True), (1, False)])
@@ -290,3 +296,25 @@ def test_a_command_whose_register_raises_stops_only_itself(tmp_path, monkeypatch
     answer = json.loads(capsys.readouterr().out)
     assert answer["exit_code"] == 3 and "boom at register" in answer["error"]
     assert ledger.last("bad")["outcome"] == "blocked"
+
+
+def test_an_answer_always_carries_ok_and_the_exit_code(hello, git_repo, capsys):
+    """A command that prints an answer and then returns 1 must not look like a success to whoever parses it."""
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "claims-ok", "--code", "1", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out) == {"ok": False, "found": 3, "exit_code": 1}
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "claims-ok", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "found": 3, "exit_code": 0}
+
+
+def test_a_command_that_calls_exit_is_still_recorded_and_answered(hello, git_repo, capsys):
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "exit", "--code", "4", "--json"]) == 4
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["ok"] is False and answer["exit_code"] == 4 and "exit" in answer["error"]
+    assert ledger.last("hello")["outcome"] == "failed"
+
+
+def test_a_usage_error_names_the_command_in_json_as_it_does_in_the_ledger(capsys):
+    assert cli.main(["doctor", "--no-such-flag", "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["command"] == "doctor"
