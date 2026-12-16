@@ -91,8 +91,9 @@ cmem-push install --channel staging --uninstall
 
 `--uninstall` removes the channel's launcher, links and checkout, and only the ones `install` made
 that are still as it left them. Anything changed since is kept and listed. A checkout that holds
-uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. The
-channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the
+uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. A
+checkout whose `.git` folder is gone is kept too, because nothing shows what it holds: the run
+exits 3 and still lists what it removed and what it kept. The channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the
 uninstall is still recorded in that ledger: the checkout is removed as the last thing the command
 does.
 

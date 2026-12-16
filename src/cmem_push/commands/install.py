@@ -266,9 +266,19 @@ def _uninstall(args, plan: Plan, made: installed.Made, checkout: Path, channel: 
                 made.drop(path)
             plan.add(action, str(path), path=str(path))
     if checkout.is_symlink() or checkout.exists():
+        try:
+            git_checkout = made.ours(checkout) and bool(_ours(checkout))
+        except gitio.GitError:
+            raise
+        except CmemError:  # its .git folder is gone: the launcher and links above are removed all the same
+            git_checkout = None
         if not made.ours(checkout):
             kept.append({"path": str(checkout), "why": "install did not clone it"})
-        elif _holds_work(_ours(checkout)):
+        elif git_checkout is None:
+            kept.append({"path": str(checkout), "why": "it is no longer a git checkout (its .git folder is gone), so "
+                         "nothing shows whether it holds work: look through it and remove it yourself"})
+            code = 3
+        elif _holds_work(checkout):
             kept.append({"path": str(checkout), "why": "it holds work that is not at its source"})
             code = 1
         else:
