@@ -5,6 +5,7 @@ Nothing here reads the config: every function takes plain values (globs, numbers
 Globs start at the repo root and use "/". `*` and `?` stay inside one name, `[abc]` and `[!abc]` are
 one character, `**` as a whole name is any number of folders (none included), and a trailing `/` or
 `/**` is everything under a folder. `README.md` is the one at the root; `**/README.md` is all of them.
+Paths are the names git prints for changed files: from the repo root, with no `..` in them.
 """
 import functools
 import re
@@ -84,7 +85,8 @@ def _globs(globs, where: str) -> list:
 
 
 def _clean(path: str) -> str:
-    return path[2:] if path.startswith("./") else path
+    """A path without its root markers, read the way a glob is: /a, ./a and a//b are a and a/b."""
+    return "/".join(name for name in path.split("/") if name not in ("", "."))
 
 
 def matches(path: str, globs, where: str = "globs") -> bool:
@@ -100,7 +102,7 @@ def _rules(entries, group: str) -> list[dict]:
         if not isinstance(rule, dict):
             raise _config(f'{where}: an entry is a glob or an object with a "glob", got {entry!r}')
         owners = rule.get("owners", [])
-        if not isinstance(owners, list) or not all(isinstance(owner, str) for owner in owners):
+        if not isinstance(owners, list) or not all(isinstance(owner, str) and owner.strip() for owner in owners):
             raise _config(f'{where}: "owners" must be a list of logins, got {owners!r}')
         rules.append({"glob": rule.get("glob"), "why": str(rule.get("why") or ""), "owners": list(owners),
                       "regex": _pattern(rule.get("glob"), where)})
@@ -323,12 +325,17 @@ def forbidden_gate(names, forbidden=(), generated=()) -> list[str]:
     found = groups(names, generated=generated, forbidden=forbidden)
     return [*(f"forbidden path (paths.forbidden): {hit['path']} matches {hit['glob']}"
               + (f": {hit['why']}" if hit["why"] else "") for hit in found["forbidden"]),
-            *(f"generated file (paths.generated): {hit['path']} matches {hit['glob']}. Built output does "
-              "not land from a pull request; change its source instead." for hit in found["generated"])]
+            *(f"generated file (paths.generated): {hit['path']} matches {hit['glob']}"
+              + (f" ({hit['why']})" if hit["why"] else "") + ". Built output does not land from a pull "
+              "request; change its source instead." for hit in found["generated"])]
 
 
 def protected_gate(names, protected, author, approved: bool) -> list[str]:
-    """paths.protected: only an owner may change these, unless the pull request is approved."""
+    """paths.protected: only an owner may change these, unless the pull request is approved.
+
+    An author with no login (None or "") is unknown and owns nothing. An entry with no owners can only
+    be changed by an approved pull request.
+    """
     if approved:
         return []
     failures = []

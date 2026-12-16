@@ -50,7 +50,8 @@ _Not built yet._
 
 - Globs start at the repo root. `*` and `?` stay inside one folder name, `**` is any number of
   folders, and `dist/` or `dist/**` is everything under `dist`. `README.md` means the one at the
-  root; write `**/README.md` for all of them.
+  root; write `**/README.md` for all of them. A changed file may be given as `src/a.py`, `./src/a.py`
+  or `/src/a.py`: all three are the same file.
 - `paths.groups(names, generated, forbidden, protected, flagged)` says which changed files fall under
   which `paths` rule, with each rule's `why` (and `owners` for protected files).
 - `readme_gate`, `forbidden_gate` and `protected_gate` each return a list of failures in plain words
