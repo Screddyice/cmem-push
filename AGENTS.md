@@ -352,7 +352,10 @@ reviewer times out on the whole diff (a timeout is not a skip: the model is ther
 too big). The diff is cut into pieces of at most `limits.piece_bytes`, a source file with its
 tests, and each piece is reviewed and scored on its own, one at a time. Every piece is sent with
 the full list of changed files and a line on what each one holds, because a reviewer that sees one
-piece otherwise reports as missing what lives in another. A blocking finding about a file outside
+piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
+reads: this is piece N of M, the other pieces are in the same PR and reviewed separately, and
+nothing outside the piece is to be reported as missing. Placed lower down, it was ignored. A
+blocking finding about a file outside
 its piece is asked again once against that file's piece before it counts. The PR's score is its
 lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
 reviewed in pieces and how many.
@@ -524,6 +527,13 @@ Order. `review` asks `policy.rank(config, ledger, reviewers, change)` for the re
 returns a `Ranking` (`order`, `basis`, `detail`) or `None` when there is not enough data, and
 `None` keeps the JEV choice, so a fresh install behaves as before. `policy` is imported lazily.
 
+What the scorer reads. The merge score is asked from the PR text, the check results, this round's
+findings split into blocking and minor (each list with its count), and what was done about earlier
+findings. The reviewer's verdict word is left out. The jury turns any finding at all into
+`changes_requested`, so the word says nothing about risk, and a scorer shown it gave 0.14 to a
+review with three minor findings and none blocking. A blocking finding fails the PR whatever the
+score, so leaving the word out cannot pass one.
+
 Skipped models. A model that is signed out or has no credits is skipped for that run: `review`,
 `triage`, `resolve` and `eval` do not wait on it, do not retry it and move to the next one. What
 counts: the jury lists it as in an outage, the router's availability file marks it unavailable, or
@@ -537,7 +547,9 @@ findings as a gap list.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff
-address this?") sets its outcome to `fixed` or leaves it `open`. `review --dismiss ID "why"` marks
+address this?") sets its outcome to `fixed` or leaves it `open`. A new head starts its rounds from
+one, so `bench` reports how many heads each PR took to pass: `review.max_rounds` bounds one head,
+not the whole PR. `review --dismiss ID "why"` marks
 one `dismissed`. `--no-publish` computes and records without a status or a comment; advisory mode
 implies it.
 
