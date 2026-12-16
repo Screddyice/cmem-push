@@ -16,6 +16,14 @@ def test_a_source_file_travels_with_its_tests_by_name():
         ["web/bar.spec.tsx", "web/bar.ts"], ["web/baz.js", "web/baz.test.js"]]
 
 
+def test_a_test_named_after_an_acronym_or_in_capitals_still_finds_its_source():
+    names = ["java/JSON.java", "java/JSONTest.java", "java/HTTPClient.java", "java/HTTPClientTests.java",
+             "SRC/APP.PY", "TESTS/TEST_APP.PY", "java/Latest.java", "java/Contest.java"]
+    assert pieces.units(names) == [
+        ["SRC/APP.PY", "TESTS/TEST_APP.PY"], ["java/Contest.java"], ["java/HTTPClient.java",
+        "java/HTTPClientTests.java"], ["java/JSON.java", "java/JSONTest.java"], ["java/Latest.java"]]
+
+
 def test_a_test_goes_with_the_source_in_the_matching_folder_and_language():
     names = ["src/a/foo.py", "src/b/foo.py", "src/b/foo.ts", "tests/b/test_foo.py"]
     assert pieces.units(names) == [["src/a/foo.py"], ["src/b/foo.py", "tests/b/test_foo.py"], ["src/b/foo.ts"]]
@@ -152,6 +160,37 @@ def test_code_whose_imports_are_not_read_makes_the_order_a_guess(name):
 def test_docs_data_and_styles_have_no_imports_to_read():
     names = ["a.md", "b.json", "c.yaml", "d.css", "e.toml", "f.txt", "g.html", "h.sql", "i.png", "LICENSE"]
     assert pieces.order([[name] for name in names], _reader({}))["sure"]
+
+
+def test_a_declaration_file_is_what_an_import_of_its_plain_name_means():
+    files = {"web/a.ts": "import type { T } from './types'\nimport './globals'\n", "web/types.d.ts": "",
+             "web/globals.d.mts": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["web/globals.d.mts"], ["web/types.d.ts"], ["web/a.ts"]] and found["sure"]
+
+
+def test_a_mocked_module_is_needed_like_an_imported_one():
+    files = {"web/a.test.ts": "jest.mock('./zeta')\nvi.mock(\"./yota\", () => ({}))\n"
+                              "const real = jest.requireActual('./xi')\n",
+             "web/xi.ts": "", "web/yota.ts": "", "web/zeta.ts": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"][-1] == ["web/a.test.ts"] and found["sure"]
+
+
+def test_a_python_test_waits_for_the_conftest_files_above_it():
+    files = {"tests/conftest.py": "", "tests/unit/conftest.py": "", "tests/unit/a/test_x.py": "def test(): pass\n",
+             "other/test_y.py": ""}
+    units = [["other/test_y.py"], ["tests/unit/a/test_x.py"], ["tests/unit/conftest.py"], ["tests/conftest.py"]]
+    found = pieces.order(units, _reader(files))
+    assert found["units"] == [["other/test_y.py"], ["tests/conftest.py"], ["tests/unit/conftest.py"],
+                              ["tests/unit/a/test_x.py"]] and found["sure"]
+
+
+def test_a_file_ending_in_capitals_is_read_or_reported_like_any_other():
+    found = pieces.order([["MAIN.GO"], ["b.py"]], _reader({"b.py": ""}))
+    assert not found["sure"] and ".go" in found["notes"][0]
+    files = {"A.PY": "import b\n", "b.py": ""}
+    assert pieces.order([["A.PY"], ["b.py"]], _reader(files))["units"] == [["b.py"], ["A.PY"]]
 
 
 def test_order_of_one_unit_or_of_files_with_no_imports_is_sure():
