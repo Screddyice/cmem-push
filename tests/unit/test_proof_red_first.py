@@ -155,9 +155,8 @@ def test_a_failure_with_no_name_on_a_base_that_already_fails_is_blocked(args, gi
 
 
 def test_a_proof_command_without_the_files_placeholder_is_a_config_error(args, git_repo, branch):
-    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, proof="sh run-tests.sh")
-    with pytest.raises(Exception) as stopped:
-        prove(args, git_repo, made)
+    with pytest.raises(Exception) as stopped:  # config.load refuses it, before any test runs
+        prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, proof="sh run-tests.sh"))
     assert stopped.value.exit_code == 2 and "commands.proof" in str(stopped.value)
 
 

@@ -110,6 +110,8 @@ PATTERN = {"name": "n", "pattern": "x"}
     ({"commands": {"baseline": "yes"}}, '"commands.baseline" must be true or false'),
     ({"commands": {"failures": "FAIL ("}}, '"commands.failures" is not a regular expression'),
     ({"commands": {"failures": "x*"}}, '"commands.failures" must not match an empty line'),
+    ({"commands": {"proof": "pytest -q"}}, '"commands.proof" must hold {files}'),
+    ({"commands": {"proof": ["pytest"]}}, '"commands.proof" must be a string'),
     ({"limits": {"piece_bytes": 0}}, '"limits.piece_bytes" must be 1 or more'),
     ({"limits": {"exclude": "*.lock"}}, '"limits.exclude" must be a list'),
     ({"split": {"pairs": [["a", "b"]]}}, '"split.pairs[0]" must be an object'),

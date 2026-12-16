@@ -430,10 +430,12 @@ at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` 
 as a whole word) is never cleared, in `pr`, `stage`'s trial merge or `resolve`'s checks: a failure
 already on the base would hide every test after it, so the step fails and says the baseline needs
 the whole suite to run, naming the flag.
-`commands.typecheck` is never detected: it runs only when the repo sets it. Three more commands are
-read when set and have no default: `commands.setup` runs first in every clean worktree (to install
-dependencies), `commands.proof` runs only the changed tests in the red-first proof (`{files}` marks
-where they go), and `commands.rerun` runs one new failure again (`{test}` marks the name).
+`commands.typecheck` is never detected: it runs only when the repo sets it. `commands.proof` (empty
+by default) runs only some test files instead of the whole suite: the changed tests in the red-first
+proof, and the files a model added to prove a blocking finding. `{files}` marks where they go, each
+quoted for the shell; set without `{files}` it is a config error (exit 2). Two more commands are read
+when set and have no default: `commands.setup` runs first in every clean worktree (to install
+dependencies), and `commands.rerun` runs one new failure again (`{test}` marks the name).
 
 ### Size limits and splitting
 
@@ -718,8 +720,10 @@ of six pieces had still not passed.
   because of it. The test runs in the clean worktree with the repo's own test command and a time
   limit. It fails: the finding is `confirmed` and the test is kept. It passes: the same model must
   say, quoting the test, whether the test exercises the claim; if it does, the finding is
-  `disputed`. A finding no test can show (docs, config, design) is put to the different model with
-  the lines it names: it confirms it, or disputes it with evidence it can quote. No answer leaves the
+  `disputed`. With `commands.proof` set (a slow suite: otherwise each proof costs a whole test run),
+  only the files the model added run, and a failure confirms with no check of whether the head
+  already fails. The trade: a new test that fails only beside the rest of the suite is missed. A
+  finding no test can show (docs, config, design) is put to the different model with the lines it names: it confirms it, or disputes it with evidence it can quote. No answer leaves the
   finding blocking. A disputed finding is listed with its evidence, shown to the scorer as disproven
   with the reviewer's own summary left out, and does not block; the score still can. Wherever this
   contract says a blocking finding blocks, it means one that is not disputed. About half the
@@ -915,7 +919,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
 ```json
 {
   "merge": {"method": "merge", "subject": ""},
-  "commands": {"typecheck": "", "baseline": false, "failures": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": ""},
   "limits": {"exclude": [], "piece_bytes": 28000},
   "split": {"pairs": []},
   "gates": {"readme": true, "patterns": []},

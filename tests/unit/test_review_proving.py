@@ -228,3 +228,81 @@ def test_a_test_with_an_unusual_name_is_kept_and_a_link_is_never_followed(repo, 
         proof.prove(item)
     assert (item.state, item.test) == ("unproven", "")
     assert item.why == "claude-opus-5-5 added something that is not a plain file (tests/link.sh), so it was not run"
+
+
+ONLY = "for f in {files}; do sh \"$f\" || exit 1; done"  # commands.proof: run just the files a proof added
+
+
+def only_new(repo, test=None, **more):
+    commands = {"proof": ONLY, **more}
+    if test is not None:
+        commands["test"] = test
+    (repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
+
+
+def test_with_commands_proof_only_the_new_test_runs_and_a_failure_confirms(repo, fake_router, monkeypatch, sandbox):
+    marker = sandbox / "whole-suite-ran"
+    monkeypatch.setenv("CMEM_WHOLE", str(marker))
+    only_new(repo, test=f'touch "$CMEM_WHOLE"; {TESTS}')
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert not marker.exists(), "the whole test command must not run when commands.proof is set"
+    assert item.state == "confirmed" and Path(item.test).read_text() == FAILING
+    assert item.why == ("a test written by claude-opus-5-5 fails on this head when the proof command runs it: "
+                        "FAILED: delete has no tenant filter")
+    assert ONLY in fake_router.calls()[0]["stdin"], "the model is told the command that will run its test"
+
+
+def test_with_commands_proof_and_no_test_command_a_passing_test_disputes(repo, fake_router):
+    only_new(repo, test="")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "exit 0\n"})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks) == ("disputed", False)
+    assert item.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
+
+
+def test_commands_proof_gets_each_added_file_as_one_quoted_argument(repo, fake_router):
+    one_file = "sh -c 'test \"$#\" -eq 1 && test -f \"$1\"' proof {files}"  # passes on one argument naming a file
+    only_new(repo, test="exit 1", proof=one_file)
+    fake_router.set(entry=SERVED, files={"tests/it's a test.sh": "exit 0\n"})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "disputed", f"the name was split or unquoted: {item.why}"
+
+
+def test_with_commands_proof_a_red_head_does_not_make_a_failing_proof_unproven(repo, fake_router):
+    repo.sha = repo.commit("tests/base.sh", "exit 1\n")
+    only_new(repo, test=TESTS)
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and item.blocks
+
+
+def test_a_commands_proof_of_only_spaces_is_no_setting_and_the_whole_test_command_decides(repo, fake_router):
+    """A blank proof command would run nothing, exit 0 and dispute every finding. It counts as not set."""
+    only_new(repo, test=TESTS, proof="   ")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and item.blocks, item.why
+    assert "when the proof command runs it" not in item.why
+
+
+def test_a_proof_command_the_shell_cannot_start_proves_nothing(repo, fake_router):
+    """Exit 126 or 127 is the shell saying the command could not be started. The new test never ran, so the
+    finding is neither confirmed nor disputed: it stays unproven, which blocks, and the reason says why."""
+    only_new(repo, test=TESTS, proof="cmem-no-such-program-for-this-test {files}")
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "unproven" and item.blocks, item.why
+    assert "commands.proof" in item.why and "127" in item.why
