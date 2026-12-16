@@ -197,10 +197,13 @@ def _commit(repo, tree: str, parents: list, message: str) -> str:
     return _git(repo, "commit-tree", tree, *(arg for parent in parents for arg in ("-p", parent)), "-m", message)
 
 
-def on_origin(repo, branch: str) -> dict:
-    """The part branches origin already has, name -> commit, each fetched so it can be built on."""
+def on_origin(repo, branch: str, landed: int = 0) -> dict:
+    """The part branches origin already has, name -> commit, each fetched so it can be built on. The
+    first `landed` parts are done with, so their branches are left out."""
     listed = _git(repo, "ls-remote", "origin", f"refs/heads/{branch}-part-*")
     found = {ref.removeprefix("refs/heads/"): sha for sha, ref in (line.split() for line in listed.splitlines())}
+    numbers = {name: name.removeprefix(f"{branch}-part-") for name in found}  # feat-part-two is someone's own branch
+    found = {name: found[name] for name, number in numbers.items() if re.fullmatch(r"[1-9]\d*", number) and int(number) > landed}
     missing = [name for name, sha in found.items() if not gitio.ref_exists(repo, sha)]
     if missing:
         _git(repo, "fetch", "-q", "origin", *(f"refs/heads/{name}" for name in missing))
@@ -239,14 +242,15 @@ def check_parts(repo, branch: str, base: str, head: str, there: dict) -> None:
 
 
 def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ran: list, judges_for=None,
-          base: str = "") -> list[Part]:
+          base: str = "", landed: int = 0) -> list[Part]:
     """Turn the plan into proven commits, one per part, each on top of the one before.
 
     last_ran is what the commands gave on the whole change, which is the last part's tree. judges_for
     (folder) returns the judges for a run in that folder (the baseline's). A part that fails a command
     is joined to the next one and the plan's notes say so; a part that cannot be checked (a timeout, a
     command that cannot start) stops everything with exit 3. base is the ref the first part goes into
-    (default: where the change starts).
+    (default: where the change starts). landed is how many parts are in the base already: the first part
+    made here is the one after them.
 
     A part branch that origin already has is built on: a part that did not change keeps its commit, and
     a changed one gets the old commit as a second parent, so pushing it is always a fast-forward. When
@@ -256,13 +260,13 @@ def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ra
     trees = _trees(repo, start, head, found.parts)
     if trees[-1] != _git(repo, "rev-parse", f"{head}^{{tree}}"):
         raise CmemError("the parts do not add up to the change, so no part was made. This is a fault in cmem-push.")
-    there = on_origin(repo, branch)
+    there = on_origin(repo, branch, landed)
     check_parts(repo, branch, base or start, head, there)  # before any part is run
     groups, open_group = [], {"files": []}
     for at, (part, tree) in enumerate(zip(found.parts, trees)):
         open_group = {"files": list(dict.fromkeys(open_group["files"] + part["files"])), "tree": tree, "ran": last_ran}
         if at < len(trees) - 1:
-            number = len(groups) + 1
+            number = landed + len(groups) + 1
             with proof.worktree(repo, _commit(repo, tree, [start], f"cmem-push: trying part {number}")) as folder:
                 ran = proof.run_all(args, cfg, folder, judges_for(folder) if judges_for else None, only=COMMANDS,
                                     label=f"part-{number}:")
@@ -279,13 +283,13 @@ def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ra
         groups.append(open_group)
         open_group = {"files": []}
     parent, parts = start, []
-    for number, group in enumerate(groups, 1):
+    for number, group in enumerate(groups, landed + 1):
         name, old = f"{branch}-part-{number}", there.get(f"{branch}-part-{number}")
         seen = gitio.run(repo, "rev-parse", f"{old}^{{tree}}", f"{old}^") if old else None
         same = bool(seen and seen.ok and seen.out.split() == [group["tree"], parent])
         listed = "\n".join(f"- {file}" for file in group["files"])
         commit = old if same else _commit(repo, group["tree"], [parent] + ([old] if old else []),
-                                          f"{title} (part {number} of {len(groups)})\n\n{listed}")
+                                          f"{title} (part {number} of {landed + len(groups)})\n\n{listed}")
         size = gates.read(cfg, repo, parent, commit).size  # measured, because the plan's sizes are an estimate
         over = bool(paths.size_gate(size, cfg.limits.diff_bytes, cfg.limits.files))
         parts.append(Part(number, name, commit, parent, group["files"], size.bytes, size.files, over, group["ran"]))

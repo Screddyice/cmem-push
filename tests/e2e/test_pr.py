@@ -59,7 +59,7 @@ def test_a_proven_change_is_pushed_and_its_pull_request_opened(run_cli, git_repo
     code, out, err = pr(run_cli, git_repo)
     assert code == 0 and out["ok"] is True, err
     assert out["pull_request"] == {"number": 12, "url": URL, "created": True, "draft": False,
-                                   "retargeted": None}
+                                   "retargeted": None, "readied": False}
     assert pushed(git_repo) == [head]
     made = fake_gh.calls("^pr create")[0]
     assert "--base staging --head feat --title Set value.txt" in made["joined"] and "--draft" not in made["argv"]
@@ -197,3 +197,14 @@ def test_pr_needs_a_branch_of_its_own(run_cli, git_repo, fake_gh, change):
     git_repo.commit("value.txt", "3\n", "work done straight on the base branch")
     code, out, _ = pr(run_cli, git_repo, "--base", "main")
     assert code == 2 and "Make a branch" in out["error"] and fake_gh.calls("^pr (create|edit)") == []
+
+
+def test_a_key_in_a_commit_message_or_the_title_stops_the_run_before_anything_leaves(run_cli, git_repo, fake_gh, change):
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"  # built here so this file never holds a line the gate would stop
+    change()
+    code, out, err = pr(run_cli, git_repo, "--title", f"Use {key}")
+    assert code == 1 and "--title" in out["error"] and key not in json.dumps(out) + err
+    git_repo.git("commit", "-q", "--allow-empty", "-m", "More", "-m", f"Tried with {key}")
+    code, out, err = pr(run_cli, git_repo)
+    assert code == 1 and "commit message" in out["error"] and "More" in out["error"] and key not in json.dumps(out) + err
+    assert pushed(git_repo) == [] and fake_gh.calls("^pr (create|edit)") == [] and not (ledger.last("pr") or {}).get("detail", {}).get("pull_request")

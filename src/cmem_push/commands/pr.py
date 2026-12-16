@@ -15,7 +15,7 @@ import functools
 import time
 from dataclasses import dataclass
 
-from .. import CmemError, baseline, cli, config, gates, gh, gitio, modes, opening, proof, splitting, steps
+from .. import CmemError, baseline, cli, config, gates, gh, gitio, landed, modes, opening, proof, splitting, steps
 
 SIZE_STATUS = "cmem-push/size"
 
@@ -157,19 +157,22 @@ def _prove(args, target: Target, change) -> tuple[int, list, dict]:
     return (0 if found["proof"].ok else 3 if found["proof"].status == "blocked" else 1), said, found
 
 
-def _stack(args, target: Target, mode: str, change, found: dict, title: str, wording: tuple) -> tuple | None:
+def _stack(args, target: Target, mode: str, change, found: dict, title: str, wording: tuple,
+           done: list) -> tuple | None:
     """Split a change over the limit: plan it, prove each part, and (in full mode) push and open the
-    stack. Returns (what to say, the answer's "split"), or None when it could not be split at all."""
+    stack. done is the parts that landed already: the stack goes on after them, and its first part goes
+    into the base. Returns (what to say, the answer's "split"), or None when it could not be split at all."""
     cfg, repo, (what, why) = args.config, args.repo, wording
     with steps.step(args, "split"):
         plan = splitting.plan(cfg, repo, change, needs_tests=not args.no_tests_reason)
     parts = splitting.build(args, cfg, repo, change, plan, target.branch, title, found["ran"], found["judges"],
-                            base=f"origin/{target.base}")
-    if len(parts) < 2:
+                            base=f"origin/{target.base}", landed=len(done))
+    if len(parts) < 2 and not done:
         return None
-    said, shown, warned, total = [], [], [], len(parts)
-    for part in parts:
-        base = target.base if part.number == 1 else parts[part.number - 2].branch
+    said, shown, warned, total = [], [], [], parts[-1].number
+    before = f" In {target.base} already: {', '.join('#%s' % part['pull_request'] for part in done)}." if done else ""
+    for part, base in zip(parts, [target.base, *(part.branch for part in parts)]):
+        first = part is parts[0]
         entry = {"number": part.number, "branch": part.branch, "base": base, "commit": part.commit, "files": part.files,
                  "bytes": part.bytes, "count": part.count, "over": part.over, "pull_request": None}
         shown.append(entry)
@@ -181,16 +184,17 @@ def _stack(args, target: Target, mode: str, change, found: dict, title: str, wor
             continue
         listed = "\n".join(f"- {name}" for name in part.files)
         text = opening.block(
-            f"Part {part.number} of {total} of `{target.branch}`, which was over the size limit and was split.\n\n"
+            f"Part {part.number} of {total} of `{target.branch}`, which was over the size limit and was split.{before}\n\n"
             f"{what}\n\nFiles in this part:\n\n{listed}"
             + ("\n\nThis part is over the size limit on its own, so review will take it in pieces." if part.over else ""),
             why, part.ran, found["proof"] if part.number == total else None, report)
         with steps.step(args, "open"):
             entry["pull_request"] = opening.publish(repo, args.slug, part.branch, part.commit, base,
                                                     f"{title} (part {part.number} of {total})", text,
-                                                    draft=args.draft or part.number > 1)
+                                                    draft=args.draft or not first,
+                                                    ready=first and bool(done) and not args.draft)
         said.append(f"part {part.number} of {total}: {entry['pull_request']['url']} ({part.branch} into {base}"
-                    f"{opening.moved(entry['pull_request'], base)})")
+                    f"{opening.changed(entry['pull_request'], base)})")
     if mode != modes.FULL:
         said.append(f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "
                     f"with write permission would push {' and '.join(part.branch for part in parts)} and open them as "
@@ -201,7 +205,7 @@ def _stack(args, target: Target, mode: str, change, found: dict, title: str, wor
                       "split it into a stack. Review and merge the parts instead:\n\n" + "\n".join(f"- {line}" for line in said))
     args.detail["split"] = [{"branch": entry["branch"], "pull_request": entry["pull_request"]} for entry in shown]
     said += [f"warning: {warning}" for warning in warned] + [f"note: {note}" for note in plan.notes]
-    return said, {"parts": shown, "notes": plan.notes, "warnings": warned, "asked": plan.asked}
+    return said, {"parts": shown, "notes": plan.notes, "warnings": warned, "asked": plan.asked, "landed": done}
 
 
 def run(args) -> int:
@@ -220,21 +224,28 @@ def run(args) -> int:
     if not report.passed and (args.no_split or not too_big):
         why = "The change is over the size limit and --no-split was given" if too_big else "The diff gates failed"
         return _end(args, target, mode, report, 1, [f"{why}, so nothing was run, pushed or opened."])
+    log = opening.commits(args.repo, target.start, target.head)
+    opening.no_secret(log, args.title)
+    there = splitting.on_origin(args.repo, target.branch)
+    done = landed.parts(args.slug, target.branch, target.base) if there or too_big else []
+    landed.require(args.repo, target.branch, target.base, target.head, done)
+    there = splitting.on_origin(args.repo, target.branch, len(done))
+    stacked = not args.no_split and (too_big or bool(done and there))  # parts are waiting on the ones that landed
+    if stacked:
+        splitting.check_parts(args.repo, target.branch, f"origin/{target.base}", target.head, there)
     code, said, found = _prove(args, target, change)
     shown = {"ran": [one.to_dict() for one in found.get("ran", [])], "baseline": found.get("baseline"),
              "proof": found["proof"].to_dict() if found.get("proof") else None, "split": None}
     if code:
         return _end(args, target, mode, report, code, [*said, "Nothing was pushed or opened."], **shown)
-    log = opening.commits(args.repo, target.start, target.head)
     title, wording = opening.title(log, args.title), (opening.what(log, args.what), opening.why(log, args.why))
+    stack = _stack(args, target, mode, change, found, title, wording, done) if stacked else None
+    now = {part["branch"] for part in stack[1]["parts"]} if stack else set()
+    report.warnings += [f"origin still has {name} from an earlier split of {target.branch}, and this run did not use it: "
+                        "close its pull request." for name in sorted(there) if name not in now]
+    if stack:
+        return _end(args, target, mode, report, 0, said + stack[0], **{**shown, "split": stack[1]})
     if too_big:
-        stale = sorted(splitting.on_origin(args.repo, target.branch))
-        stack = _stack(args, target, mode, change, found, title, wording)
-        if stack:
-            now = {part["branch"] for part in stack[1]["parts"]}
-            report.warnings += [f"origin still has {name} from an earlier split of {target.branch}. It is not part of "
-                                "this stack: close its pull request." for name in stale if name not in now]
-            return _end(args, target, mode, report, 0, said + stack[0], **{**shown, "split": stack[1]})
         report.warnings.append("the change is over the size limit and could not be split into parts that pass on "
                                "their own, so it is one pull request. Review will take it in pieces.")
     text = opening.block(*wording, found["ran"], found["proof"], report, found["baseline"])
@@ -250,7 +261,7 @@ def run(args) -> int:
         done = opening.publish(args.repo, args.slug, target.branch, target.head, target.base, title, text,
                                draft=args.draft, retitle=bool(args.title))
     args.detail["pull_request"] = done
-    said.append(f"{'opened' if done['created'] else 'updated'} {done['url']}" + opening.moved(done, target.base)
+    said.append(f"{'opened' if done['created'] else 'updated'} {done['url']}" + opening.changed(done, target.base)
                 + (" (draft)" if done["draft"] else ""))
     if args.draft and not done["draft"]:
         said.append("--draft changed nothing: the pull request was already open and ready for review, and stays so")
