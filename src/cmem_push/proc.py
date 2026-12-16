@@ -11,7 +11,7 @@ class Result:
     code: int
     out: str
     err: str
-    missing: bool = False  # the binary could not be started (code 127)
+    missing: bool = False  # there is no such binary (code 127); one that may not be run is code 126
     timed_out: bool = False  # the timeout ran out (code 124)
 
     @property
@@ -57,10 +57,12 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
         except OSError as exc:
             if cwd is not None and not os.path.isdir(cwd):  # the folder is gone, not the binary
                 return Result(126, "", f"cannot run in {cwd}: no such directory")
+            if not isinstance(exc, FileNotFoundError):  # it is there, but it may not be run: not "missing"
+                return Result(126, "", f"cannot run {cmd if shell else cmd[0]}: {exc.strerror or exc}")
             return Result(127, "", str(exc), missing=True)
         with child:
             try:
-                child.communicate(None if input is None else input.encode(), timeout=timeout)
+                child.communicate(None if input is None else input.encode("utf-8", errors="replace"), timeout=timeout)
             except subprocess.TimeoutExpired:
                 _stop(child)
                 out, err = said()  # what it said before the timeout often says why it hung
