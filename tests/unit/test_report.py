@@ -25,3 +25,11 @@ def test_to_markdown_has_no_empty_headings_and_trims_section_bodies():
     assert Report().to_markdown() == "**Result: PASSED**\n"
     text = Report(ok=False, warnings=["slow"], sections={"Schema": "\n\ntable x differs\n\n"}).to_markdown()
     assert text == "**Result: FAILED**\n\n### Warnings\n\n- slow\n\n## Schema\n\ntable x differs\n"
+
+
+def test_a_report_with_a_blocking_item_never_reads_as_passed():
+    from cmem_push.report import Report
+    report = Report(ok=True, blocking=["a secret in the diff"])
+    assert "FAILED" in report.to_markdown() and "PASSED" not in report.to_markdown()
+    assert report.to_dict()["ok"] is False and not report.passed
+    assert Report().passed and Report().to_dict()["ok"] is True
