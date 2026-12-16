@@ -58,7 +58,7 @@ def test_all_reviews_each_open_pr_on_its_own_and_one_that_cannot_be_reviewed_sto
     run = ledger.recent_runs(1, command="review")[0]
     assert run["outcome"] == "blocked" and [pull["pr"] for pull in run["detail"]["pulls"]] == [7, 8, 10]
     assert {step["name"] for step in run["detail"]["steps"]} >= {"#7 review", "#8 review", "#11 diff"}
-    assert run["detail"]["run"]["jev_calls"] == 2, "one Run object for the whole command"
+    assert run["detail"]["jev_calls"] == 2, "one Run object for the whole command"
 
 
 def test_all_fails_when_a_pr_reviewed_in_this_run_did_not_pass_and_passes_when_there_is_nothing_to_do(run_cli, scene,

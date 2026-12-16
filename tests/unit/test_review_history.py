@@ -110,3 +110,16 @@ def test_a_disproven_finding_is_listed_with_its_whole_evidence_and_the_list_stay
     lines = history.earlier(reviewing.Run(), repo, REPO, 7, new, "diff")
     assert sum(map(len, lines)) <= history.LIST_CHARS + 60 and "finding 39" in lines[-1]
     assert lines[0] == f"({41 - len(lines) + 1} older findings are not listed)" and lines[-1].endswith("...)")
+
+
+def test_a_confirmed_finding_does_not_tell_a_model_where_its_test_is_kept(heads, fake_jev):
+    repo, old, new = heads
+    one, two = seed(old, "[blocking] a", "[blocking] b")
+    records.set_finding_outcome(one, "open", str(repo / "proofs" / "test_a.py"))
+    records.set_finding_outcome(two, "open", "unproven: no router")
+    assert [line.rpartition("[blocking] ")[2] for line in history.listed(REPO, 7, old)] == [
+        "a (open: confirmed by a failing test)", "b (open: unproven: no router)"]
+    assert history.listed(REPO, 7, new) == [] and not history.settled(REPO, 7, old) and not history.settled(REPO, 7, new)
+    records.set_finding_outcome(one, "fixed", "addressed")
+    records.set_finding_outcome(two, "dismissed", "not real")
+    assert history.settled(REPO, 7, old)

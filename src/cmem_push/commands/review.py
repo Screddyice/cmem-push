@@ -8,6 +8,7 @@ ends 3 when any could not be reviewed, else 1 when one reviewed in this run did 
 pull request whose head already has a verdict is listed and does not change how the run ends.
 """
 import dataclasses
+import os
 
 from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, steps
 
@@ -17,7 +18,8 @@ def register(subparsers):
     parser.add_argument("pr", nargs="?", help="PR number, branch or URL (default: the PR of the current branch)")
     parser.add_argument("--all", action="store_true", help="review every open pull request into the base branch")
     parser.add_argument("--force", action="store_true",
-                        help="review a head again that already has a cmem-push/review status")
+                        help="review a head again that already has a verdict (with --all: not one with an open "
+                             "blocking finding on the same change)")
     quiet = parser.add_mutually_exclusive_group()
     quiet.add_argument("--no-publish", action="store_true",
                        help="compute and record, but set no status and post no comment")
@@ -43,35 +45,32 @@ def run(args) -> int:
     quiet = "--no-publish" if args.no_publish else "" if mode == modes.FULL else \
         f"advisory mode: {actor} cannot write to {args.slug}"
     opts = pullreview.Options(publish=not quiet, force=args.force, comment=args.comment and mode != modes.FULL,
-                              mode=mode, why_quiet=quiet)
+                              mode=mode, why_quiet=quiet, every=args.all)
     models = reviewing.Run()  # one for the whole command: a model skipped for one pull request stays skipped
-    args.detail["pulls"] = []
+    started = os.environ.get("CMEM_PUSH_SCHEDULED") == "1" or os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    # What bench and policy read of this run. nothing_to_do and what the models cost are set as it ends.
+    args.detail.update(scheduled=started, dry_run=args.no_publish, nothing_to_do=False, pulls=[], diff_sizes={})
     if args.all:
         base = args.config.base
         listed = sorted(gh.pr_list(args.slug, base=base, fields="number,title,isDraft"), key=lambda pr: pr["number"])
         found = _each(args, models, opts, quiet, listed)
         found["lines"].append(_totals(found) if listed else f"no open pull request into {base}")
-        cli.emit(args, {"all": True, "base": base, **_shown(found), "run": args.detail["run"]},
+        args.detail["nothing_to_do"] = not found["blocked"] and not any(map(_worked, found["results"]))
+        cli.emit(args, {"all": True, "base": base, **_shown(found), "run": dataclasses.asdict(models)},
                  "\n".join([*found["lines"], steps.render(args)]))
         return _code(found)
     try:
         result = pullreview.review_pull(args, args.config, models, ref, opts)
     finally:  # what the run learned about its models is kept even when the review could not finish
-        args.detail["run"] = dataclasses.asdict(models)
-    args.detail["pulls"].append(_kept(args, result))
+        _models(args, models)
+    args.detail["nothing_to_do"] = not _worked(result)
     data, lines, code = result.to_dict(), [_text(args, result, quiet)], result.exit_code
     if result.split:  # the parts of the stack are reviewed instead, each on its own
         parts = _each(args, models, opts, quiet, [{"number": number} for number in result.split], seen={result.number})
         data["parts"], code = _shown(parts), _code(parts)
         lines += [*parts["lines"], _totals(parts)]
-    cli.emit(args, {**data, "run": args.detail["run"]}, "\n".join([*lines, steps.render(args)]))
+    cli.emit(args, {**data, "run": dataclasses.asdict(models)}, "\n".join([*lines, steps.render(args)]))
     return code
-
-
-def _kept(args, result) -> dict:
-    """What the run row keeps of one pull request. "pieces" is what a later head may keep: see pullreview."""
-    return {"repo": args.slug, "pr": result.number, "sha": result.sha, "outcome": result.outcome, "score": result.score,
-            "carried_from": result.carried_from, "pieces": result.piece_passes, "records": result.records}
 
 
 def _each(args, models, opts, quiet, listed, seen=()) -> dict:
@@ -98,18 +97,31 @@ def _each(args, models, opts, quiet, listed, seen=()) -> dict:
                 continue
             results.append(one)
             lines.append(_text(args, one, quiet))
-            args.detail["pulls"].append(_kept(args, one))
             queue[:0] = [{"number": part} for part in one.split]  # a draft part is still reviewed: it was named
     finally:
-        args.detail["run"] = dataclasses.asdict(models)
+        _models(args, models)
     lines += [f"PR #{entry['pr']}: skipped ({entry['why']})" for entry in skipped]
     lines += [f"PR #{entry['pr']}: could not be reviewed: {entry['error']}" for entry in blocked]
     return {"results": results, "skipped": skipped, "blocked": blocked, "lines": lines}
 
 
+def _models(args, models) -> None:
+    """Put the run's facts about its models in the ledger detail, and the size of the diff when there was one."""
+    args.detail.update(dataclasses.asdict(models))
+    sizes = list(args.detail["diff_sizes"].values())
+    args.detail.pop("diff_bytes", None)
+    if len(sizes) == 1:  # with several pull requests a timeout could not be put down to one size
+        args.detail["diff_bytes"] = sizes[0]
+
+
+def _worked(one) -> bool:
+    """Was there something to do for this pull request: a review, a split, or a verdict still to be posted?"""
+    return one.published or not (one.already or one.repeat_of)
+
+
 def _fresh(found) -> list:
-    """The pull requests that got their verdict in this run: not one that had a status, not one that was split."""
-    return [one for one in found["results"] if not one.already and not one.split]
+    """The pull requests that got their verdict in this run: not one that had it before, not one that was split."""
+    return [one for one in found["results"] if not (one.already or one.repeat_of or one.split)]
 
 
 def _code(found) -> int:
@@ -123,7 +135,9 @@ def _shown(found) -> dict:
 def _totals(found) -> str:
     fresh, results = _fresh(found), found["results"]
     had, split = sum(one.already for one in results), sum(bool(one.split) for one in results)
-    return (f"{len(fresh)} reviewed, {had} already had a status, " + (f"{split} split into a stack, " if split else "")
+    again = sum(bool(one.repeat_of) for one in results)
+    return (f"{len(fresh)} reviewed, {had} already had a status, "
+            + (f"{again} not asked about again, " if again else "") + (f"{split} split into a stack, " if split else "")
             + f"{len(found['skipped'])} skipped, {len(found['blocked'])} could not be reviewed")
 
 

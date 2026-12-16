@@ -8,6 +8,8 @@ the finding fixed in the ledger; anything else leaves it open. The lines that co
 finding with its outcome, go to the next reviewer as already raised and to the scorer as what was
 done about earlier findings.
 """
+import os
+
 from . import gitio, jev, paths, records
 from .secrets import has_secret
 
@@ -43,9 +45,14 @@ def earlier(run, repo, slug, number, sha, diff) -> list[str]:
                 sure = jev.probability(answers.get(f"f{finding['id']}"))
                 if sure is not None and sure >= FIXED_AT:
                     records.set_finding_outcome(finding["id"], "fixed", f"addressed by {sha[:12]} (JEV {sure:.2f})")
+    return listed(slug, number)
+
+
+def listed(slug, number, sha=None) -> list[str]:
+    """One line per finding in the ledger, of every head or of one: what it is and what became of it."""
     lines = [f"head {row['sha'][:7]}, round {row['round']}, {row['reviewer']}: [{f['severity']}] {_short(f['text'])} "
-             f"({f['outcome']}{': ' + _short(f['note']) if f['note'] else ''})"
-             for row in records.reviews(slug, number) for f in row["findings"]]
+             f"({f['outcome']}{_note(f)})"
+             for row in records.reviews(slug, number) if sha in (None, row["sha"]) for f in row["findings"]]
     kept, size = [], 0
     for line in reversed(lines[-LISTED:]):
         size += len(line)
@@ -54,6 +61,19 @@ def earlier(run, repo, slug, number, sha, diff) -> list[str]:
         kept.insert(0, line)
     older = len(lines) - len(kept)
     return ([f"({older} older finding{' is' if older == 1 else 's are'} not listed)"] if older else []) + kept
+
+
+def settled(slug, number, sha) -> bool:
+    """Were there blocking findings on this head, and has each been fixed or dismissed since?"""
+    found = [f["outcome"] for row in records.reviews(slug, number) if row["sha"] == sha for f in row["findings"]
+             if f["severity"] == "blocking"]
+    return bool(found) and "open" not in found
+
+
+def _note(finding) -> str:
+    """What became of the finding. A confirmed one's note is where its test is kept, which is nobody else's business."""
+    kept = finding["outcome"] == "open" and os.path.isabs(finding["note"])
+    return f": {'confirmed by a failing test' if kept else _short(finding['note'])}" if finding["note"] else ""
 
 
 def _short(text) -> str:

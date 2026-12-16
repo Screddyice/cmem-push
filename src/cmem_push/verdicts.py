@@ -28,6 +28,13 @@ def read_hash(description) -> str | None:
     return found[1] if found else None
 
 
+def blocked(status) -> bool:
+    """Did this cmem-push/review status end in a blocking finding? describe() puts those words first, and a
+    pull request out of heads is parked with the words "none passed"."""
+    said = str(status["description"] or "")
+    return status["state"] != "success" and ("blocking finding" in said or parking.was(said) and "none passed" in said)
+
+
 @dataclass
 class Result:
     number: int
@@ -44,6 +51,8 @@ class Result:
     mode: str = "full"
     published: bool = False
     already: bool = False       # this head had a status, so nothing was reviewed
+    repeat_of: str = ""         # the head whose verdict is told again here, so nothing was reviewed
+    again: dict = field(default_factory=dict)  # what remembered.py kept of that verdict
     carried_from: str = ""      # the earlier head whose pass was carried to this one, so nothing was reviewed
     parked: str = ""            # why the pull request is parked now; "" when it is not
     split: list = field(default_factory=list)    # the stack `pr --split` made of it: pull request numbers
@@ -60,7 +69,7 @@ class Result:
 
     @property
     def score(self) -> float | None:
-        return self.rounds[-1].score if self.rounds else None
+        return self.rounds[-1].score if self.rounds else self.again.get("score")
 
     @property
     def exit_code(self) -> int:
@@ -83,7 +92,7 @@ class Result:
         return {"pr": self.number, "url": self.url, "sha": self.sha, "title": self.title, "base": self.base,
                 "outcome": self.outcome, "reason": self.reason, "score": self.score, "threshold": self.threshold,
                 "routed_by": self.routed_by, "diff_hash": self.diff_hash, "mode": self.mode,
-                "published": self.published, "already": self.already, "carried_from": self.carried_from,
+                "published": self.published, "already": self.already, "carried_from": self.carried_from, "repeat_of": self.repeat_of,
                 "parked": self.parked, "heads": self.heads, "split": self.split,
                 "rounds": rounds, "findings": [item.to_dict() for item in self.items],
                 "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces, "reused": self.reused,
@@ -155,7 +164,7 @@ def markdown(result: Result, run) -> str:
         lines += ["", "### Earlier findings", "", *(f"- {line}" for line in result.earlier)]
     if result.parked:
         lines += parking.section(result)
-    if result.carried_from:  # nothing was reviewed, so there is nothing a review used
+    if result.carried_from or result.repeat_of:  # nothing was reviewed, so there is nothing a review used
         lines += ["", *(f"- {note}" for note in [*result.notes, *run.notes]), f"- Diff:{result.diff_hash}."]
         return ("\n".join(lines) + "\n").replace(str(Path.home()), "~")
     lines += ["", "### What the review used", ""]

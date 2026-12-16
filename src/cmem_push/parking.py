@@ -10,8 +10,11 @@ heads were reviewed and none passed. The failure status and the one comment are 
 section() is the part of that comment that says what is open and what was tried. Removing the label,
 or pushing a new commit, puts the pull request back in the queue, and the count of heads starts again.
 """
+import re
+
 from . import gh, records
 
+_OPEN = re.compile(r"\(open(?:: .*)?\)$", re.S)  # how history.listed ends the line of a finding that is still open
 LABEL = "parked"
 PREFIX = "parked: "
 ABOUT = "cmem-push: out of review tries. Remove this label or push a commit to put it back in the queue."
@@ -68,17 +71,19 @@ def section(result) -> list[str]:
     still = [f"- {item.label()} (finding {item.id}"
              + (", confirmed by a failing test" if item.state == "confirmed" else "") + ")"
              for item in items if item.blocks]
-    still += [f"- {line}" for line in result.earlier if "[blocking]" in line and line.rstrip().endswith("(open)")]
+    still += [f"- {line}" for line in result.earlier if "[blocking]" in line and _OPEN.search(line)]
     names = list(dict.fromkeys(name for current in result.rounds for name in current.reviewers))
     scores = [current.score for current in result.rounds if current.score is not None]
     count = {state: sum(item.state == state for item in items) for state in ("confirmed", "disputed", "unproven")}
     rounds = len(result.rounds)
+    tried = [f"- Heads reviewed: {', '.join(head[:7] for head in result.heads)}.",
+             f"- This head: {rounds} round{'' if rounds == 1 else 's'} ({', '.join(names)})"
+             + (f", lowest score {min(scores):.2f}" if scores else "")
+             + f". Proofs: {count['confirmed']} confirmed, {count['disputed']} disputed, {count['unproven']} not made."]
+    if result.repeat_of:
+        tried = [f"- Nobody was asked again: this same change was reviewed on head {result.repeat_of[:7]}."]
     return ["", "### Parked", "",
             f"{result.parked[:1].upper()}{result.parked[1:]}. This pull request is out of the review queue: remove the "
             f"label `{LABEL}` or push a new commit to put it back.", "", "Still open:", "",
             *(still or ["- No blocking finding is open: the merge score did not reach the threshold."]), "",
-            "What was tried:", "",
-            f"- Heads reviewed: {', '.join(head[:7] for head in result.heads)}.",
-            f"- This head: {rounds} round{'' if rounds == 1 else 's'} ({', '.join(names)})"
-            + (f", lowest score {min(scores):.2f}" if scores else "")
-            + f". Proofs: {count['confirmed']} confirmed, {count['disputed']} disputed, {count['unproven']} not made."]
+            "What was tried:", "", *tried]
