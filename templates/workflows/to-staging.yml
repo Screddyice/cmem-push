@@ -46,13 +46,20 @@ jobs:
       - name: Restore the ledger
         id: ledger
         uses: actions/cache/restore@v4
-        continue-on-error: true  # a cache that cannot be read never stops the run; the next step says so
+        continue-on-error: true  # a miss goes on; an error is stopped by the next step
         with:
           path: ${{ runner.temp }}/cmem-push
           key: cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: cmem-push-ledger-
+      - name: Stop when the ledger could not be restored
+        if: steps.ledger.outcome == 'failure'
+        run: |
+          note="restoring the ledger failed (not a plain miss), so nothing ran: a run without the earlier ledger could miss an incident or an unfinished deploy, and its empty ledger would replace the good one. Run the workflow again"
+          echo "::error title=cmem-push ledger::$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Say when the ledger started empty
-        if: steps.ledger.outputs.cache-matched-key == ''
+        if: steps.ledger.outcome == 'success' && steps.ledger.outputs.cache-matched-key == ''
         run: |
           note="the ledger started empty: no earlier run's ledger was restored, so this run cannot see an earlier failed deploy or an incident it has no status for"
           echo "::warning title=cmem-push ledger::$note"
@@ -68,7 +75,8 @@ jobs:
           CMEM_PUSH_HOME: ${{ runner.temp }}/cmem-push
         run: python -P -m cmem_push stage
       - name: Save the ledger
-        if: always()  # a failed run is what the next one most needs to know about
+        # a failed run is what the next one most needs to know about; a failed restore saves nothing
+        if: always() && steps.ledger.outcome == 'success'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:

@@ -134,20 +134,28 @@ LEDGER_KEY = "cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}"
 def test_the_ledger_is_kept_between_runs_in_the_actions_cache(folder, name):
     """stage and promote read earlier runs (an incident, an unfinished deploy), so the ledger is restored
     first and saved last, also after a failure. Both workflows share one key prefix: promote reads what
-    stage recorded."""
+    stage recorded. A plain miss (the first run, an evicted cache) is said and the run goes on. A restore
+    that errored stops the job before the command runs and saves nothing: an empty ledger saved under a
+    newer key would be the one every later run restores, and the incident in the older one would be lost."""
     text = (folder / name).read_text(encoding="utf-8")
     steps = re.findall(r"^      - (?:name: (.+)|uses: (\S+))$", text, re.M)
     order = [named or used for named, used in steps]
-    restore, empty, save = "Restore the ledger", "Say when the ledger started empty", "Save the ledger"
+    restore, stop, empty, save = ("Restore the ledger", "Stop when the ledger could not be restored",
+                                  "Say when the ledger started empty", "Save the ledger")
     command = next(step for step in order if step.startswith(("Land ready", "Promote staging")))
-    assert order.index(restore) < order.index(empty) < order.index(command) < order.index(save) == len(order) - 1
+    assert (order.index(restore) < order.index(stop) < order.index(empty) < order.index(command)
+            < order.index(save) == len(order) - 1)
     got = _step(text, restore)
     assert "uses: actions/cache/restore@v4" in got and "id: ledger" in got and "continue-on-error: true" in got
     assert f"path: {HOME}" in got and f"key: {LEDGER_KEY}" in got and "restore-keys: cmem-push-ledger-" in got
+    halted = _step(text, stop)
+    assert "if: steps.ledger.outcome == 'failure'" in halted and "::error" in halted and "exit 1" in halted
     said = _step(text, empty)
-    assert "if: steps.ledger.outputs.cache-matched-key == ''" in said, "a failed restore is an empty one too"
+    assert "if: steps.ledger.outcome == 'success' && steps.ledger.outputs.cache-matched-key == ''" in said
     assert "::warning" in said and "started empty" in said and "GITHUB_STEP_SUMMARY" in said
+    assert "if:" not in _step(text, command), "the command runs only when every step before it passed"
     kept = _step(text, save)
-    assert "uses: actions/cache/save@v4" in kept and "if: always()" in kept and "continue-on-error: true" in kept
+    assert "uses: actions/cache/save@v4" in kept and "continue-on-error: true" in kept
+    assert "if: always() && steps.ledger.outcome == 'success'" in kept, "a failed restore saves no empty ledger"
     assert f"path: {HOME}" in kept and f"key: {LEDGER_KEY}" in kept
     assert f"CMEM_PUSH_HOME: {HOME}" in _step(text, command), "the folder saved is the one the command wrote"

@@ -1724,10 +1724,13 @@ model.
 The ledger survives between runs. Each run restores the newest saved ledger from the Actions cache
 before it starts and saves its own at the end, also when the run failed, so `promote` sees an
 unfinished deploy or an incident an earlier `stage` or `promote` run recorded. Both workflows share
-the `cmem-push-ledger-` cache key prefix. A ledger that cannot be restored (the first run, a cache
-GitHub evicted after 7 days unused, or a cache that fails to load) does not stop the run: the run
-warns that the ledger started empty, in its log and its summary, so nobody reads its result as "no
-earlier failures". Two runs that overlap each save their own copy and the newer one wins.
+the `cmem-push-ledger-` cache key prefix. When no saved ledger is found (the first run, or a cache
+GitHub evicted after 7 days unused) the run goes on and warns that the ledger started empty, in its
+log and its summary, so nobody reads its result as "no earlier failures". When the restore step
+itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
+earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
+every later run restores. Run the workflow again. Two runs that overlap each save their own copy and
+the newer one wins.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
