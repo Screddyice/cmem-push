@@ -1,7 +1,7 @@
 """End to end: a pass moves to a new head only with the same change and a trusted status."""
 import json
 
-from cmem_push import ledger, records
+from cmem_push import carrying, cli, ledger, records
 from fakes.model_fakes import APPROVE, fake_jev, fake_jury  # noqa: F401
 from fakes.review_fakes import scene  # noqa: F401
 
@@ -110,3 +110,51 @@ def test_an_ordinary_push_that_leaves_the_change_as_it_was_carries_the_pass_on_a
     new = scene.at()
     code, data, err = review(run_cli, scene)
     assert (code, data["sha"], data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, new, old, 1), err
+
+
+def test_a_blocked_change_is_still_blocked_twelve_ordinary_pushes_later_on_a_machine_with_no_ledger(
+        run_cli, scene, fake_jury, fake_jev, monkeypatch, sandbox):
+    old, _, digest = passed(run_cli, scene, fake_jury, fake_jev)
+    had(scene, old, {"state": "failure", "description": f"failed: 1 blocking finding in round 1 diff:{digest}"})
+    monkeypatch.setenv("CMEM_PUSH_HOME", str(sandbox / "fresh"))
+    for n in range(12):
+        scene.repo.git("commit", "-q", "--allow-empty", "-m", f"run the checks again {n}")
+        new = scene.at()
+    code, data, err = review(run_cli, scene)
+    assert (code, data["sha"], data["outcome"], data["repeat_of"]) == (1, new, "fail", old), err
+    assert len(fake_jury.calls("ask_peer")) == 1, "the same change gets no fresh chance to pass"
+
+
+def test_a_block_only_github_can_list_is_not_lost_when_the_list_cannot_be_read(run_cli, scene, fake_jury, fake_jev,
+                                                                              monkeypatch, sandbox):
+    """Another machine's block on a head a force push replaced: with the list unread, nothing else points at it."""
+    old, _, digest = passed(run_cli, scene, fake_jury, fake_jev)
+    blocked = {"state": "failure", "description": f"failed: 1 blocking finding in round 1 diff:{digest}"}
+    new = reworded(scene, old, blocked)
+    monkeypatch.setenv("CMEM_PUSH_HOME", str(sandbox / "fresh"))
+    listed = r"(?s)^api graphql .*timelineItems"
+    scene.gh.rule(listed, {"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": [
+        {"beforeCommit": {"oid": old}}]}}}}}, first=True)
+    scene.gh.rule(listed, stderr="HTTP 502", code=1, times=1, first=True)
+    posted = len(scene.statuses())
+    code, data, err = review(run_cli, scene)
+    assert code == 3 and "HTTP 502" in data["error"] and len(scene.statuses()) == posted, err
+    code, data, err = review(run_cli, scene)
+    assert (code, data["sha"], data["outcome"], data["repeat_of"]) == (1, new, "fail", old), err
+    assert len(fake_jury.calls("ask_peer")) == 1
+
+
+def test_no_more_commits_below_the_head_are_read_than_the_report_says(scene, fake_jury, fake_jev, monkeypatch, capsys):
+    monkeypatch.setattr(carrying, "HEADS", 3)
+    scene.head()
+    for n in range(8):
+        scene.repo.git("commit", "-q", "--allow-empty", "-m", f"again {n}")
+    new = scene.at()
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.93}})
+    cli.main(["review", "7", "--repo", str(scene.repo.path), "--json"])  # in this process, where HEADS is 3
+    data = json.loads(capsys.readouterr().out)
+    read = {call["argv"][1].split("/")[4] for call in scene.gh.calls(r"^api repos/acme/widget/commits/[0-9a-f]{40}/statuses")}
+    assert read - {new} == set(scene.repo.git("rev-list", "--max-count=3", f"{new}~1").split())
+    assert "only the 3 commits right below this head were checked for an earlier verdict, not any below those" in \
+        data["run"]["notes"]

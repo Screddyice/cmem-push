@@ -301,7 +301,8 @@ code.
   blocking finding, the label `parked` taken off, or `review <pr> --force` (also when the fix landed
   in the base branch). `--all --force` asks again about everything but these.
 - A verdict is asked for once (`src/cmem_push/remembered.py`). The run row keeps each verdict before
-  anything is posted. A later run on this machine that finds no status on the same head tells that
+  anything is posted, and this repo's last 10,000 runs are looked through, however many runs other
+  repos had. A later run on this machine that finds no status on the same head tells that
   verdict again and asks no reviewer and no scorer: an hourly run in advisory mode or with
   `--no-publish` costs one review per head, and a verdict that could not be posted is posted by the
   next run. A pass under today's `review.threshold` (held against the same number `review` compares,
@@ -353,8 +354,9 @@ code.
   tree of the PR's branch (also when another work tree has that branch checked out), sets a
   failure status on the big PR that names the stack, and reviews each part right away, drafts
   included. The run ends with what the parts got. When there is no stack (this build has no `pr`
-  command, the split failed, a local branch of that name is at another commit, a branch name git
-  would read as an option), the report says why in plain words and the PR is reviewed here.
+  command, the split failed, a local branch of that name is at another commit, also when it moved
+  while the review ran, a branch name git would read as an option), the report says why in plain
+  words and the PR is reviewed here.
 - A contributor's PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer
   answered on whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
   row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
@@ -371,7 +373,9 @@ code.
   another place in the same file also count as the same change; `--force` reviews them. The
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
-  push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
+  push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger: up to 100 of each of
+  the first two, with a note in the report when there are more, and all of the ledger's. A list or
+  a status that cannot be read there is exit 3, since it may hold the one that blocked the change. The newest verdict
   on the same change (by when its status was set) counts, so a later failure is never passed over
   for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
