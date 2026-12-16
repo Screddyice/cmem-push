@@ -180,3 +180,13 @@ def test_the_two_scheduled_workflows_never_run_at_once_so_neither_loses_the_othe
         assert f"  group: {LEDGER_GROUP}" in block.splitlines(), f"{name} must share the ledger's group"
         assert "  cancel-in-progress: false" in block.splitlines(), f"{name} must wait, never cancel"
     assert len(set(blocks.values())) == 1, blocks
+
+
+def test_this_repo_runs_its_ci_on_github_hosted_runners_and_has_no_self_hosted_pipeline():
+    """The owner's decision for this repo (AGENTS.md): GitHub's own runners, no Crow pipeline."""
+    workflows = sorted(OURS.glob("*.yml"))
+    labels = [line.split(":", 1)[1].strip() for path in workflows
+              for line in path.read_text(encoding="utf-8").splitlines() if line.strip().startswith("runs-on:")]
+    assert len(labels) >= len(workflows) >= 3
+    assert all(re.fullmatch(r"ubuntu-[a-z0-9.]+", label) for label in labels), labels
+    assert not (assets.ROOT / ".woodpecker.yaml").exists() and not (assets.ROOT / ".woodpecker").exists()
