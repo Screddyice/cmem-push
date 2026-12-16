@@ -37,7 +37,7 @@ def test_base_is_the_default_branch_without_origin_staging(git_repo):
     assert config.load(git_repo.path).base == "trunk"
 
 
-def test_base_without_origin_head_falls_back_to_production(git_repo):
+def test_base_without_origin_head_falls_back_to_the_production_branch(git_repo):
     git_repo.git("push", "-q", "origin", "--delete", "staging")
     git_repo.git("remote", "set-head", "origin", "--delete")
     assert config.load(git_repo.path).base == "main"
@@ -163,12 +163,13 @@ def test_the_channel_is_the_one_the_code_is_installed_under(sandbox):
     installed = sandbox / ".cmem-push" / "channels" / "production" / "src"
     shutil.copytree(Path(config.__file__).parent, installed / "cmem_push")
     code = "from cmem_push import config, ledger; print(config.channel()); print(ledger.path())"
-    done = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(installed)},
+    clean = {name: value for name, value in os.environ.items() if name != "CMEM_PUSH_CHANNEL"}  # the fixture cleared it; say so here
+    done = subprocess.run([sys.executable, "-c", code], env={**clean, "PYTHONPATH": str(installed)},
                           capture_output=True, text=True, timeout=30)
     assert done.stdout.split() == ["production", str(sandbox / ".cmem-push" / "production" / "ledger.db")], done.stderr
     shutil.move(str(sandbox / ".cmem-push" / "channels" / "production"), str(sandbox / ".cmem-push" / "channels" / "prod"))
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
-                          env={**os.environ, "PYTHONPATH": str(sandbox / ".cmem-push" / "channels" / "prod" / "src")})
+                          env={**clean, "PYTHONPATH": str(sandbox / ".cmem-push" / "channels" / "prod" / "src")})
     assert done.returncode != 0 and "unknown channel 'prod'" in done.stderr
 
 
