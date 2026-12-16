@@ -19,8 +19,8 @@ def args():
 @pytest.fixture
 def made(git_repo, sandbox):
     """made(files, test, ...) -> (cfg, change, plan) for a branch feat, one file to a part."""
-    def make(files=THREE, test="true", seed=None, removed=(), **commands):
-        settings = {"limits": {"diff_bytes": 500}, "commands": {"test": test, "lint": "", "e2e": "", **commands}}
+    def make(files=THREE, test="true", seed=None, removed=(), limit=500, **commands):
+        settings = {"limits": {"diff_bytes": limit}, "commands": {"test": test, "lint": "", "e2e": "", **commands}}
         (git_repo.path / config.FILE).write_text(json.dumps(settings))
         for name, content in {"check.sh": CHECK, **(seed or {})}.items():
             base = git_repo.commit(name, content, "base")
@@ -163,3 +163,43 @@ def test_commits_made_by_hand_on_a_part_branch_are_never_dropped(args, git_repo,
     again = build(args, git_repo, _same(git_repo))
     assert git_repo.git("show", f"{again[1].commit}:src/beta.py").startswith("x = 2"), "the fix is in the stack now"
     git_repo.git("merge-base", "--is-ancestor", fix, again[1].commit)
+
+
+def test_each_part_holds_the_readme_as_it_reads_after_that_part(args, git_repo, made):
+    after = "# widget\n\n## Alpha\n\nalpha sorts.\n\n## Beta\n\nbeta prints.\n\n## Gamma\n\ngamma stops.\n"
+    found = made({**THREE, "README.md": after}, test="sh check.sh", limit=800)  # alpha does not pass without beta
+    parts = build(args, git_repo, found)
+    assert [p.files for p in parts] == [["README.md", "src/alpha.py", "src/beta.py"], ["README.md", "src/gamma.py"]]
+    first = git_repo.git("show", f"{parts[0].commit}:README.md")
+    assert "alpha sorts" in first and "beta prints" in first and "gamma" not in first, "a joined part has both parts' words"
+    assert git_repo.git("rev-parse", parts[1].commit + "^{tree}") == git_repo.git("rev-parse", "feat^{tree}")
+    shown = git_repo.git("diff", "--unified=3", parts[0].commit, parts[1].commit)
+    assert parts[1].count == 2 and parts[1].bytes == len(shown) + 1, "the size is measured, not estimated"
+    assert git_repo.git("status", "--porcelain") == "?? .cmem-push.json"
+
+
+def on_origin(git_repo, parts):
+    git_repo.git("push", "-q", "origin", *(f"{part.commit}:refs/heads/{part.branch}" for part in parts))
+
+
+def test_a_part_that_was_brought_up_to_date_with_the_base_is_never_built_behind_it(args, git_repo, made):
+    """Someone pressed "Update branch" on a part, so it holds a base commit the change does not. A new
+    commit on top of it without that commit's files would take them out of the base when it is merged."""
+    on_origin(git_repo, build(args, git_repo, made()))
+    git_repo.git("checkout", "-q", "main")
+    git_repo.commit("other.txt", "landed meanwhile\n", "Someone else's change")
+    git_repo.git("push", "-q", "origin", "main")
+    git_repo.git("fetch", "-q", "origin")
+    second = git_repo.git("ls-remote", "origin", "refs/heads/feat-part-2").split()[0]
+    git_repo.git("checkout", "-q", "--detach", second)
+    git_repo.git("merge", "-q", "-m", "Merge branch 'main' into feat-part-2", "origin/main")
+    git_repo.git("push", "-q", "origin", "HEAD:refs/heads/feat-part-2")
+    git_repo.git("checkout", "-q", "feat")
+    with pytest.raises(Exception) as stopped:
+        build(args, git_repo, _same(git_repo), base="origin/main")
+    assert stopped.value.exit_code == 3 and "feat-part-2" in str(stopped.value)
+    assert "git merge origin/main" in str(stopped.value), "the next step is named"
+    git_repo.git("merge", "-q", "-m", "Merge main", "origin/main")
+    again = build(args, git_repo, _same(git_repo), base="origin/main")
+    assert all("other.txt" in tree(git_repo, part.commit) for part in again), "and a base commit is not one made by hand"
+    assert again[0].parent == git_repo.git("rev-parse", "origin/main")

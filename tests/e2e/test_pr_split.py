@@ -16,16 +16,16 @@ echo "ran $count test files"
 exit $status
 """
 BODY = "# a line of shell that does nothing\n" * 10
-STACK = {"README.md": "# widget\n\nNow with alpha and beta.\n",
+STACK = {"README.md": "# widget\n\nalpha does nothing.\n\nbeta does nothing either.\n",
          "src/alpha.sh": BODY, "tests/test_alpha.sh": "test -e src/alpha.sh\n",
          "src/beta.sh": BODY, "tests/test_beta.sh": "test -e src/beta.sh\n"}
 
 
 @pytest.fixture
 def change(git_repo, fake_gh, fake_router):
-    """A base with a test runner and a 900 byte limit, and a branch feat well over it."""
+    """A base with a test runner and a 1,000 byte limit, and a branch feat well over it."""
     def make(files=STACK, permission="write", prs=(), seed=None, **commands):
-        settings = {"commands": {"test": "sh run-tests.sh", "lint": "", "e2e": "", **commands}, "limits": {"diff_bytes": 900}}
+        settings = {"commands": {"test": "sh run-tests.sh", "lint": "", "e2e": "", **commands}, "limits": {"diff_bytes": 1000}}
         for name, content in {".cmem-push.json": json.dumps(settings), "run-tests.sh": RUNNER, **(seed or {})}.items():
             git_repo.commit(name, content, "base")
         git_repo.git("push", "-q", "origin", "main", "main:staging")
@@ -59,8 +59,8 @@ def test_a_change_over_the_limit_becomes_a_stack_of_proven_pull_requests(run_cli
     parts = out["split"]["parts"]
     assert [(p["branch"], p["base"], p["files"]) for p in parts] == [
         ("feat-part-1", "staging", ["README.md", "src/alpha.sh", "tests/test_alpha.sh"]),
-        ("feat-part-2", "feat-part-1", ["src/beta.sh", "tests/test_beta.sh"])]
-    assert [p["pull_request"]["url"] for p in parts] == URLS and all(p["bytes"] <= 900 for p in parts)
+        ("feat-part-2", "feat-part-1", ["README.md", "src/beta.sh", "tests/test_beta.sh"])]
+    assert [p["pull_request"]["url"] for p in parts] == URLS and all(p["bytes"] <= 1000 for p in parts)
     assert [tip(git_repo, p["branch"]) for p in parts] == [p["commit"] for p in parts] and tip(git_repo, "feat") is None
     assert git_repo.git("rev-parse", parts[1]["commit"] + "^{tree}") == git_repo.git("rev-parse", "feat^{tree}")
     one, two = fake_gh.calls("^pr create")
@@ -101,7 +101,7 @@ def test_a_reason_for_no_tests_and_the_baseline_both_reach_every_part(run_cli, g
     change({name: content for name, content in STACK.items() if not name.startswith("tests/")},
            seed={"tests/test_old.sh": "false\n"}, baseline=True, failures=r"^FAILED (\S+)")
     code, out, err = pr(run_cli, git_repo, "--no-tests-reason", "shell snippets nobody runs")
-    assert code == 0 and [p["files"] for p in out["split"]["parts"]] == [["README.md", "src/alpha.sh"], ["src/beta.sh"]], err
+    assert code == 0 and [p["files"] for p in out["split"]["parts"]] == [["README.md", "src/alpha.sh"], ["README.md", "src/beta.sh"]], err
     assert "1 failure is also on the base" in fake_gh.calls("^pr create")[0]["stdin"], "part 1 was judged against the baseline too"
 
 
@@ -143,3 +143,10 @@ def test_running_again_updates_the_parts_and_tells_the_pull_request_that_was_spl
     git_repo.git("fetch", "-q", "origin", "refs/heads/feat-part-2")
     git_repo.git("merge-base", "--is-ancestor", first, "FETCH_HEAD")  # the old tip is still in the branch: no forced push
     assert "feat-part-7" in err and any("feat-part-7" in warning for warning in out["gates"]["warnings"])
+
+
+def test_a_part_that_fails_a_gate_of_its_own_is_named(run_cli, git_repo, fake_gh, change):
+    change({**STACK, "README.md": "# widget\n\nNow with alpha and beta, at last.\n"})  # one sentence for two parts
+    code, out, err = pr(run_cli, git_repo)
+    assert code == 0 and list(out["split"]["parts"][0]["gates"]) == ["readme"] and out["split"]["parts"][1]["gates"] == {}
+    assert len(out["split"]["warnings"]) == 1 and "warning: part 1 fails a diff gate of its own" in err and "gates.readme" in err

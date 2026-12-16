@@ -58,7 +58,9 @@ def test_a_proven_change_is_pushed_and_its_pull_request_opened(run_cli, git_repo
     head = change()
     code, out, err = pr(run_cli, git_repo)
     assert code == 0 and out["ok"] is True, err
-    assert out["pull_request"] == {"number": 12, "url": URL, "created": True, "draft": False} and pushed(git_repo) == [head]
+    assert out["pull_request"] == {"number": 12, "url": URL, "created": True, "draft": False,
+                                   "retargeted": None}
+    assert pushed(git_repo) == [head]
     made = fake_gh.calls("^pr create")[0]
     assert "--base staging --head feat --title Set value.txt" in made["joined"] and "--draft" not in made["argv"]
     for said in ("## What changes", "The value was wrong.", "`sh run-tests.sh` passed", "ran 1 test files",
@@ -71,7 +73,7 @@ def test_a_proven_change_is_pushed_and_its_pull_request_opened(run_cli, git_repo
     assert URL in err and "test:" in err and "total" in err
     row = ledger.last("pr")
     assert row["outcome"] == "ok" and row["sha"] == head and row["branch"] == "feat"
-    assert row["detail"]["pull_request"]["number"] == 12
+    assert row["detail"]["pull_request"]["number"] == 12 and row["detail"]["diff_bytes"] > 100
 
 
 def test_a_file_that_was_never_committed_cannot_make_the_tests_pass(run_cli, git_repo, fake_gh, change):
@@ -131,6 +133,16 @@ def test_an_open_pull_request_is_updated_and_keeps_what_a_person_wrote(run_cli, 
     assert fake_gh.calls("^pr create") == []
     pr(run_cli, git_repo, "--title", "fix: the value")
     assert "--title fix: the value" in fake_gh.calls("^pr edit 7")[1]["joined"], "a title you give replaces the old one"
+
+
+def test_an_open_pull_request_into_another_branch_is_moved_to_the_base_you_name(run_cli, git_repo, fake_gh, change):
+    mine = {"number": 7, "headRefName": "feat", "baseRefName": "main", "body": "", "isDraft": False,
+            "url": "https://github.com/acme/widget/pull/7", "author": {"login": "octo"}}
+    change(prs=[mine])
+    code, out, err = pr(run_cli, git_repo, "--base", "staging", "--draft")
+    assert code == 0 and out["pull_request"]["retargeted"] == "main" and out["pr"] == 7, err
+    assert "--base staging" in fake_gh.calls("^pr edit 7")[0]["joined"] and fake_gh.calls("^pr create") == []
+    assert "moved from main to staging" in err and "--draft changed nothing" in err
 
 
 def test_draft_and_the_words_you_give_go_into_the_pull_request(run_cli, git_repo, fake_gh, change):

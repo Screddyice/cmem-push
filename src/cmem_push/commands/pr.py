@@ -163,18 +163,22 @@ def _stack(args, target: Target, mode: str, change, found: dict, title: str, wor
     cfg, repo, (what, why) = args.config, args.repo, wording
     with steps.step(args, "split"):
         plan = splitting.plan(cfg, repo, change, needs_tests=not args.no_tests_reason)
-    parts = splitting.build(args, cfg, repo, change, plan, target.branch, title, found["ran"], found["judges"])
+    parts = splitting.build(args, cfg, repo, change, plan, target.branch, title, found["ran"], found["judges"],
+                            base=f"origin/{target.base}")
     if len(parts) < 2:
         return None
-    said, shown, total = [], [], len(parts)
+    said, shown, warned, total = [], [], [], len(parts)
     for part in parts:
         base = target.base if part.number == 1 else parts[part.number - 2].branch
         entry = {"number": part.number, "branch": part.branch, "base": base, "commit": part.commit, "files": part.files,
                  "bytes": part.bytes, "count": part.count, "over": part.over, "pull_request": None}
         shown.append(entry)
+        report = gates.run(cfg, gates.read(cfg, repo, part.parent, part.commit), author=target.author)
+        entry["gates"] = {name: failures for name, failures in report.gates.items() if failures}
+        warned += [f"part {part.number} fails a diff gate of its own, so `pr --check` fails on it: {failure}"
+                   for failure in report.blocking]
         if mode != modes.FULL:
             continue
-        report = gates.run(cfg, gates.read(cfg, repo, part.parent, part.commit), author=target.author)
         listed = "\n".join(f"- {name}" for name in part.files)
         text = opening.block(
             f"Part {part.number} of {total} of `{target.branch}`, which was over the size limit and was split.\n\n"
@@ -185,7 +189,8 @@ def _stack(args, target: Target, mode: str, change, found: dict, title: str, wor
             entry["pull_request"] = opening.publish(repo, args.slug, part.branch, part.commit, base,
                                                     f"{title} (part {part.number} of {total})", text,
                                                     draft=args.draft or part.number > 1)
-        said.append(f"part {part.number} of {total}: {entry['pull_request']['url']} ({part.branch} into {base})")
+        said.append(f"part {part.number} of {total}: {entry['pull_request']['url']} ({part.branch} into {base}"
+                    f"{opening.moved(entry['pull_request'], base)})")
     if mode != modes.FULL:
         said.append(f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "
                     f"with write permission would push {' and '.join(part.branch for part in parts)} and open them as "
@@ -195,7 +200,8 @@ def _stack(args, target: Target, mode: str, change, found: dict, title: str, wor
         gh.pr_comment(args.slug, target.pr["number"], "This pull request is over the size limit, so `cmem-push pr` "
                       "split it into a stack. Review and merge the parts instead:\n\n" + "\n".join(f"- {line}" for line in said))
     args.detail["split"] = [{"branch": entry["branch"], "pull_request": entry["pull_request"]} for entry in shown]
-    return said + [f"note: {note}" for note in plan.notes], {"parts": shown, "notes": plan.notes, "asked": plan.asked}
+    said += [f"warning: {warning}" for warning in warned] + [f"note: {note}" for note in plan.notes]
+    return said, {"parts": shown, "notes": plan.notes, "warnings": warned, "asked": plan.asked}
 
 
 def run(args) -> int:
@@ -203,6 +209,7 @@ def run(args) -> int:
     target = resolve(args)
     mode = modes.mode(args.slug, config.actor())
     change = gates.read(args.config, args.repo, target.start, target.head)
+    args.detail["diff_bytes"] = change.size.bytes
     report = gates.run(args.config, change, author=target.author, each=lambda name: steps.step(args, f"gate:{name}"))
     if args.check:
         return _check(args, target, mode, report)
@@ -234,12 +241,17 @@ def run(args) -> int:
     if mode != modes.FULL:
         would = (f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "
                  f"with write permission would push {target.branch} and "
-                 + (f"update pull request #{target.pr['number']}" if target.pr else
+                 + (f"update pull request #{target.pr['number']}"
+                    + (f" and move it from {target.pr['baseRefName']} to {target.base}"
+                       if target.pr["baseRefName"] != target.base else "") if target.pr else
                     f"open a pull request into {target.base}: {title}"))
         return _end(args, target, mode, report, 0, [*said, would], **shown)
     with steps.step(args, "open"):
         done = opening.publish(args.repo, args.slug, target.branch, target.head, target.base, title, text,
                                draft=args.draft, retitle=bool(args.title))
     args.detail["pull_request"] = done
-    said.append(f"{'opened' if done['created'] else 'updated'} {done['url']}" + (" (draft)" if done["draft"] else ""))
+    said.append(f"{'opened' if done['created'] else 'updated'} {done['url']}" + opening.moved(done, target.base)
+                + (" (draft)" if done["draft"] else ""))
+    if args.draft and not done["draft"]:
+        said.append("--draft changed nothing: the pull request was already open and ready for review, and stays so")
     return _end(args, target, mode, report, 0, said, **{**shown, "pull_request": done})

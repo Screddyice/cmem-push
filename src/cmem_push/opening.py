@@ -110,22 +110,30 @@ def merge(existing: str | None, new: str) -> str:
 
 
 def find(slug: str, branch: str, base: str | None = None) -> dict | None:
-    """The open pull request from this repo's branch, or None. base narrows it to one target branch."""
-    found = [pr for pr in gh.pr_list(slug, head=branch, base=base, fields=gh.PR_FIELDS + ",isCrossRepository")
-             if pr.get("headRefName") == branch and not pr.get("isCrossRepository")
-             and base in (None, pr.get("baseRefName"))]
+    """The open pull request from this repo's branch, or None. When there is one into base it is that
+    one; otherwise it is the only one there is, which `publish` moves to base."""
+    found = [pr for pr in gh.pr_list(slug, head=branch, fields=gh.PR_FIELDS + ",isCrossRepository")
+             if pr.get("headRefName") == branch and not pr.get("isCrossRepository")]  # a fork's branch is not ours
+    found = [pr for pr in found if base and pr.get("baseRefName") == base] or found
     if len(found) > 1:
         raise CmemError(f"{branch} has more than one open pull request ({', '.join('#%s' % pr['number'] for pr in found)}). "
                         "Say which one with --base.")
     return found[0] if found else None
 
 
+def moved(done: dict, base: str) -> str:
+    """What to add to the line about an open pull request `publish` changed the base of."""
+    return f", moved from {done['retargeted']} to {base}" if done["retargeted"] else ""
+
+
 def publish(repo, slug: str, branch: str, sha: str, base: str, title: str, block: str, draft: bool = False,
-            retitle: bool = False) -> dict:
+            retitle: bool = False, ready: bool = False) -> dict:
     """Push sha to origin's branch, then open the pull request or update the one that is open.
 
-    Returns {"number", "url", "created", "draft"}. An open pull request keeps its title unless retitle
-    is true, and keeps being a draft or not: only a new one takes draft.
+    Returns {"number", "url", "created", "draft", "retargeted"}. An open pull request keeps its title
+    unless retitle is true, and keeps being a draft or not: only a new one takes draft, and ready takes
+    an open one out of draft. One that goes into another branch is moved to base, because its description
+    and its checks are about the change against base; "retargeted" is the branch it went into before.
     """
     listed = gitio.git(repo, "ls-remote", "origin", f"refs/heads/{branch}")
     there = listed.split()[0] if listed.strip() else ""
@@ -135,12 +143,20 @@ def publish(repo, slug: str, branch: str, sha: str, base: str, title: str, block
                         "their commits in, or push the rewritten branch yourself, then run `pr` again.")
     if there != sha:
         gitio.push(repo, f"{sha}:refs/heads/{branch}")
-    found = find(slug, branch)
+    found = find(slug, branch, base)
     if found:
         with gh._shape("the open pull request"):
-            done = {"number": found["number"], "url": found["url"], "created": False, "draft": bool(found.get("isDraft"))}
+            done = {"number": found["number"], "url": found["url"], "created": False, "draft": bool(found.get("isDraft")),
+                    "retargeted": found["baseRefName"] if found["baseRefName"] != base else None}
+            if done["retargeted"]:
+                gh.run(["pr", "edit", gh._pr(done["number"]), "--repo", gh._repo(slug), "--base",
+                        gh._branch(base, "the base branch")])
             gh.pr_edit(slug, found["number"], title=title if retitle else None, body=merge(found.get("body"), block))
+            if ready and done["draft"]:
+                gh.run(["pr", "ready", gh._pr(done["number"]), "--repo", gh._repo(slug)])
+                done["draft"] = False
         return done
     url = gh.pr_create(slug, base, branch, title, block, draft)
     number = re.search(r"/pull/(\d+)", url)
-    return {"number": int(number[1]) if number else None, "url": url, "created": True, "draft": draft}
+    return {"number": int(number[1]) if number else None, "url": url, "created": True, "draft": draft,
+            "retargeted": None}

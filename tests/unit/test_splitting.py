@@ -134,3 +134,28 @@ def test_a_part_with_production_code_and_no_test_joins_its_neighbour(git_repo, c
     assert files(found) == [["src/alpha.py", "src/beta.py", "tests/test_beta.py", "src/gamma.py"]]
     assert found.parts[0]["over"] and found.parts[0]["bytes"] == made[1].size.bytes
     assert sum("no test" in note for note in found.notes) == 2
+
+
+DOCS = {"README.md": "# widget\n\n## Alpha\n\nalpha sorts.\n\n## Beta\n\nbeta prints.\n", "src/alpha.py": BODY,
+        "tests/test_alpha.py": "import src.alpha\n", "src/beta.py": BODY, "tests/test_beta.py": "import src.beta\n"}
+
+
+def test_every_part_gets_its_own_part_of_the_readme_change(git_repo, change):
+    made = change(DOCS, {"limits": {"diff_bytes": 1100}})
+    found = plan(git_repo, made)
+    assert files(found) == [["README.md", "src/alpha.py", "tests/test_alpha.py"],
+                            ["README.md", "src/beta.py", "tests/test_beta.py"]] and found.notes == []
+    assert "alpha sorts" in found.parts[0]["readme"] and "beta" not in found.parts[0]["readme"]
+    assert found.parts[1]["readme"] == DOCS["README.md"] and not any(part["over"] for part in found.parts)
+
+
+def test_the_readme_travels_whole_when_the_rule_is_off(git_repo, change):
+    limits = {"limits": {"diff_bytes": 1100}}
+    found = plan(git_repo, change(DOCS, {**limits, "gates": {"readme": False}}))
+    assert sum("README.md" in part["files"] for part in found.parts) == 1 and not any("readme" in p for p in found.parts)
+
+
+def test_a_part_left_without_a_readme_change_is_named_in_the_notes(git_repo, change):
+    found = plan(git_repo, change({**DOCS, "README.md": "# widget\n\nNow with beta.\n"}, {"limits": {"diff_bytes": 1100}}))
+    assert files(found)[0] == ["src/alpha.py", "tests/test_alpha.py"] and files(found)[1][0] == "README.md"
+    assert any("src/alpha.py" in note and "no README.md change" in note for note in found.notes)
