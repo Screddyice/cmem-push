@@ -1,5 +1,6 @@
 """judging.py and proving.py: the pieces of a big diff are reviewed and proven in lanes, several at once."""
 import json
+import random
 import re
 import signal
 import subprocess
@@ -153,6 +154,25 @@ def test_a_lane_with_no_score_stops_the_round_with_the_same_error_and_starts_no_
     assert caught.value.exit_code == 3
     assert sorted({piece for piece, _, _ in fake.log}) == [1, 2, 3], "no piece started after the error"
     assert sorted(scored) == [1, 2, 3], "piece 2, in flight, was allowed to finish"
+
+
+def test_while_every_reviewer_answers_the_order_never_depends_on_which_lane_finishes_first(git_repo, calls,
+                                                                                            monkeypatch):
+    """Only a reviewer that gave no answer moves in the order, so lanes that finish in a random order still
+    ask the first reviewer first on every piece and give the same outcome."""
+    def answers(peer, piece, second):
+        return review("changes_requested", "[minor] a long line") if peer == "codex" and piece % 2 else review()
+
+    seen = []
+    for attempt in range(6):
+        fake = calls(answers, delay=0.0)
+        slow, pause = fake.ask_review, random.Random(attempt)
+        monkeypatch.setattr(reviewing, "ask_review", lambda *args, **kw: (
+            time.sleep(pause.random() / 50), slow(*args, **kw))[1])
+        outcome = judging.judge(reviewing.Run(), load(git_repo, 4), ["codex", "devin"], subject())
+        assert {peer for _, peer, _ in fake.log} == {"codex"}
+        seen.append(outcome)
+    assert all(outcome == seen[0] for outcome in seen)
 
 
 def test_a_reviewer_that_gave_no_answer_is_asked_last_by_the_pieces_that_start_after(git_repo, calls):
