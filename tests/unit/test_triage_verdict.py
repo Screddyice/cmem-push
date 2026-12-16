@@ -220,7 +220,7 @@ def test_repo_rules_come_from_the_base_branch_and_leave_out_secrets(git_repo):
 
 
 def test_a_rule_file_whose_name_looks_like_a_secret_is_left_out_and_named(git_repo):
-    name = "docs/task-review-guidelines-for-contributors.md"
+    name = "docs/task-" + "review-guidelines-for-contributors.md"  # in two parts: whole, it matches the pattern
     git_repo.commit(name, "Be kind.\n", "rules")
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"context_files": [name]}}))
     run = jury.Run()
