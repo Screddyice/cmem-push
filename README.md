@@ -99,16 +99,18 @@ config error) or 3 (blocked: a tool or check could not run). A `--repo` path tha
 is exit 2 for every command, `doctor` included. A run you stop with Ctrl-C exits 3 and is recorded
 as blocked. Each run of a command adds a row to the ledger at `$CMEM_PUSH_HOME/<channel>/ledger.db`.
 A usage error adds one too, under the command it named or `(usage)` when it named none, and never
-with what was typed after it; asking for `--help` adds none. `cmem-push status` reads it
-back: recent runs in this repo, how long PRs took to open (only `pr` runs that ended ok count), and
-the last `stage` and `promote`. `cmem-push doctor` lists the tools it found and exits 3 when `git`
-or `gh` is missing or `gh` is not signed in.
+with what was typed after it; asking for `--help` adds none.
+
+`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is
+not signed in. Each tool it asks gets 30 seconds; one that hangs is reported as a failed call.
+
+`cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
+`pr` runs that ended ok count), and the last `stage` and `promote`.
 
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
-stopped. One `gh` call gets 120 seconds, and each tool `doctor` asks gets 30; a tool that hangs
-is reported as a failed call (exit 3).
+stopped.
 
 ## Development
 
@@ -135,12 +137,13 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
 - `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
 
 To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.
-The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger. The ledger
-schema changes only through a new numbered file in `src/cmem_push/migrations/`; a migration that
-already ran is never edited.
+The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger.
 
-Commands reach git and GitHub only through `gitio.py` and `gh.py`, and those two refuse what a gate
-should never do by accident:
+The ledger schema changes only through a new numbered file in `src/cmem_push/migrations/`. A
+migration that already ran is never edited, and one that holds its own `COMMIT` is refused.
+
+Commands reach git and GitHub only through the wrappers in `src/cmem_push/`, and those refuse what a
+gate should never do by accident:
 
 - A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
   `--output=x`, and git or `gh` would read it as an option.
@@ -153,7 +156,7 @@ should never do by accident:
   a file with Windows line ends still shows them.
 - A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
   as "no PRs" or "no statuses". The same goes for JSON in a shape the call does not expect, and for
-  opening a PR that prints no URL.
+  opening a PR that prints no URL. One `gh` call gets 120 seconds.
 - An owner, repo, commit, login or PR number with a slash, dots or a query in it is refused before
   it reaches a GitHub API path, so a value cannot point a call at another endpoint. Every PR call
   also refuses a repo that is not `owner/name` and a base or head branch that `gh` could read as a
