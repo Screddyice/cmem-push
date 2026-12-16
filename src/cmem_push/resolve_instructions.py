@@ -48,19 +48,19 @@ def holds(repo, base, kind, claim) -> bool | None:
     """Whether the repo backs a claim. None when no check without a model can tell."""
     words = str(claim).split()
     if kind == "path" and words:
-        return gitio.run(repo, "cat-file", "-e", f"{base}:{str(claim).strip().strip('/')}").ok
+        return gitio.has_path(repo, base, str(claim).strip().strip("/"))
     if kind != "command" or not words:
         return None
     if words[0] in RUNNERS and len(words) > 1:
-        shown = gitio.run(repo, "show", f"{base}:package.json")
+        text = gitio.read_file(repo, base, "package.json")
         try:
-            scripts = json.loads(shown.out).get("scripts") or {} if shown.ok else {}
+            scripts = {} if text is None else json.loads(text).get("scripts") or {}
         except (ValueError, AttributeError):
             return None
         return (words[2] if words[1] == "run" and len(words) > 2 else words[1]) in scripts
     if words[0] == "make" and len(words) > 1:
-        shown = gitio.run(repo, "show", f"{base}:Makefile")
-        return bool(shown.ok and re.search(rf"^{re.escape(words[1])}\s*:", shown.out, re.M))
+        text = gitio.read_file(repo, base, "Makefile")
+        return bool(re.search(rf"^{re.escape(words[1])}\s*:", text or "", re.M))
     return None
 
 

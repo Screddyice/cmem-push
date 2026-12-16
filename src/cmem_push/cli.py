@@ -99,8 +99,9 @@ def _run(args, target: Path) -> int:
             raise
     if args.repo:
         args.branch = gitio.branch(args.repo)
-        args.sha = gitio.run(args.repo, "rev-parse", "--verify", "-q", "HEAD").out.strip()
-        args.slug = gitio.parse_slug(gitio.run(args.repo, "config", "--get", "remote.origin.url").out)
+        head = gitio.run(args.repo, "rev-parse", "--verify", "-q", "HEAD")
+        args.sha = gitio._answer(head, "the commit HEAD names")  # "" when there is no commit yet
+        args.slug = gitio.parse_slug(gitio.origin_url(args.repo))
         args.config = config.load(args.repo)
     code = args.func(args)
     if code is None:

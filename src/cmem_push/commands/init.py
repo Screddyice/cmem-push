@@ -39,8 +39,8 @@ def _production(args) -> str:
     if (args.repo / config.FILE).exists():
         return args.config.production
     asked = gitio.run(args.repo, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
-    found = asked.out.strip().removeprefix("origin/")
-    return found if asked.ok and REF.fullmatch(found) else args.config.production
+    found = gitio._answer(asked, "the default branch").removeprefix("origin/")
+    return found if REF.fullmatch(found) else args.config.production
 
 
 def _branches(args) -> dict:
@@ -64,7 +64,7 @@ def _tool(args) -> dict:
     if not (repo and ref):
         try:
             tool = assets.checkout()
-            repo = repo or gitio.parse_slug(gitio.run(tool, "config", "--get", "remote.origin.url").out) or ""
+            repo = repo or gitio.parse_slug(gitio.origin_url(tool)) or ""
             ref = ref or config.load(tool).production
         except CmemError as exc:
             if exc.exit_code != 2:  # git itself failed: blocked, not "unknown"

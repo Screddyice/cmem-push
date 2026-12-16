@@ -76,7 +76,7 @@ def _source(given: str, checkout: Path) -> str:
         tool = assets.checkout()
     except CmemError as exc:
         raise CmemError(f"{exc}, so there is nothing to install from: pass --source", exit_code=exc.exit_code) from None
-    return gitio.run(tool, "config", "--get", "remote.origin.url").out.strip() or str(tool)
+    return gitio.origin_url(tool) or str(tool)
 
 
 def _ours(checkout: Path) -> Path:
@@ -128,7 +128,7 @@ def _remote_sha(checkout: Path, branch: str) -> str:
 
 def _update(checkout: Path, branch: str) -> None:
     gitio.fetch(checkout)
-    if not gitio.run(checkout, "cat-file", "-e", f"origin/{branch}:{PACKAGE.as_posix()}/__main__.py").ok:
+    if not gitio.has_path(checkout, f"origin/{branch}", f"{PACKAGE.as_posix()}/__main__.py"):
         left = gitio.head_sha(checkout)[:8]  # moving there would leave a launcher that runs nothing
         raise _not_the_tool(checkout, f"its {branch} branch now", f". The checkout was left at {left}.")
     try:
