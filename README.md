@@ -334,6 +334,37 @@ SSH agent or a credential helper). When one runs out of time, it and everything 
 stopped. A command is done when it exits: a process it leaves running in the background, such as a
 server started by a deploy script, is not waited for.
 
+## JEV decisions
+
+`src/cmem_push/jev.py` is how a command asks JEV a bounded question, such as which reviewer fits a
+change or whether a pull request is safe to merge. It starts the launcher named by `CMEM_PUSH_JEV`
+(default `~/.local/bin/jev-mcp`), sends one request over stdio and reads the answer.
+
+```python
+from cmem_push import jev
+
+questions = {"safe": {"type": "noul", "criteria": {"true": "...", "false": "..."},
+                      "instructions": "Is this pull request safe to merge into staging?"}}
+result = jev.decide(evidence, questions)  # one to ten questions, each under its own id
+score = jev.probability(result["answers"]["safe"]) if result else None
+```
+
+- `decide` returns `{"answers", "cost", "clipped"}`, or `None` when JEV could not answer. `None` is
+  never a pass. `must_decide` makes the same call and raises `JevError` (exit 3) with the reason.
+  A refused handshake, or an empty answer to a question, counts as no answer.
+- `cost` is in dollars. It is `None` when JEV reported no usable number, so an unknown cost is
+  never counted as a free call.
+- `settled(answer)` gives the label of a `choice` answer, or `None` when JEV is unsure: confidence
+  under 0.80, the top two probabilities closer than 0.20, or the label `needs_review`.
+- Each request is sent once. A request that timed out may have been billed, so it is not sent again.
+- Text is cut to 29,000 characters, context to 20,000 and the whole request to 60,000 bytes.
+  `clipped` says when something was cut.
+- A request that matches the secret pattern (`src/cmem_push/secrets.py`, the one pattern every
+  module that sends text to a model checks) is refused before anything is sent.
+
+Tests use `tests/fakes/jev`, a stand-in launcher, through the `fake_jev` fixture in
+`tests/fakes/model_fakes.py`.
+
 ## Development
 
 ### How big a pull request may be
