@@ -62,6 +62,17 @@ there, and every key is optional:
 }
 ```
 
+What is left out is detected:
+
+- `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
+  (the repo's default branch), otherwise `production`. This reads what the last `git fetch` left in
+  the checkout and does not ask GitHub. A checkout that never fetched `staging` (a single-branch
+  clone, or the default CI checkout) falls through to the default branch, so set `base` in the file
+  where that matters.
+- `commands` come from the `Makefile` (`lint`, `test` and `e2e` targets), then the `package.json`
+  scripts, then `pyproject.toml` (pytest and ruff). A later file is read only when a command is
+  still not found. Set a command to `""` to switch it off.
+
 A config file that cannot be read, is not valid JSON, or gives a key the wrong type
 (`"threshold": "high"`, `"hosted": "false"`), stops the command with exit code 2 and names the file
 and the key. `base` and `production` must be branch names. A value that would switch a gate off is
