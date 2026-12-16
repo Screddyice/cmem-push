@@ -26,7 +26,7 @@ def run(args) -> int:
     runs = benchstats.window(read, start)
     commands, steps = benchstats.commands(runs), benchstats.steps(runs)
     damaged = benchstats.unreadable_steps(runs)
-    review = _review(repo, start, runs, args.config["review"]["threshold"])
+    review = _review(repo, start, runs, args.config["review"]["threshold"], args.config["review"]["calibration"])
     flow = _flow(args.slug, repo, start, runs)
     flags = benchstats.step_flags(steps) + benchreview.flags(review["reviewers"], review["duplicates"])
     flags += benchflow.flags(flow["scheduled"])
@@ -75,12 +75,13 @@ def _step(name: str, got: dict) -> str:
             f"skipped {got['skipped']}  median {median}  {cost}")
 
 
-def _review(repo: str, start, runs, threshold: float) -> dict:
-    """The review section: what the reviews table and the review runs in the window say."""
+def _review(repo: str, start, runs, threshold: float, points=()) -> dict:
+    """The review section: what the reviews table and the review runs in the window say. A head passed by
+    the same number review compared: with review.calibration, the probability of its raw score."""
     rows = [row for row in records.reviews(repo) if benchstats.when(row["created_at"]) >= start]
     review_runs = [run for run in runs if run["command"] == "review"]
-    return {"threshold": threshold, **benchreview.prs(rows, threshold),
-            "later_rounds": benchreview.later_rounds(rows, threshold),
+    return {"threshold": threshold, **({"calibrated": True} if points else {}), **benchreview.prs(rows, threshold, points),
+            "later_rounds": benchreview.later_rounds(rows, threshold, points),
             "reviewers": benchreview.reviewers(rows, review_runs), **benchreview.by_size(rows, review_runs),
             "findings": benchreview.findings(rows), "cost": benchreview.cost(rows, review_runs),
             "duplicates": benchreview.duplicates(rows)}
@@ -94,7 +95,9 @@ def _review_lines(review: dict) -> list[str]:
     if not review["prs"] and not review["reviewers"]:
         return ["review: none recorded in this window"]
     rounds, heads, later, cost = (review[key] for key in ("rounds_per_pr", "heads_to_pass", "later_rounds", "cost"))
-    lines = [f"review (pass mark {review['threshold']:.2f})"]
+    lines = [f"review (pass mark {review['threshold']:.2f}"
+             + (", held against the probability review.calibration gives each raw score)" if review.get("calibrated")
+                else ")")]
     if review["prs"]:
         lines.append(f"  {_count(review['prs'], 'PR')} reviewed; rounds per PR: median {rounds['median']:g}, "
                      f"most {rounds['max']}")

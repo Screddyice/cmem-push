@@ -85,8 +85,8 @@ def finish(args, found: dict, trust) -> int:
         if seen["state"] is None and seen["ignored"]:
             found["warnings"].append(
                 f"the {staging.STAGING} status on {cfg.base} is from {_listed(seen['ignored'])}, who is neither an "
-                "admin nor a trusted reviewer, so the staging commands ran again. If that account is your CI, list "
-                "it in review.trusted_reviewers.")
+                "admin nor a trusted reviewer, so the staging commands ran again. If that account is your CI, set "
+                "stage.ci_account to it.")
         landed = f"{len(found['landed'])} landed" if found["landed"] else "nothing landed"
         state, wrong, ran = sequence(args, sha, commands(cfg))
         description = wrong or (f"{landed}; {_listed(list(ran))} passed" if ran else

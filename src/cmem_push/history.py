@@ -4,7 +4,8 @@
 
 When the pull request has a new head, every finding from an earlier head that is still open is put to
 JEV once, ten to a call: does what changed since that review address it? A yes of 0.80 or more marks
-the finding fixed in the ledger; anything else leaves it open. The lines that come back, one per
+the finding fixed in the ledger; anything else leaves it open. When one answer of a batch holds no
+number, the others are still applied and only the findings without a usable answer stay open. The lines that come back, one per
 finding with its outcome, go to the next reviewer as already raised and to the scorer as what was
 done about earlier findings.
 """
@@ -84,10 +85,11 @@ def _decide(run, text, questions) -> dict:
     try:
         result = jev.must_decide(text, questions)
     except jev.JevError as exc:  # refused means nothing was sent; any other failure may still have been billed
-        if exc.answered:  # JEV replied, but not with a number for every finding: none of these is called fixed
+        if exc.answered:  # JEV replied, but not with a number for every finding: those stay open, the rest count
             run.count_jev(exc.cost)
-            run.notes.append(f"{len(questions)} earlier finding{' stays' if len(questions) == 1 else 's stay'} open: {exc}")
-            return {}
+            left = len(questions) - len(exc.usable)
+            run.notes.append(f"{left} earlier finding{' stays' if left == 1 else 's stay'} open: {exc}")
+            return exc.usable
         run.jev_calls += 0 if exc.refused else 1
         raise
     run.count_jev(result["cost"])

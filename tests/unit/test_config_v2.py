@@ -22,7 +22,7 @@ def test_every_version_2_key_has_the_contract_default(git_repo):
     assert (cfg.review.context_files, cfg.review.context_chars, cfg.review.max_heads) == ([], 40000, 4)
     assert (cfg.triage.protected_verdict, cfg.triage["import"]) == ("HOLD", "")
     assert cfg.resolve == {"host": "claude", "max_attempts": 2}
-    assert cfg.promote == {"tag": "prod-%Y%m%d-%H%M%S", "after": ""}
+    assert cfg.promote == {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]}
     assert cfg.policy == {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
                           "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3}
     assert cfg.bench.escape_days == 7
@@ -145,6 +145,8 @@ PATTERN = {"name": "n", "pattern": "x"}
     ({"resolve": {"max_attempts": 0}}, '"resolve.max_attempts" must be 1 or more'),
     ({"promote": {"tag": "prod %Y"}}, '"promote.tag" must give a tag name git accepts'),
     ({"promote": {"tag": "-d"}}, '"promote.tag" must give a tag name git accepts'),
+    ({"promote": {"overlap_ignore": ["./"]}}, '"promote.overlap_ignore" \'./\' is not a glob that names a file'),
+    ({"promote": {"overlap_ignore": "README.md"}}, '"promote.overlap_ignore" must be a list'),
     ({"stage": {"retarget": 1}}, '"stage.retarget" must be true or false'),
     ({"policy": {"min_cases": 0}}, '"policy.min_cases" must be 1 or more'),
     ({"policy": {"false_alarm_weight": -0.1}}, '"policy.false_alarm_weight" must be 0 or more'),

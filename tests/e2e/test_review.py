@@ -81,6 +81,30 @@ def test_a_head_that_already_has_a_status_is_not_reviewed_again_unless_forced(ru
     assert (code, data["outcome"], data["already"]) == (0, "pass", False) and len(scene.statuses()) == 1, err
 
 
+def test_a_status_stage_would_not_trust_does_not_count_as_reviewed(run_cli, scene, fake_jury, fake_jev):
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/mallory/permission", {"permission": "write"})
+    sha = scene.head(statuses=[{"context": "cmem-push/review", "state": "success", "description": "passed: trust me",
+                                "creator": {"login": "mallory"}}])
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers=SAFE)
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["already"]) == (0, "pass", False), err
+    assert len(fake_jury.calls("ask_peer")) == 1 and scene.statuses()[0]["sha"] == sha
+    assert any("set by mallory was not counted" in note for note in data["notes"]), data["notes"]
+    assert "set by mallory was not counted" in scene.comments()[0]
+
+
+def test_a_trusted_status_under_an_untrusted_newer_one_still_counts(run_cli, scene, fake_jury, fake_jev):
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/mallory/permission", {"permission": "write"})
+    scene.head(statuses=[{"context": "cmem-push/review", "state": "success", "description": "passed: trust me",
+                          "creator": {"login": "mallory"}},
+                         {"context": "cmem-push/review", "state": "failure", "description": "failed: 1 blocking",
+                          "creator": {"login": "octo"}}])
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["already"]) == (1, "fail", True), err
+    assert "(failure: failed: 1 blocking)" in data["reason"] and fake_jury.calls() == []
+
+
 def test_no_publish_computes_and_records_but_sets_no_status_and_posts_nothing(run_cli, scene, fake_jury, fake_jev):
     scene.head()
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
@@ -118,3 +142,20 @@ def test_the_pr_of_the_current_branch_is_reviewed_when_none_is_named(run_cli, sc
     code, out, err = run_cli("review", "--repo", scene.repo.path)
     assert code == 0 and "PR #7 Fix retries" in out and "passed" in out, err
     assert scene.gh.calls(r"^pr view ")[0]["argv"][2] == "feat/retry"
+
+
+def test_with_a_calibration_the_probability_is_compared_and_both_numbers_are_told(run_cli, scene, fake_jury, fake_jev):
+    (scene.repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"calibration": [[0.1, 0.4], [0.4, 0.85]]}}))
+    sha = scene.head()
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.43}})
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["score"], data["probability"], data["compared"]) == (
+        0, "pass", 0.43, 0.85, "probability"), err
+    status, = scene.statuses()
+    assert status["state"] == "success" and "merge probability of 0.85 (raw score 0.43)" in status["description"]
+    assert "Merge score 0.43 raw, probability 0.85 by review.calibration" in scene.comments()[0]
+    row, = records.reviews("acme/widget", 7)
+    assert row["score"] == 0.43, "the ledger row keeps the raw score"
+    pull, = ledger.last("review", repo="acme/widget")["detail"]["pulls"]
+    assert (pull["sha"], pull["score"], pull["probability"], pull["compared"]) == (sha, 0.43, 0.85, "probability")

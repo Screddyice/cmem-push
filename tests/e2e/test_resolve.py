@@ -145,3 +145,20 @@ def test_a_model_that_changes_nothing_for_open_gaps_has_not_finished_the_pr_exit
     assert code == 3 and row["state"] == "blocked" and row["new_head"] is None, err
     assert row["reason"] == "the model found nothing to change for 2 open gaps" and "finished" not in err
     assert world.gh.calls(WRITES) == [] and len(world.router.calls()) == 1, "no solver for a plan that names no file"
+
+
+def test_all_own_works_only_on_our_own_branches(run_cli, world):
+    over = {1: {}, 2: {"isCrossRepository": True}, 3: {"isDraft": True}}
+    heads = {n: world.pr(n, [(f"f{n}.txt", "x\n")], **over[n])["headRefOid"] for n in over}
+    world.publish()
+    for n, head in heads.items():
+        records.add_pr_action(SLUG, n, head, "triaged", verdict="REWORK", confidence=0.9,
+                              note=f"no test.\nGaps:\n1. add a test for f{n}")
+    world.router.steps({"reply": "FILES: t.txt\nCAUSE: c"}, {"write": {"t.txt": "t\n"}})
+    code, data, err = resolve(run_cli, world, "--all", "--own")
+    found = rows(data)
+    assert code == 0, err
+    assert [found[n]["state"] for n in (1, 2, 3)] == ["finished", "skipped", "skipped"]
+    assert "not one of ours" in found[2]["reason"] and "not one of ours" in found[3]["reason"]
+    assert len(world.router.calls()) == 2, "only #1 went to a model"
+    assert resolve(run_cli, world, "--pr", "1", "--own")[0] == 2, "--own goes with --all"

@@ -211,3 +211,12 @@ def test_would_cut_says_when_the_request_is_over_the_byte_limit_and_sends_nothin
     assert jev.would_cut("\u8bc4" * 26_000, question) is True  # inside it, but over the bytes of the request
     assert jev.would_cut("short", question, context="c" * (jev.CONTEXT_LIMIT + 1)) is True
     assert fake_jev.sent() == []
+
+
+def test_an_unusable_answer_carries_the_usable_ones(fake_jev):
+    questions = {"good": NOUL["safe"], "bad": NOUL["safe"]}
+    fake_jev.set(answers={"good": {"noul": 0.9}, "bad": {"noul": "yes"}})
+    with pytest.raises(jev.JevError, match="no usable answer for: bad") as stop:
+        jev.must_decide("text", questions)
+    assert stop.value.usable == {"good": {"noul": 0.9}}
+    assert jev.JevError("x").usable == {}

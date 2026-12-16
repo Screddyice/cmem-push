@@ -1,24 +1,31 @@
-"""The pass mark and the size limit `policy` recommends, each with the numbers behind it.
+"""The pass mark, the calibration and the size limit `policy` recommends, each with the numbers behind it.
 
 Both take plain rows and return a dict. With too little data the answer has "enough": False, the
 count it has and the count it needs, and recommends nothing.
 """
-CUTS = tuple(round(0.5 + 0.05 * step, 2) for step in range(10))  # 0.50 to 0.95
+import math
+
+from . import calibration as points_of
+
+CUTS = tuple(round(0.05 * step, 2) for step in range(1, 20))  # 0.05 to 0.95: the measured separation sits under 0.50
 ANSWERED = 0.9  # reviewers must have answered this share of asks at a size for the size to be fine
 MIN_BAND = 5    # asks in a size band before it says anything about that size
 
 
-def _cut(cut: float, defects, clean, settings: dict) -> dict:
-    unsafe = sum(row["score"] >= cut and not row["caught"] and not row["false_alarm"] for row in defects)
-    blocked = sum(bool(row["false_alarm"]) or row["score"] < cut for row in clean)
+def _cut(cut: float, defects, clean, settings: dict, points=()) -> dict:
+    """points: review.calibration, used for the configured mark only, which holds what review compares."""
+    marks = {"threshold": cut, "calibration": list(points)}
+    unsafe = sum(points_of.passes(marks, row["score"]) and not row["caught"] and not row["false_alarm"]
+                 for row in defects)
+    blocked = sum(bool(row["false_alarm"]) or not points_of.passes(marks, row["score"]) for row in clean)
     shares = unsafe / len(defects), blocked / len(clean)
     return {"cut": cut, "unsafe": unsafe, "unsafe_share": shares[0], "clean_blocked": blocked,
             "clean_blocked_share": shares[1],
             "meets": shares[0] <= settings["max_unsafe_pass"] and shares[1] <= settings["max_clean_blocked"]}
 
 
-def thresholds(settings: dict, eval_rows, configured: float) -> dict:
-    """What each pass mark from 0.50 to 0.95 would have done on the eval answers, the lowest one that
+def thresholds(settings: dict, eval_rows, configured: float, points=()) -> dict:
+    """What each pass mark from 0.05 to 0.95 would have done on the eval answers, the lowest one that
     meets both limits in settings (the policy block), and what the configured mark does on the same data.
 
     An unsafe pass is a blocking defect case that would have merged: scored at or over the cut with no
@@ -34,7 +41,37 @@ def thresholds(settings: dict, eval_rows, configured: float) -> dict:
     if out["enough"]:
         out["cuts"] = [_cut(cut, defects, clean, settings) for cut in CUTS]
         out["recommended"] = next((cut["cut"] for cut in out["cuts"] if cut["meets"]), None)
-        out["configured"] = _cut(configured, defects, clean, settings)
+        out["configured"] = _cut(configured, defects, clean, settings, points)
+    return out
+
+
+def _safe(row) -> bool:
+    """Safe to merge: a clean case, or a defect of severity minor (eval leaves false_alarm empty on those)."""
+    return row["label"] == "clean" or (row["label"] == "defect" and row["false_alarm"] is None)
+
+
+def calibration(settings: dict, eval_rows) -> dict:
+    """The review.calibration the eval answers support. eval_rows are one eval run's results; the scored
+    ones (no error, a score) are the cases. For each raw cut, the cases scored at or over it and how many
+    were safe, with the smoothed share (safe + 1) / (cases + 2); a cut with no case has no share. The
+    points are built from the rows with a share, each made no higher than any share at a higher cut and
+    rounded down to two places, so no point says more than its rows show; a point is kept where that
+    number changes. Fewer than policy.min_cases cases recommends none."""
+    scored = [row for row in eval_rows if not row["error"] and row["score"] is not None]
+    rows = []
+    for cut in CUTS:
+        over = [row for row in scored if row["score"] >= cut]
+        safe = sum(map(_safe, over))
+        rows.append({"cut": cut, "cases": len(over), "safe": safe,
+                     "share": (safe + 1) / (len(over) + 2) if over else None})
+    out = {"enough": len(scored) >= settings["min_cases"], "cases": len(scored), "needed": settings["min_cases"],
+           "rows": rows, "recommended": None}
+    if out["enough"]:
+        capped, low = [], 1.0
+        for row in reversed([row for row in rows if row["share"] is not None]):
+            low = min(low, row["share"])
+            capped.insert(0, [row["cut"], math.floor(low * 100) / 100])
+        out["recommended"] = [point for at, point in enumerate(capped) if not at or point[1] != capped[at - 1][1]] or None
     return out
 
 

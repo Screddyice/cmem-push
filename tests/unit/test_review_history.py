@@ -123,3 +123,14 @@ def test_a_confirmed_finding_does_not_tell_a_model_where_its_test_is_kept(heads,
     records.set_finding_outcome(one, "fixed", "addressed")
     records.set_finding_outcome(two, "dismissed", "not real")
     assert history.settled(REPO, 7, old)
+
+
+def test_one_unusable_answer_keeps_only_its_own_finding_open_and_the_usable_ones_are_applied(heads, fake_jev):
+    repo, old, new = heads
+    one, two, three = seed(old, "[blocking] a", "[blocking] b", "[minor] c")
+    fake_jev.set(answers={f"f{one}": {"noul": 0.95}, f"f{two}": {"noul": "yes"}, f"f{three}": {"noul": 0.2}})
+    asked = reviewing.Run()
+    history.earlier(asked, repo, REPO, 7, new, "diff")
+    assert outcomes() == {one: ("fixed", f"addressed by {new[:12]} (JEV 0.95)"), two: ("open", ""), three: ("open", "")}
+    assert asked.jev_calls == 1 and len(asked.notes) == 1
+    assert asked.notes[0].startswith("1 earlier finding stays open: JEV gave no usable answer for: f")

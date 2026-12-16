@@ -38,8 +38,20 @@ def test_every_run_records_one_ledger_row(hello, git_repo):
     assert [r["outcome"] for r in runs] == ["blocked", "failed", "ok"]
     assert {(r["command"], r["repo"], r["branch"], r["sha"]) for r in runs} == {
         ("hello", "acme/widget", "main", sha)}
-    assert runs[0]["detail"] == {"greeting": "hi"}
+    assert runs[0]["detail"] == {"scheduled": False, "greeting": "hi"}
     assert runs[0]["duration_ms"] >= 0 and runs[0]["started_at"].endswith("+00:00")
+
+
+@pytest.mark.parametrize("name,value,scheduled", [
+    ("CMEM_PUSH_SCHEDULED", "1", True), ("GITHUB_EVENT_NAME", "schedule", True),
+    ("CMEM_PUSH_SCHEDULED", "0", False), ("GITHUB_EVENT_NAME", "workflow_dispatch", False)])
+def test_every_row_says_whether_a_schedule_started_the_run(hello, git_repo, monkeypatch, name, value, scheduled):
+    hello()
+    monkeypatch.setenv(name, value)
+    assert cli.main(["hello", "--repo", str(git_repo.path)]) == 0
+    assert ledger.last("hello")["detail"]["scheduled"] is scheduled
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "known"]) == 2
+    assert ledger.last("hello")["detail"]["scheduled"] is scheduled, "also when the command fails"
 
 
 def test_a_known_error_keeps_its_exit_code_and_is_recorded(hello, git_repo, capsys):
@@ -49,7 +61,7 @@ def test_a_known_error_keeps_its_exit_code_and_is_recorded(hello, git_repo, caps
     assert json.loads(out) == {"command": "hello", "ok": False, "exit_code": 2, "error": "bad setting"}
     assert "bad setting" in err
     assert ledger.last("hello")["outcome"] == "failed"
-    assert ledger.last("hello")["detail"] == {"error": "bad setting"}
+    assert ledger.last("hello")["detail"] == {"scheduled": False, "error": "bad setting"}
 
 
 def test_an_unexpected_error_is_blocked_not_a_pass(hello, git_repo, capsys):

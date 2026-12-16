@@ -5,7 +5,8 @@
     outcome.rounds     every round, each with what was sent (parts), who answered, the findings and the score
 
 A round asks the first reviewer in the order that answers and scores that round's evidence once. A
-blocking finding fails the head whatever the score. A score at or over review.threshold passes. Under
+blocking finding fails the head whatever the score. A score at or over review.threshold passes (with
+review.calibration set, the probability calibration.py gives the raw score is what is compared). Under
 it, the next round asks a different reviewer, up to review.max_rounds. Nobody answering, or a score
 that could not be had, raises ReviewBlocked (exit 3): neither is ever a pass.
 
@@ -19,7 +20,7 @@ import dataclasses
 import re
 from dataclasses import dataclass, field
 
-from . import briefing, changes, jury, pieces, reviewing
+from . import briefing, calibration, changes, jury, pieces, reviewing
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 CONFIRMED, DISPUTED, UNPROVEN = "confirmed", "disputed", "unproven"
@@ -126,7 +127,7 @@ def digest(piece) -> str:
     return changes.digest(piece["prefix"] + piece["diff"])
 
 
-class _Unanswered(reviewing.ReviewBlocked):
+class Unanswered(reviewing.ReviewBlocked):
     """No reviewer answered on what was sent. The diff may be cut smaller and asked again."""
 
 
@@ -153,11 +154,12 @@ class _Cut:
                 return True
         return False
 
-    def kept(self, passed, threshold) -> dict:
+    def kept(self, passed, review) -> dict:
         """Piece number -> score for the pieces that passed with this same diff before. A verdict needs
-        at least one review, so when every piece passed before, none is kept."""
+        at least one review, so when every piece passed before, none is kept. A stored 0 is the mark of a
+        piece that did not pass, whatever a calibration would make of it."""
         found = {at: passed[digest(piece)] for at, piece in enumerate(self.pieces or [], 1)
-                 if passed.get(digest(piece), 0) >= threshold}
+                 if passed.get(digest(piece), 0) > 0 and calibration.passes(review, passed[digest(piece)])}
         return found if len(found) < self.total else {}
 
     def what(self) -> str:
@@ -171,14 +173,15 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
     blocking finding to the proof and sets its state; without it a blocking finding blocks as reported.
     on_miss(number, asked) is called for each reviewer that was asked in a round and gave no review, with
     its entry of Review.tried, also when the whole review ends with no answer."""
-    threshold, left, rounds, said = cfg.review.threshold, list(order), [], list(earlier)
+    review, left, rounds, said = cfg.review, list(order), [], list(earlier)
+    threshold, calibrated = review.threshold, bool(calibration.points(review))
     cut, standing, kept = _Cut(cfg, subject), {}, None
 
     def end(decision, reason) -> Outcome:
         passes = {digest(cut.pieces[at - 1]): score for at, score in (kept or {}).items()}
         reviewed = {at: part for at, part in standing.items() if cut.pieces}
         good = {at for at, part in reviewed.items()
-                if part.score >= threshold and not any(item.blocks for item in part.items)}
+                if calibration.passes(review, part.score) and not any(item.blocks for item in part.items)}
         passes.update({digest(cut.pieces[at - 1]): reviewed[at].score for at in good})
         # 0 forgets an older pass. It also wins for the same lines elsewhere in a file: both have to pass.
         passes.update({digest(cut.pieces[at - 1]): 0.0 for at in reviewed.keys() - good})
@@ -193,21 +196,23 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                     on_miss(number, asked)
 
         if rounds and not ask:
-            return end(UNSURE, f"the score was {rounds[-1].score:.2f} after round {number - 1} and no other "
-                       "reviewer is left to ask")
+            last = rounds[-1].score
+            was = (f"merge probability was {calibration.compared(review, last):.2f} (raw score {last:.2f})"
+                   if calibrated else f"score was {last:.2f}")
+            return end(UNSURE, f"the {was} after round {number - 1} and no other reviewer is left to ask")
         while True:  # until somebody answers, or the diff cannot be cut smaller
             if kept is None and cut.pieces:
-                kept = cut.kept(subject.passed, threshold)
+                kept = cut.kept(subject.passed, review)
                 if kept:
                     run.notes.append(f"pieces {_listed(sorted(kept))} of {cut.total} passed with this same diff on an "
                                      "earlier head and were not sent again")
             todo = [at for at in range(1, cut.total + 1) if at not in (kept or {})
-                    and (at not in standing or standing[at].score < threshold)]
+                    and (at not in standing or not calibration.passes(review, standing[at].score))]
             try:
                 parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) if cut.pieces else \
                     [_whole(run, cfg, number, ask, subject, said, prove, missed)]
                 break
-            except _Unanswered:
+            except Unanswered:
                 was = cut.what()
                 if all(peer in run.skipped for peer in ask) or not cut.smaller():
                     raise
@@ -225,12 +230,17 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
             proven = sum(item.state == CONFIRMED for item in blocking)
             return end(FAIL, f"{len(blocking)} blocking finding{'' if len(blocking) == 1 else 's'} in round "
                        f"{number}" + (f", {proven} confirmed by a failing test" if proven else ""))
-        if current.score >= threshold:
-            return end(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}"
+        if calibration.passes(review, current.score):
+            said = (f"merge probability of {calibration.compared(review, current.score):.2f} (raw score "
+                    f"{current.score:.2f})" if calibrated else f"merge score of {current.score:.2f}")
+            return end(PASS, f"no blocking finding and a {said} in round {number}"
                        + (f", the lowest of {cut.total} pieces" if cut.pieces else ""))
         left = [peer for peer in left if peer not in current.reviewers]
         said += [f"round {number}, {item.reviewer}: {item.label()} "
                  f"({'disproven: ' + item.why if item.state == DISPUTED else 'open'})" for item in current.items]
+    if calibrated:
+        return end(UNSURE, f"the merge probability stayed under {threshold} after {len(rounds)} rounds "
+                   f"(last: {calibration.told(review, rounds[-1].score)})")
     return end(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds")
 
 
@@ -246,7 +256,7 @@ def _ask(run, cfg, ask, instructions, content, missed) -> reviewing.Review:
         return review
     except reviewing.ReviewBlocked as stop:
         missed(stop.tried)
-        raise _Unanswered(str(stop), stop.tried, stop.timed_out) from None
+        raise Unanswered(str(stop), stop.tried, stop.timed_out) from None
 
 
 def _items(review, number, piece=0) -> list:
