@@ -94,6 +94,22 @@ def test_a_command_over_its_limit_is_told_to_stop_and_is_not_a_pass(tmp_path, ca
     assert told.read_text() == "told", "it got the chance to stop its own models and record the run"
 
 
+def test_a_command_can_be_told_to_stop_when_the_run_itself_ignores_ctrl_c(tmp_path, monkeypatch):
+    """A run started in the background (nohup, a shell's &) is made to ignore Ctrl-C, and a command it starts
+    would inherit that: it could never be told to stop, only killed once its grace was over."""
+    told = tmp_path / "told"
+    counted_from_ready(monkeypatch, tmp_path / "told.ready")
+    monkeypatch.setattr(hourly, "GRACE", 60)
+    was = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        began = time.monotonic()
+        with hourly.lock(SLUG) as held:
+            assert hourly.start([sys.executable, "-c", WAITS, str(told)], tmp_path, held, limit=0.5) is None
+    finally:
+        signal.signal(signal.SIGINT, was)
+    assert told.read_text() == "told" and time.monotonic() - began < 55, "it was told, not left to be killed"
+
+
 def test_one_that_does_not_listen_is_killed(tmp_path, monkeypatch):
     monkeypatch.setattr(hourly, "GRACE", 0.5)
     deaf = "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(60)"

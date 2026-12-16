@@ -1775,8 +1775,11 @@ A run with nobody watching must not go round in circles or spend twice on the sa
 - The LLM Jury's own Stop hook is off (`LLMJURY_CROSS_REVIEW=off`) in what the run starts. With it on,
   every answer from a model that works on a PR would set off another review.
 
-A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. The
-exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
+A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. A
+command that is stopped is told first, with the signal Ctrl-C sends, and has 30 seconds to stop its
+models and record the run before it is killed. That holds when the run itself was started in the
+background (`nohup`, a shell's `&`), where Ctrl-C is ignored: the commands it starts still hear it.
+The exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
 
 ## Path rules
 
