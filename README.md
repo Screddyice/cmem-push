@@ -365,6 +365,35 @@ score = jev.probability(result["answers"]["safe"]) if result else None
 Tests use `tests/fakes/jev`, a stand-in launcher, through the `fake_jev` fixture in
 `tests/fakes/model_fakes.py`.
 
+## Jury bridge
+
+Reviews come from the LLM Jury module, which needs its own Python. `src/cmem_push/jury_bridge.py` is
+the one file that touches it. It runs as a script under the jury's Python, reads one request on
+stdin and prints one JSON answer:
+
+```sh
+echo '{"op": "reviewers", "author": "claude"}' |
+  "$CMEM_PUSH_JURY_PYTHON" src/cmem_push/jury_bridge.py "$CMEM_PUSH_JURY_MODULE"
+```
+
+- `{"op": "reviewers", "author"}` lists the jury's order for that author, its current outages and
+  each reviewer's model.
+- `{"op": "ask", "peer", "author", "instructions", "content"}` asks one reviewer. The answer is the
+  review, or `ok: false` with the kind and the reason: `outage` (not asked), `no_answer` or
+  `bad_answer`.
+- It uses four functions from the jury: `ask_peer`, `chain`, `model_for` and `outages`. If one is
+  missing it exits 3 before it asks anything, so a jury update cannot turn into a wrong answer.
+- One process asks one reviewer. Whatever the jury or a reviewer's CLI prints goes to stderr.
+- Exit codes: 0 the bridge worked, 2 a bad request, 3 for either request when the jury could not
+  be loaded or lacks one of the four functions, and for `reviewers` when the jury failed while
+  listing. A fault inside the jury while one reviewer is asked is `no_answer` from that reviewer
+  (exit 0), and nobody is asked when the outage list cannot be read. Every exit prints one JSON line.
+- A review counts only in the known shape: `approve` with no findings, or `changes_requested`
+  with findings that each say something. Anything else is `bad_answer`.
+
+Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
+`tests/fakes/model_fakes.py`.
+
 ## Development
 
 ### How big a pull request may be
