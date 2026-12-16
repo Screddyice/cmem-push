@@ -110,6 +110,33 @@ SSH agent or a credential helper). When one runs out of time, it and everything 
 stopped. One `gh` call gets 120 seconds, and each tool `doctor` asks gets 30; a tool that hangs
 is reported as a failed call (exit 3).
 
+## JEV decisions
+
+`src/cmem_push/jev.py` is how a command asks JEV a bounded question, such as which reviewer fits a
+change or whether a pull request is safe to merge. It starts the launcher named by `CMEM_PUSH_JEV`
+(default `~/.local/bin/jev-mcp`), sends one request over stdio and reads the answer.
+
+```python
+from cmem_push import jev
+
+question = {"safe": {"type": "noul", "criteria": {"true": "...", "false": "..."},
+                     "instructions": "Is this pull request safe to merge into staging?"}}
+result = jev.decide(evidence, question)
+score = jev.probability(result["answers"]["safe"]) if result else None
+```
+
+- `decide` returns `{"answers", "cost", "clipped"}`, or `None` when JEV could not answer. `None` is
+  never a pass. `must_decide` makes the same call and raises `JevError` (exit 3) with the reason.
+- `settled(answer)` gives the label of a `choice` answer, or `None` when JEV is unsure: confidence
+  under 0.80, the top two probabilities closer than 0.20, or the label `needs_review`.
+- Each request is sent once. A request that timed out may have been billed, so it is not sent again.
+- Text is cut to 29,000 characters, context to 20,000 and the whole request to 60,000 bytes.
+  `clipped` says when something was cut.
+- A request that matches a secret pattern (`jev.has_secret`) is refused before anything is sent.
+
+Tests use `tests/fakes/jev`, a stand-in launcher, through the `fake_jev` fixture in
+`tests/fakes/model_fakes.py`.
+
 ## Development
 
 Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.

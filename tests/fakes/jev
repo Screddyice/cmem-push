@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Fake JEV launcher for tests. It speaks the same stdio JSON-RPC as the real one and calls nothing.
+
+State file (JSON, path in CMEM_PUSH_FAKE_JEV_STATE), every key optional:
+    {"answers": {"<question id>": {...}},   what jev_decide answers
+     "cost": 0.0004,                         reported as usage.cost
+     "mode": "ok"}                           see below
+
+Modes: "ok" answers in structuredContent; "text" answers only as JSON text in content; "is_error"
+answers with isError; "rpc_error" answers with a JSON-RPC error; "no_answers" answers without the
+answers key; "garbage" prints a line that is not JSON; "silent" prints nothing; "exit" prints to
+stderr and exits 1 before reading; "hang" sleeps for "seconds" (default 30).
+
+Every message it reads is appended to a JSONL log (<state file>.log), so a test can check what was
+sent. It answers the tool call only after initialize and notifications/initialized, in that order.
+"""
+import json
+import os
+import sys
+import time
+
+
+def main() -> int:
+    path = os.environ.get("CMEM_PUSH_FAKE_JEV_STATE")
+    if not path:
+        sys.stderr.write("fake jev: CMEM_PUSH_FAKE_JEV_STATE is not set\n")
+        return 2
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    mode = state.get("mode", "ok")
+    if mode == "exit":
+        sys.stderr.write("JEV startup failed: check the protected credential file and installed runtime.\n")
+        return 1
+    if mode == "hang":
+        time.sleep(state.get("seconds", 30))
+        return 0
+    seen = []
+    with open(path + ".log", "a", encoding="utf-8") as log:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            message = json.loads(line)
+            log.write(json.dumps(message) + "\n")
+            log.flush()
+            method = message.get("method")
+            if method == "initialize":
+                reply(message["id"], {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                      "serverInfo": {"name": "fake-jev", "version": "0"}})
+            elif method == "tools/call":
+                if seen != ["initialize", "notifications/initialized"]:
+                    error(message["id"], f"tools/call before the handshake finished: {seen}")
+                elif message["params"].get("name") != "jev_decide":
+                    error(message["id"], "unknown tool")
+                else:
+                    answer(message["id"], mode, state)
+            seen.append(method)
+    return 0
+
+
+def reply(ident, result) -> None:
+    print(json.dumps({"jsonrpc": "2.0", "id": ident, "result": result}), flush=True)
+
+
+def error(ident, text) -> None:
+    print(json.dumps({"jsonrpc": "2.0", "id": ident, "error": {"code": -32000, "message": text}}), flush=True)
+
+
+def answer(ident, mode, state) -> None:
+    body = {"answers": state.get("answers", {}), "usage": {"cost": state.get("cost", 0.0)}}
+    if mode == "silent":
+        return
+    if mode == "garbage":
+        print("this line is not JSON", flush=True)
+    elif mode == "rpc_error":
+        error(ident, "internal error")
+    elif mode == "is_error":
+        # the answers ride along on purpose: a client that ignores isError would take them as real
+        reply(ident, {"isError": True, "structuredContent": body,
+                      "content": [{"type": "text", "text": "request over the size limit"}]})
+    elif mode == "no_answers":
+        reply(ident, {"structuredContent": {"usage": body["usage"]}})
+    elif mode == "text":
+        reply(ident, {"content": [{"type": "text", "text": json.dumps(body)}]})
+    else:
+        reply(ident, {"structuredContent": body, "content": [{"type": "text", "text": json.dumps(body)}]})
+
+
+if __name__ == "__main__":
+    sys.exit(main())
