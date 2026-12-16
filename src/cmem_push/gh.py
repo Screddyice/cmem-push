@@ -12,6 +12,7 @@ from . import CmemError, proc
 PR_FIELDS = ("number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,"
              "mergeable,labels")
 PR_LIMIT = 1000  # pr_list asks for this many and fails when it gets them, so a cut-off list is never used
+PERMISSIONS = ("admin", "maintain", "write", "triage", "read", "none")
 PR_STATES = ("open", "closed", "merged", "all")
 MERGE_METHODS = ("merge", "squash", "rebase")
 STATUS_STATES = ("error", "failure", "pending", "success")
@@ -115,7 +116,7 @@ def default_branch(slug) -> str:
 def _pr(ref) -> str:
     """A PR number, branch or URL as one gh argument. A branch can be named --admin: never pass that on."""
     ref = "" if ref is None else str(ref)
-    if not ref or ref.startswith("-"):
+    if not ref.strip() or ref.startswith("-") or any(c.isspace() or ord(c) < 32 for c in ref):
         raise GhError(f"refusing the PR reference {ref!r}: gh would read it as a flag, or as no PR at all")
     return ref
 
@@ -142,18 +143,24 @@ def _title(title) -> str:
     return title
 
 
+def _fields(fields) -> str:
+    if not isinstance(fields, str) or not re.fullmatch(r"[A-Za-z]+(,[A-Za-z]+)*", fields):
+        raise GhError(f"refusing the field list {fields!r}: want names joined by commas")
+    return fields
+
+
 def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
     """One PR by number, branch or URL."""
-    return _json(run(["pr", "view", _pr(ref), "--repo", _repo(slug), "--json", fields]))
+    return _json(run(["pr", "view", _pr(ref), "--repo", _repo(slug), "--json", _fields(fields)]))
 
 
 def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
     if state not in PR_STATES:
         raise GhError(f"refusing the PR state {state!r}: must be one of {PR_STATES}")
     args = ["pr", "list", "--repo", _repo(slug), "--state", state]
-    args += ["--base", _branch(base, "the base branch")] if base else []
-    args += ["--head", _branch(head, "the head branch")] if head else []
-    found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
+    args += ["--base", _branch(base, "the base branch")] if base is not None else []
+    args += ["--head", _branch(head, "the head branch")] if head is not None else []
+    found = _json(run(args + ["--json", _fields(fields), "--limit", PR_LIMIT]))
     if not isinstance(found, list):
         raise GhError(f"gh gave an unexpected answer for the PR list: {type(found).__name__}, not a list")
     if len(found) >= PR_LIMIT:
@@ -216,8 +223,15 @@ def pr_mergeable(slug, number) -> str:
 def check_runs(slug, sha) -> list[dict]:
     """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
     pages = api(f"repos/{_repo(slug)}/commits/{_seg(sha, 'the commit')}/check-runs?per_page=100", paginate=True)
+    pages = pages if isinstance(pages, list) else [pages]
+    if not pages or not all(isinstance(page, dict) and isinstance(page.get("check_runs"), list) for page in pages):
+        raise GhError("gh gave an unexpected answer for check runs: not an object with a check_runs list")
     with _shape("check runs"):
-        runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
+        runs = [run for page in pages for run in page["check_runs"]]
+    counted = pages[0].get("total_count")
+    if isinstance(counted, int) and not isinstance(counted, bool) and len(runs) < counted:
+        raise GhError(f"gh returned {len(runs)} of {counted} check runs, so some may be missing")
+    with _shape("check runs"):
         return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
 
 
@@ -233,12 +247,18 @@ def statuses(slug, sha) -> list[dict]:
 def set_status(slug, sha, context, state, description="") -> None:
     if state not in STATUS_STATES:
         raise ValueError(f"status state must be one of {STATUS_STATES}")
+    context = "" if context is None else str(context)
+    if not context.strip() or any(c in "\r\n\t" or ord(c) < 32 for c in context):
+        raise GhError(f"refusing the status name {context!r}: empty, or it holds a line break")
     api(f"repos/{_repo(slug)}/statuses/{_seg(sha, 'the commit')}", "POST",
-        {"state": state, "context": context, "description": description[:140]})
+        {"state": state, "context": context, "description": " ".join(str(description).split())[:140]})
 
 
 def permission(slug, login) -> str:
-    """admin, write, read or none."""
+    """One of PERMISSIONS. GitHub's older answer names only admin, write, read and none."""
     found = api(f"repos/{_repo(slug)}/collaborators/{_seg(login, 'the login')}/permission")
     with _shape("the permission"):
-        return found["permission"]
+        level = found["permission"]
+    if level not in PERMISSIONS:
+        raise GhError(f"gh gave an unexpected answer for the permission: {level!r}")
+    return level
