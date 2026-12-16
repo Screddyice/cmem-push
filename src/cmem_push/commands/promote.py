@@ -123,7 +123,7 @@ def run(args) -> int:
         candidate, production = promotion.pin(repo, cfg)
         same = candidate == production
         if not same:
-            trust = staging.Trust(slug, cfg.review.trusted_reviewers)
+            trust = staging.Trust(slug, cfg.review.trusted_reviewers, cfg.stage.ci_account)
             found["refused"] = promotion.why_not(repo, slug, cfg, candidate, production, trust)
             changed, loose = promotion.cargo(repo, slug, production, candidate)
             found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed, promotion.ignored(cfg))

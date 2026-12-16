@@ -90,7 +90,7 @@ def test_a_status_from_an_account_that_is_not_trusted_is_done_again_and_says_why
     assert code == 0 and log.read_text() == "deploy\n"
     assert found["warnings"] == ["the cmem-push/staging status on staging is from ci, who is neither an admin nor a "
                                  "trusted reviewer, so the staging commands ran again. If that account is your CI, "
-                                 "list it in review.trusted_reviewers."]
+                                 "set stage.ci_account to it."]
 
 
 def test_a_command_that_could_not_run_is_an_error_status_and_exit_3(run_cli, hub):

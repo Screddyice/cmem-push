@@ -9,6 +9,7 @@ description: Finish a pull request that cannot land as it is, on its own branch,
 cmem-push resolve --pr N            # work in a clean worktree and say what would be pushed
 cmem-push resolve --pr N --push     # push the result to the PR's own branch
 cmem-push resolve --all --push
+cmem-push resolve --all --own      # only branches of this repo, no person's draft
 cmem-push resolve --instructions    # agent instruction files that contradict each other
 ```
 

@@ -9,7 +9,7 @@ pull request whose head already has a verdict is listed and does not change how 
 """
 import dataclasses
 
-from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, steps
+from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, staging, steps
 
 
 def register(subparsers):
@@ -83,7 +83,8 @@ def _each(args, models, opts, quiet, listed, seen=()) -> dict:
             if number in seen:
                 continue
             seen.add(number)
-            if pr.get("isDraft"):
+            # A later part of a stack of ours is a draft until stage lands it, so it is reviewed all the same.
+            if pr.get("isDraft") and not staging.split_draft(gh.pr_view(args.slug, number, staging.OWN_FIELDS)):
                 skipped.append({"pr": number, "why": "it is a draft"})
                 continue
             try:

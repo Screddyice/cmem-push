@@ -75,8 +75,9 @@ installed last, and a skill that leaves the channel loses its link.
 
 Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
 `CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
-Python that ran `install`. It follows the channel installed last. If the folder is not on your
-`PATH`, the run says so; it never edits a shell profile.
+Python that ran `install`. It follows the channel installed last, and it tells Python not to write
+its cache files, so running the tool never adds a file to its own checkout. If the folder is not on
+your `PATH`, the run says so; it never edits a shell profile.
 
 `install` never replaces a file or link it did not make. `~/.cmem-push/install.json` lists the
 checkout it cloned, every link it made and the launcher it wrote. It changes a path only when the
@@ -547,12 +548,33 @@ A pull request is ready when all of these hold:
   an admin on the repo, or a login in `review.trusted_reviewers`. A status from anyone else is
   named in the report and does not count.
 
+The CI account. The hourly `to-staging.yml` sets `cmem-push/staging` as the account the workflow
+runs as, and `promote` reads it the next day; `pr-check.yml` sets `cmem-push/size` and the promote
+workflow `cmem-push/preflight`. `stage.ci_account` names that account (`init` writes
+`"github-actions[bot]"`, the account GitHub's own workflow token posts as; if the workflows use a
+`CMEM_PUSH_TOKEN`, name that token's account instead). Its statuses are trusted for
+`cmem-push/staging`, `cmem-push/preflight` and `cmem-push/size` only, never for `cmem-push/review` or
+`cmem-push/integration`, even when the same login is an admin or listed in `review.trusted_reviewers`.
+The account is matched on the creator login GitHub reports for the status, not on anything written in
+it. Empty, the default, trusts nobody extra. What this trades: anyone who can run a workflow in the
+repo can set those three statuses, which is no more than a collaborator can already do by pushing to
+the branch on a repo without branch protection. A review still has to come from an admin or a listed
+reviewer.
+
 Stacks. A pull request whose base is another open pull request's head branch is stacked on it. The
 parent lands first, and the report shows the child as landing after it, once it is retargeted to
 the base branch. A pull request that cannot land holds up only what is stacked on it: the rest of
 the queue goes on. That holds for a parked one too, and its line says why it was parked when this
 machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
 are reported and never land.
+
+Our own drafts. `pr --split` opens every part after the first as a draft, so nobody reviews or lands
+it by mistake before the part under it is in. `stage` marks such a part ready for review right before
+it lands it, in the same run, bottom of the stack first. That is a draft from a branch of this repo
+named `<branch>-part-<k>` with k of 2 or more, whose description holds the block `pr` writes, and that
+is ready in every other respect. Any other draft stays a draft: one from a fork, one with the `hold`
+label, a part 1, and one a person opened. A part of ours that is held by something else stays a draft
+too, and the report says what holds it. `review --all` reviews such parts though they are drafts.
 
 `cmem-push status` lists what is parked and why. GitHub's `parked` label says which pull requests
 are, since a person takes the label off to put one back in the queue. The reason comes from this
@@ -1072,6 +1094,9 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
   with something to finish. It leaves a PR alone when its last record on the same head is
   `blocked`, `held` or `incident`, so a PR that could not be finished is not tried again every
   hour; a new commit by the author puts it back. `--pr N` works on that PR whatever its record.
+- `--all --own` takes only PRs on a branch this tool may finish on its own: a branch of this repo
+  that is not a person's draft (a later part of a `pr --split` stack counts, though it is a draft).
+  A fork's PR and a person's draft are listed as skipped. The hourly run chooses with the same rule.
 - A PR that touches a `paths.protected` path without an owner's sign-off is not worked on.
 - Exit 0 when every PR ended finished or with nothing to do. Exit 1 when a PR could not be
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
@@ -1576,7 +1601,7 @@ are the defaults:
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
-  "stage": {"retarget": true},
+  "stage": {"retarget": true, "ci_account": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7},
@@ -1681,8 +1706,8 @@ CI never calls a model, so reviews run on a person's machine, on a schedule that
 [`cmem-push install --schedule`](#review-every-hour) turns on. `python -P -m cmem_push.hourly --repo
 PATH --slug owner/name` is one unattended run for one repo:
 
-1. `cmem-push resolve --pr N --push` for each open PR into the base branch that comes from a branch
-   of this repo, is not a draft, and cannot land as it is: it conflicts with the base, has open
+1. `cmem-push resolve --pr N --push` for each open PR into the base branch that `resolve --all --own`
+   would take (a branch of this repo that is not a person's draft) and that cannot land as it is: it conflicts with the base, has open
    blocking findings or a triage gap list, or carries generated files. A contributor's branch is left
    to you. After an hour no further PR is started on.
 2. `cmem-push review --all`, which reviews every open PR that has no status on its head.
@@ -1797,8 +1822,9 @@ asks GitHub which parts were merged into the base (`cmem_push/landed.py`) and go
 under the numbers they had: the next part is moved to the base and taken out of draft, unless you
 give `--draft`. Until your branch holds what landed, `pr` stops before any test (exit code 3) and
 says so. `README.md` may conflict in that merge, because the part that landed holds some of your
-README change; your side already has those words. `stage` moves the next part to the base too when
-it lands a part, but leaves it a draft.
+README change; your side already has those words. You do not have to: `stage` moves the next part to
+the base when it lands a part, and marks it ready and lands it in the same run once its checks and its
+review are green (see "Our own drafts" under `stage`).
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 
@@ -2091,6 +2117,8 @@ result.ok, result.model, result.output, result.attempts, result.reason
   PATH, then `~/.local/bin/route-model`. No router raises `RouterError` (exit 3).
 - It is called once as `route-model run --host H --cwd DIR [--read-only] [--escalate]`, with the
   task on stdin. The router picks the model and moves to the next one when a provider is out.
+- It runs with `LLMJURY_CROSS_REVIEW=off`, so a `resolve` you start by hand does not set off the LLM
+  Jury's own Stop hook on every answer a model gives.
 - `ok` is true when a model served the task, and `model` names it. When every model failed, `ok`
   is false and `reason` lists each one with why. The caller treats that as blocked.
 - `output` is the start of the model's reply. The router keeps only the first 400 characters, so

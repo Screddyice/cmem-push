@@ -123,3 +123,15 @@ def test_a_repo_name_that_is_not_a_plain_one_never_becomes_a_file_name(slug):
 def test_the_label_holds_the_repo_and_ignores_case():
     assert hourly.label("Acme/Widget.js") == "cmem-push.review.acme.widget.js"
     assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL, "importing it changes nothing"
+
+
+def test_the_hourly_resolve_picks_the_pull_requests_resolve_own_would(cfg, monkeypatch, fake_gh):
+    from cmem_push import opening
+    part = {"isDraft": True, "headRefName": "feat/big-part-2", "body": f"{opening.START}\n{opening.END}"}
+    fake_gh.rule(r"^pr list", [pull(number=n, mergeable="CONFLICTING", **over) for n, over in (
+        (4, {}), (5, {"isCrossRepository": True}), (6, {"isDraft": True}), (7, part))])
+    started = []
+    monkeypatch.setattr(hourly, "start", lambda cmd, *args, **more: started.append(cmd[cmd.index("--pr") + 1]) or 0)
+    assert hourly.resolve(SLUG, cfg, held=None) == 0 and started == ["4", "7"]
+    argv = fake_gh.calls()[0]["argv"]
+    assert {"headRefName", "body", "isDraft", "isCrossRepository"} <= set(argv[argv.index("--json") + 1].split(","))

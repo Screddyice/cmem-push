@@ -39,7 +39,7 @@ DEFAULTS = {
     "resolve": {"host": "claude", "max_attempts": 2},
     "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "",
                 "overlap_ignore": ["README.md"]},  # every PR updates it, so two that did meet nowhere
-    "stage": {"retarget": True},
+    "stage": {"retarget": True, "ci_account": ""},  # the account CI runs as: trusted for what CI sets only
     "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
                "max_clean_blocked": 0.25, "max_error_rate": 0.3},
     "bench": {"escape_days": 7},

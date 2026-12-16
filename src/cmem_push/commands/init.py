@@ -13,6 +13,7 @@ WORKFLOWS = Path(".github") / "workflows"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")  # owner/name, and nothing YAML could read otherwise
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]*")
 THERE = "it was already there"
+CI_ACCOUNT = "github-actions[bot]"  # who the workflows set statuses as with GitHub's own token (stage.ci_account)
 
 
 def register(subparsers):
@@ -141,6 +142,8 @@ def run(args) -> int:
             (text, settings), not_found, fitting = _recipe(args), [], []
         else:
             settings, not_found = _detected(args, branches["production"])
+            if not args.no_workflows:  # their staging, preflight and size statuses count; a review from them never
+                settings["stage"] = {"ci_account": CI_ACCOUNT}
             text, fitting = json.dumps(settings, indent=2) + "\n", recipes.matching(args.repo, args.slug)
         files = {Path(config.FILE): text}
         tool = None
