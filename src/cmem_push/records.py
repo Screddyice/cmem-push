@@ -1,11 +1,13 @@
-"""What the commands remember between runs: reviews, their findings and what was done to each PR.
+"""What the commands remember between runs: reviews, findings, PR actions, resolutions, baselines, evals.
 
-Every function takes db=None like ledger.py (None is this channel's ledger). A write returns the new
-row's id. A read returns dicts, oldest first. Whatever could not be read or written raises
+Every function takes db=None like ledger.py (None is this channel's ledger). An add_ or start_ write
+returns the new row's id (add_findings: a list of ids); set_, put_ and finish_ return nothing. A read
+returns dicts, oldest first. Whatever could not be read or written raises
 LedgerError: a failed read is never an empty list. People are GitHub logins; an email address is
 taken out of free text and refused in a name column.
 """
 import contextlib
+import json
 import math
 import re
 import sqlite3
@@ -17,9 +19,12 @@ from .ledger import LedgerError
 SEVERITIES = ("blocking", "minor")
 OUTCOMES = ("open", "fixed", "dismissed")
 ACTIONS = ("triaged", "landed", "closed", "blocked", "held", "approved", "skipped", "finished", "incident")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+KINDS = ("merge", "gaps", "instructions")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}")  # ends in letters: lodash@4.17.21 is no address
 _FINDING = re.compile(r"\s*\[(\w+)\]\s*(.*)", re.S)
-_NUMBERS = ("round", "seconds", "blocking", "minor", "score", "cost", "confidence")
+_FLAGS = ("verified", "named", "caught", "evidence_match", "false_alarm")
+_WHOLE = ("round", "blocking", "minor", "attempt", "noise", "cases", "run_id", "review_id", "finding_id", "eval_run_id")
+_NUMBERS = ("seconds", "score", "cost", "confidence", "jev_cost")
 
 
 @contextlib.contextmanager
@@ -49,6 +54,11 @@ def _text(value) -> str:
     return _EMAIL.sub("[email removed]", "" if value is None else str(value))
 
 
+def scrub(text) -> str:
+    """text as the ledger keeps it: any email address replaced. Compare a stored baseline name with this."""
+    return _text(text)
+
+
 def _name(value, what) -> str:
     value = "" if value is None else str(value)
     if _EMAIL.search(value):
@@ -62,14 +72,33 @@ def _one_of(value, allowed, what):
     return value
 
 
-def _pr(value):
-    if type(value) is not int or value < 1:
+def _pr(value, optional=False):
+    if not (value is None and optional) and (type(value) is not int or value < 1):
         raise LedgerError(f"the PR number must be a whole number above 0, not {value!r}")
     return value
 
 
-def _dicts(rows) -> list[dict]:
-    return [dict(row) for row in rows]
+def _strings(value) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("not a list of names")
+    return value
+
+
+def _dicts(rows, what="row") -> list[dict]:
+    """Rows as dicts: 0/1 columns as True/False, failures_json as "failures", reviewers as a list."""
+    out = []
+    for row in rows:
+        item = dict(row)
+        item.update({key: bool(item[key]) for key in _FLAGS if item.get(key) is not None})
+        try:
+            if "failures_json" in item:
+                item["failures"] = _strings(json.loads(item.pop("failures_json")))
+            if "reviewers" in item:
+                item["reviewers"] = _strings(json.loads(item["reviewers"]))
+        except ValueError as exc:
+            raise LedgerError(f"cannot read the ledger: a {what} is damaged ({exc})") from None
+        out.append(item)
+    return out
 
 
 def _where(**equals) -> tuple[str, list]:
@@ -77,11 +106,24 @@ def _where(**equals) -> tuple[str, list]:
     return (" WHERE " + " AND ".join(f"{column} = ?" for column in wanted) if wanted else ""), list(wanted.values())
 
 
-def _insert(conn, table, **values) -> int:
-    for column in _NUMBERS:  # sqlite would keep "fast" in a number column and turn NaN into "no value"
-        value = values.get(column)
-        if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+def _numbers(**values) -> None:
+    """Refuse what sqlite would keep as given: "fast" or 1.5 in a whole-number column, true as 1, NaN as
+    "no value", "no" as a yes. None is left to the table, which knows whether the column may be empty."""
+    for column, value in values.items():
+        if value is None:
+            continue
+        if column in _FLAGS and type(value) is not bool:  # "no" would be stored as true
+            raise LedgerError(f"{column} must be true or false, not {value!r}")
+        if column in _WHOLE and type(value) is not int:
+            raise LedgerError(f"{column} must be a whole number, not {value!r}")
+        if column in _NUMBERS and (type(value) not in (int, float) or not math.isfinite(value)):
             raise LedgerError(f"{column} must be a number, not {value!r}")
+
+
+def _insert(conn, table, **values) -> int:
+    _numbers(**values)
+    for column, value in values.items():  # free text was scrubbed before it got here; what is left is a name
+        _name(value if isinstance(value, str) else "", column)
     marks = ", ".join("?" * len(values))
     return conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({marks})", list(values.values())).lastrowid
 
@@ -107,6 +149,9 @@ def _finding(item) -> tuple[str, str]:
 
 def _add_findings(conn, review_id, found) -> list[int]:
     """Store them and count them again on the review, so its two totals never trail its stored findings."""
+    _numbers(review_id=review_id)
+    if not conn.execute("SELECT 1 FROM reviews WHERE id = ?", (review_id,)).fetchone():
+        raise LedgerError(f"no review {review_id!r} in the ledger")
     ids = [_insert(conn, "findings", review_id=review_id, severity=severity, text=text) for severity, text in found]
     if ids:
         conn.execute("UPDATE reviews SET blocking = (SELECT count(*) FROM findings WHERE review_id = :id AND "
@@ -142,6 +187,7 @@ def add_findings(review_id, findings, db=None) -> list[int]:
 
 def set_finding_outcome(finding_id, outcome, note="", db=None) -> None:
     _one_of(outcome, OUTCOMES, "outcome")
+    _numbers(finding_id=finding_id)
     with _ledger(db, "update the finding", write=True) as conn:
         done = conn.execute("UPDATE findings SET outcome = ?, note = ? WHERE id = ?", (outcome, _text(note), finding_id))
         if done.rowcount != 1:
@@ -202,3 +248,95 @@ def open_incidents(repo, db=None) -> list[dict]:
         return _dicts(conn.execute(
             "SELECT * FROM pr_actions a WHERE repo = ? AND action = 'incident' AND id = "
             "(SELECT max(id) FROM pr_actions WHERE repo = a.repo AND pr = a.pr) ORDER BY id", (repo,)))
+
+
+def add_resolution(repo, pr, sha, kind, attempt=1, diagnoser="", solver="", seconds=0.0, verified=False, reason="",
+                   run_id=None, db=None) -> int:
+    """One attempt by resolve. pr may be None only when kind is "instructions"."""
+    _one_of(kind, KINDS, "kind")
+    with _ledger(db, "record the resolution", write=True) as conn:
+        return _insert(conn, "resolutions", run_id=run_id, repo=repo, pr=_pr(pr, kind == "instructions"), sha=sha, kind=kind,
+                       attempt=attempt, diagnoser=_name(diagnoser, "the diagnoser"), solver=_name(solver, "the solver"),
+                       seconds=seconds, verified=verified, reason=_text(reason), created_at=_now())
+
+
+def resolutions(repo=None, db=None) -> list[dict]:
+    where, params = _where(repo=repo)
+    with _ledger(db, "read the resolutions") as conn:
+        return _dicts(conn.execute(f"SELECT * FROM resolutions{where} ORDER BY id", params))
+
+
+def put_baseline(repo, sha, command, failures, seconds, db=None) -> None:
+    """Keep the names of the tests that fail on this sha with this command. Putting again replaces them,
+    and created_at becomes the time of the run now stored. A test id or a command may carry an email
+    address (a parametrized case): both are kept scrubbed, so compare a fresh name through scrub()."""
+    if not isinstance(failures, (list, tuple)) or not all(isinstance(name, str) for name in failures):
+        raise LedgerError("a baseline's failures must be a list of test names")
+    _numbers(seconds=seconds)
+    repo, sha, command, failures = _name(repo, "repo"), _name(sha, "sha"), _text(command), [_text(name) for name in failures]
+    with _ledger(db, "record the baseline", write=True) as conn:
+        conn.execute("INSERT INTO baselines (repo, sha, command, failures_json, seconds, created_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (repo, sha, command) DO UPDATE SET "
+                     "failures_json = excluded.failures_json, seconds = excluded.seconds, created_at = excluded.created_at",
+                     (repo, sha, command, json.dumps(failures), seconds, _now()))
+
+
+def get_baseline(repo, sha, command, db=None) -> dict | None:
+    """{"failures": [names], "seconds", "created_at", ...}, or None when this sha was never run."""
+    with _ledger(db, "read the baseline") as conn:
+        rows = _dicts(conn.execute("SELECT * FROM baselines WHERE repo = ? AND sha = ? AND command = ?",
+                                   (repo, sha, _text(command))), "baseline")
+    return rows[0] if rows else None
+
+
+def start_eval_run(suite, cases, reviewers, db=None) -> int:
+    """cases is how many cases (a number, or the cases themselves); reviewers is a list of names."""
+    names = reviewers.split(",") if isinstance(reviewers, str) else reviewers
+    if not isinstance(names, (list, tuple)) or not names or not all(isinstance(name, str) for name in names):
+        raise LedgerError(f"an eval run needs its reviewers as a list of names, not {reviewers!r}")
+    names = [_name(name, "a reviewer").strip() for name in names]
+    if not all(names):
+        raise LedgerError("a reviewer name is empty")
+    with _ledger(db, "start the eval run", write=True) as conn:
+        return _insert(conn, "eval_runs", suite=suite, started_at=_now(), reviewers=json.dumps(names),
+                       cases=len(cases) if isinstance(cases, (list, tuple)) else cases)
+
+
+def add_eval_result(eval_run_id, case_id, label, reviewer, category="", model="", verdict="", named=None, caught=None,
+                    evidence_match=None, false_alarm=None, noise=0, score=None, seconds=0.0, error="", db=None) -> int:
+    """One reviewer's answer on one case. A second answer for the same case and reviewer in a run is refused
+    by the table itself: eval_results is UNIQUE (eval_run_id, case_id, reviewer) in 0002_records.sql.
+
+    named is JEV's answer that a finding names the defect. caught, evidence_match and false_alarm stay
+    None when they do not apply or the reviewer gave no answer (error says why)."""
+    with _ledger(db, "record the eval result", write=True) as conn:
+        return _insert(conn, "eval_results", eval_run_id=eval_run_id, case_id=case_id, label=label, category=category,
+                       reviewer=_name(reviewer, "the reviewer"), model=_name(model, "the model"),
+                       verdict=_name(verdict, "the verdict"), named=named, caught=caught,
+                       evidence_match=evidence_match, false_alarm=false_alarm, noise=noise, score=score,
+                       seconds=seconds, error=_text(error))
+
+
+def finish_eval_run(eval_run_id, jev_cost, db=None) -> None:
+    """Close the run with its whole JEV cost. A resumed run is finished again and the later call wins."""
+    _numbers(eval_run_id=eval_run_id, jev_cost=jev_cost)
+    with _ledger(db, "finish the eval run", write=True) as conn:
+        done = conn.execute("UPDATE eval_runs SET finished_at = ?, jev_cost = ? WHERE id = ?",
+                            (_now(), jev_cost, eval_run_id))
+        if done.rowcount != 1:
+            raise LedgerError(f"no eval run {eval_run_id!r} in the ledger")
+
+
+def eval_runs(suite=None, db=None) -> list[dict]:
+    where, params = _where(suite=suite)
+    with _ledger(db, "read the eval runs") as conn:
+        return _dicts(conn.execute(f"SELECT * FROM eval_runs{where} ORDER BY id", params), "eval run")
+
+
+def eval_results(run_id=None, suite=None, db=None) -> list[dict]:
+    """Eval answers with their run's "suite", for one run, one suite, both or everything."""
+    _numbers(eval_run_id=run_id)
+    where, params = _where(**{"e.eval_run_id": run_id, "r.suite": suite})
+    with _ledger(db, "read the eval results") as conn:
+        return _dicts(conn.execute("SELECT e.*, r.suite FROM eval_results e JOIN eval_runs r ON r.id = e.eval_run_id"
+                                   f"{where} ORDER BY e.id", params))
