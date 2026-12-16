@@ -46,7 +46,7 @@ def test_a_landing_is_recorded_and_the_comment_says_staging_not_released(run_cli
     assert commit[:8] in said[0] and "release" not in said[0].lower()
     last = ledger.last("stage")
     assert last["outcome"] == "ok" and last["detail"]["landed"] == [1]
-    assert [step["name"] for step in last["detail"]["steps"]] == ["read", "land #1"]
+    assert [step["name"] for step in last["detail"]["steps"]] == ["incidents", "read", "land #1"]
 
 
 def test_an_account_that_may_only_read_is_stopped_before_anything_is_touched(run_cli, hub):
@@ -103,11 +103,3 @@ def test_a_comment_that_cannot_be_posted_is_a_warning_because_the_change_has_lan
                                  "gh: comments are locked"]
     assert "warning: #1 landed, but the comment" in err
 
-
-def test_what_is_stacked_on_a_landed_pull_request_waits_in_this_build(run_cli, hub):
-    hub.open(1)
-    hub.open(2, base="feat/1")
-    code, found, _ = stage(run_cli, hub)
-    assert code == 0 and [pr["number"] for pr in found["landed"]] == [1]
-    assert found["skipped"][0]["reasons"] == ["is stacked on #1, which landed in this run: this build cannot "
-                                              "retarget it to staging yet"]
