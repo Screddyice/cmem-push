@@ -43,7 +43,7 @@ def test_it_has_the_shape_of_a_workflow(path):
     assert text.count("${{") == text.count("}}") and not re.search(r"\$\{\{[^}]*\n", text)
     assert re.search(r"^    runs-on: \S+$", text, re.M) and re.search(r"^    timeout-minutes: \d+$", text, re.M)
     uses = re.findall(r"^ +(?:- )?uses: (\S+)", text, re.M)
-    assert uses and all(re.fullmatch(r"actions/[a-z-]+@v\d+", used) for used in uses), uses
+    assert uses and all(re.fullmatch(r"actions/[a-z-]+(/[a-z-]+)?@v\d+", used) for used in uses), uses
 
 
 @names
@@ -107,3 +107,55 @@ def test_this_repos_own_workflows_run_the_code_they_checked_out(name):
     text = (OURS / name).read_text(encoding="utf-8")
     assert "PYTHONPATH: src" in text and not any(placeholder in text for placeholder in PLACEHOLDERS)
     assert ".cmem-push-tool" not in text
+
+
+TOOL_TOKEN = "${{ secrets.CMEM_PUSH_TOKEN || github.token }}"
+
+
+def _step(text, name) -> str:
+    """The text of the step with this name, up to the next step."""
+    return text.split(f"- name: {name}\n", 1)[1].split("\n      - ", 1)[0]
+
+
+@pytest.mark.parametrize("name", [*SCHEDULED, "pr-check.yml"])
+def test_every_template_fetches_the_tool_with_the_same_token_rule(name):
+    """A private tool repo needs CMEM_PUSH_TOKEN to be fetched; the workflow's own token is only the fallback."""
+    fetch = _step((TEMPLATES / name).read_text(encoding="utf-8"), "Get cmem-push")
+    assert f"token: {TOOL_TOKEN}" in fetch and "persist-credentials: false" in fetch
+    assert {line.strip() for line in fetch.splitlines() if line.strip().startswith("token:")} == {f"token: {TOOL_TOKEN}"}
+
+
+HOME = "${{ runner.temp }}/cmem-push"
+LEDGER_KEY = "cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}"
+
+
+@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
+@pytest.mark.parametrize("name", SCHEDULED)
+def test_the_ledger_is_kept_between_runs_in_the_actions_cache(folder, name):
+    """stage and promote read earlier runs (an incident, an unfinished deploy), so the ledger is restored
+    first and saved last, also after a failure. Both workflows share one key prefix: promote reads what
+    stage recorded. A plain miss (the first run, an evicted cache) is said and the run goes on. A restore
+    that errored stops the job before the command runs and saves nothing: an empty ledger saved under a
+    newer key would be the one every later run restores, and the incident in the older one would be lost."""
+    text = (folder / name).read_text(encoding="utf-8")
+    steps = re.findall(r"^      - (?:name: (.+)|uses: (\S+))$", text, re.M)
+    order = [named or used for named, used in steps]
+    restore, stop, empty, save = ("Restore the ledger", "Stop when the ledger could not be restored",
+                                  "Say when the ledger started empty", "Save the ledger")
+    command = next(step for step in order if step.startswith(("Land ready", "Promote staging")))
+    assert (order.index(restore) < order.index(stop) < order.index(empty) < order.index(command)
+            < order.index(save) == len(order) - 1)
+    got = _step(text, restore)
+    assert "uses: actions/cache/restore@v4" in got and "id: ledger" in got and "continue-on-error: true" in got
+    assert f"path: {HOME}" in got and f"key: {LEDGER_KEY}" in got and "restore-keys: cmem-push-ledger-" in got
+    halted = _step(text, stop)
+    assert "if: steps.ledger.outcome == 'failure'" in halted and "::error" in halted and "exit 1" in halted
+    said = _step(text, empty)
+    assert "if: steps.ledger.outcome == 'success' && steps.ledger.outputs.cache-matched-key == ''" in said
+    assert "::warning" in said and "started empty" in said and "GITHUB_STEP_SUMMARY" in said
+    assert "if:" not in _step(text, command), "the command runs only when every step before it passed"
+    kept = _step(text, save)
+    assert "uses: actions/cache/save@v4" in kept and "continue-on-error: true" in kept
+    assert "if: always() && steps.ledger.outcome == 'success'" in kept, "a failed restore saves no empty ledger"
+    assert f"path: {HOME}" in kept and f"key: {LEDGER_KEY}" in kept
+    assert f"CMEM_PUSH_HOME: {HOME}" in _step(text, command), "the folder saved is the one the command wrote"

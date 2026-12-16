@@ -100,7 +100,7 @@ def run(args) -> int:
     if not args.slug:
         raise CmemError("promote needs a repo whose origin is on GitHub (owner/name)", exit_code=2)
     cfg, slug, repo, dry = args.config, args.slug, args.repo, args.dry_run
-    args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
+    args.detail.update(dry_run=bool(dry))  # bench reads this, nothing_to_do, and scheduled (set by cli)
     found = {"repo": slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(dry),
              "manual": bool(args.manual), "nothing": "", "refused": [], "would_promote": None, "promoted": None,
              "preflight": None, "prs": [], "overlap": {}, "issues": [], "would_run": [], "backup": "", "tag": "",
@@ -126,7 +126,7 @@ def run(args) -> int:
             trust = staging.Trust(slug, cfg.review.trusted_reviewers, cfg.stage.ci_account)
             found["refused"] = promotion.why_not(repo, slug, cfg, candidate, production, trust)
             changed, loose = promotion.cargo(repo, slug, production, candidate)
-            found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed)
+            found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed, promotion.ignored(cfg))
             found["refused"] += promotion.combined(slug, candidate, found["overlap"], trust)
             if loose:
                 found["warnings"].append(f"no merged pull request was found for {len(loose)} commit{'s' * (len(loose) > 1)} "

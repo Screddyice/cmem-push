@@ -36,7 +36,7 @@ TESTS = Path(__file__).resolve().parent
 SRC = TESTS.parent / "src"
 FAKE_GH = TESTS / "fakes" / "gh"
 # Who is signed in, and settings that point outside HOME: your own agent folders and logins.
-OUTSIDE = {"GITHUB_ACTOR", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"}
+OUTSIDE = {"GITHUB_ACTOR", "GITHUB_EVENT_NAME", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"}
 
 
 @pytest.fixture(autouse=True)

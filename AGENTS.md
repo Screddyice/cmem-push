@@ -110,6 +110,8 @@ by pushing to a branch on a repo without branch protection.
 
 Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
 `outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
+Every row's detail has `scheduled`, set in one place (`cli.py`): true when `CMEM_PUSH_SCHEDULED=1`
+or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ## Commands
 
@@ -204,6 +206,15 @@ could fail.
 
 Engines: `sqlite` in full; `postgres` through `psql` for the migration set and live drift.
 
+`preflight --review` is the combined review in place of the checks (`integration.py`). It pins the
+staging and production SHAs, reviews the production-to-staging diff once through the code `review`
+uses (`routing.route`, so never the author's model family; `judging.judge`, with each blocking
+finding put to `proving.Prover` before it blocks; the merge score asked into production), and sets
+`cmem-push/integration` on the staging SHA it read and on no other. A diff that matches a secret
+pattern goes to no model and fails. No reviewer or no score is exit 3 and sets no status. It takes
+no `--pr`, `--from` or `--to`; `--no-publish` reviews and sets nothing. It needs models, so CI never
+runs it.
+
 ### `promote`: staging to production
 
 Requires `cmem-push/staging` success on the staging head and a passing preflight. It pins the
@@ -249,6 +260,12 @@ the repo. `--dry-run` reports without changing anything.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 
 Scheduled workflows run from `main`, so both become active once they reach production.
+
+Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions cache first
+(`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with
+`if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
+warns that the ledger started empty. A restore that errors stops the job before the command runs, and
+that run saves nothing, so an empty ledger never replaces the good one.
 
 CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
 and `promote`, which only read statuses that a person's machine set.
@@ -550,7 +567,8 @@ Combined review. Each PR was reviewed alone, so when two or more staged PRs touc
 `promote` also needs a `cmem-push/integration` status on the staging SHA from a trusted account.
 `preflight --review` sets it on a person's machine: one adversarial review of the production to
 staging diff, scored like any review. With no overlap the status is not needed and the report
-says so.
+says so. A shared file is looked for after leaving out the globs in `promote.overlap_ignore`
+(default `["README.md"]`: every PR updates it, so two that did say nothing) and `paths.generated`.
 
 Issues. A merge into `staging` does not close the issues a PR fixes; the fast-forward to
 production does. After a promotion `promote` lists the issues the promoted PRs named and says
@@ -808,7 +826,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
   "stage": {"retarget": true},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
