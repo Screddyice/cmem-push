@@ -5,6 +5,7 @@
     facts = triage_facts.gather(repo, slug, cfg, pr, shapes, base_ref, triage_facts.Checks(slug), approved)
 
 Every read that fails raises (exit 3). A fact that could not be read is never reported as empty.
+Comments and threads are kept whole: triage_verdict checks them for a secret before it cuts them.
 """
 import re
 import time
@@ -14,7 +15,6 @@ from . import gh, gitio, paths, triage_landed
 FIELDS = gh.PR_FIELDS + ",maintainerCanModify,isCrossRepository,closingIssuesReferences,updatedAt,headRepositoryOwner"
 WAIT = 3    # seconds between two asks for a mergeable state GitHub has not worked out yet
 ASKS = 3    # how often it is asked before "unknown" is reported
-BODY = 400  # characters of a comment or thread kept as a fact
 MAINTAINERS = ("OWNER", "MEMBER", "COLLABORATOR")
 _FAILED = ("failure", "timed_out", "cancelled", "startup_failure")
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -105,7 +105,7 @@ def threads(slug, number) -> list[dict]:
         opened = [(node, (node["comments"]["nodes"] or [{}])[0]) for node in nodes if not node["isResolved"]]
         return [{"author": (first.get("author") or {}).get("login", ""),
                  "bot": (first.get("author") or {}).get("__typename") == "Bot",
-                 "path": node.get("path") or "", "body": (first.get("body") or "")[:BODY]} for node, first in opened]
+                 "path": node.get("path") or "", "body": first.get("body") or ""} for node, first in opened]
     except (KeyError, TypeError, AttributeError):
         why = found.get("errors") if isinstance(found, dict) else None
         raise gh.GhError(f"cannot read the review threads on #{number}: {str(why or 'unexpected answer')[:200]}") from None
@@ -146,7 +146,7 @@ def gather(repo, slug, cfg, pr, shapes, base_ref, checks, approved=False, patch_
         "files": names, "size": {"bytes": size.bytes, "files": size.files, "left_out": len(size.left_out)},
         "issues": [int(issue["number"]) for issue in pr.get("closingIssuesReferences") or []],
         "threads": threads(slug, number), "comments": said,
-        "maintainer_comments": [{"author": c["author"], "created_at": c["created_at"], "body": c["body"][:BODY]}
+        "maintainer_comments": [{"author": c["author"], "created_at": c["created_at"], "body": c["body"]}
                                 for c in said if c["association"] in MAINTAINERS and c["author"] != author][-5:],
         "groups": paths.groups(names, **{group: rules[group] for group in paths.GROUPS}),
         "protected": paths.protected_gate(names, rules["protected"], author, approved),

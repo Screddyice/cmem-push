@@ -237,7 +237,10 @@ How each part works:
   (step `red-first:without`; with `commands.proof`, only those files). It is skipped when the base has
   no such test to run. If that run passes, the changed tests are the proof. If it fails too,
   `commands.failures` has to name a failure that is new. Without names the proof is `blocked`: set
-  `commands.failures`, or give `--no-tests-reason`.
+  `commands.failures`, or give `--no-tests-reason`. When only the run without the changed tests names
+  nothing (a coverage limit that fails, or a crash), a failure counts as new only when its name starts
+  with the path of a test file the change adds. Edited and moved files do not count, because the
+  failing test in them may be an old one.
 - Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
   the reason is its message body, unless you give them. With no `--title` and no commit message to
   take one from, the run stops with a usage error (exit 2). The description has four parts: what
@@ -1193,9 +1196,9 @@ that must change first settles nothing, even when JEV agrees: the next reviewer 
 labels `[minor]` does not hold the PR back and is printed as a note; one with no label counts as a gap.
 
 Two cases ask no model. A PR that touches a `paths.protected` path without an owner's sign-off
-gets `triage.protected_verdict`. A PR whose diff or description matches a secret pattern is sent
-nowhere and stays without a verdict until its author removes it. All of both is checked, also the
-part past what a reviewer is shown.
+gets `triage.protected_verdict`. A PR whose diff, description, unresolved review threads or maintainer
+comments match a secret pattern is sent nowhere and stays without a verdict until that is removed. All of
+each is checked, also the part past what a reviewer is shown.
 
 ### resolve
 
