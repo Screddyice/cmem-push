@@ -12,7 +12,7 @@ A protected file is a warning here and not a failure, because an owner can still
 request; `stage` decides.
 """
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import CmemError, paths, secrets
 from .report import Report
@@ -42,9 +42,15 @@ class Change:
     size: paths.Size
 
 
-@dataclass
 class GateReport(Report):
-    gates: dict = field(default_factory=dict)  # gate name -> its failures, in the order of GATES
+    """A Report that also holds each gate's failures by gate name, in the order of GATES."""
+
+    def __init__(self, *args, gates: dict | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.gates: dict = {} if gates is None else gates
+
+    def to_dict(self) -> dict:
+        return {**super().to_dict(), "gates": {name: list(failures) for name, failures in self.gates.items()}}
 
 
 def _globs(entries) -> list[str]:
