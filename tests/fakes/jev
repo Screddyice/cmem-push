@@ -8,8 +8,10 @@ State file (JSON, path in CMEM_PUSH_FAKE_JEV_STATE), every key optional:
 
 Modes: "ok" answers in structuredContent; "text" answers only as JSON text in content; "is_error"
 answers with isError; "rpc_error" answers with a JSON-RPC error; "no_answers" answers without the
-answers key; "garbage" prints a line that is not JSON; "silent" prints nothing; "exit" prints to
-stderr and exits 1 before reading; "hang" sleeps for "seconds" (default 30).
+answers key; "no_usage" answers without the usage key; "init_error" refuses initialize with a
+JSON-RPC error and still answers the call, so a client that skips the handshake reply would take
+it; "garbage" prints a line that is not JSON; "silent" prints nothing; "exit" prints to stderr and
+exits 1 before reading; "hang" sleeps for "seconds" (default 30).
 
 Every message it reads is appended to a JSONL log (<state file>.log), so a test can check what was
 sent. It answers the tool call only after initialize and notifications/initialized, in that order.
@@ -43,7 +45,9 @@ def main() -> int:
             log.write(json.dumps(message) + "\n")
             log.flush()
             method = message.get("method")
-            if method == "initialize":
+            if method == "initialize" and mode == "init_error":
+                error(message["id"], "unsupported protocol version")
+            elif method == "initialize":
                 reply(message["id"], {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                                       "serverInfo": {"name": "fake-jev", "version": "0"}})
             elif method == "tools/call":
@@ -52,7 +56,7 @@ def main() -> int:
                 elif message["params"].get("name") != "jev_decide":
                     error(message["id"], "unknown tool")
                 else:
-                    answer(message["id"], mode, state)
+                    answer(message["id"], "ok" if mode == "init_error" else mode, state)
             seen.append(method)
     return 0
 
@@ -77,6 +81,8 @@ def answer(ident, mode, state) -> None:
         # the answers ride along on purpose: a client that ignores isError would take them as real
         reply(ident, {"isError": True, "structuredContent": body,
                       "content": [{"type": "text", "text": "request over the size limit"}]})
+    elif mode == "no_usage":
+        reply(ident, {"structuredContent": {"answers": body["answers"]}})
     elif mode == "no_answers":
         reply(ident, {"structuredContent": {"usage": body["usage"]}})
     elif mode == "text":
