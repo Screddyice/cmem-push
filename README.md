@@ -73,8 +73,9 @@ installed last, and a skill that leaves the channel loses its link.
 
 Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
 `CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
-Python that ran `install`. It follows the channel installed last. If the folder is not on your
-`PATH`, the run says so; it never edits a shell profile.
+Python that ran `install`. It follows the channel installed last, and it tells Python not to write
+its cache files, so running the tool never adds a file to its own checkout. If the folder is not on
+your `PATH`, the run says so; it never edits a shell profile.
 
 `install` never replaces a file or link it did not make. `~/.cmem-push/install.json` lists the
 checkout it cloned, every link it made and the launcher it wrote. It changes a path only when the
