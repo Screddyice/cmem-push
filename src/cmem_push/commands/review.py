@@ -1,7 +1,7 @@
 """review: adversarial review of a pull request, with a merge score."""
 import dataclasses
 
-from .. import CmemError, cli, config, modes, pullreview, reviewing, steps
+from .. import CmemError, cli, config, modes, pullreview, records, reviewing, steps
 
 
 def register(subparsers):
@@ -14,12 +14,16 @@ def register(subparsers):
                        help="compute and record, but set no status and post no comment")
     quiet.add_argument("--comment", action="store_true",
                        help="in advisory mode, post the report as one PR comment")
+    parser.add_argument("--dismiss", nargs=2, metavar=("ID", "WHY"),
+                        help="mark one finding in the ledger as dismissed, with the reason")
     parser.set_defaults(func=run)
 
 
 def run(args) -> int:
     if not args.slug:
         raise CmemError("this repo has no GitHub origin, so it has no pull request to review", exit_code=2)
+    if args.dismiss:
+        return _dismiss(args, *args.dismiss)
     ref = args.pr or args.branch
     if not ref:
         raise CmemError("name a pull request: HEAD is detached, so there is no current branch to look up", exit_code=2)
@@ -46,7 +50,8 @@ def _text(args, result, quiet) -> str:
     for current in result.rounds:
         for part in current.parts:
             blocking = sum(item.severity == "blocking" for item in part.items)
-            lines.append(f"round {current.number}: {part.review.reviewer} ({part.review.model or 'default model'}) "
+            where = f"round {current.number}" + (f", piece {part.index} of {part.total}" if part.total else "")
+            lines.append(f"{where}: {part.review.reviewer} ({part.review.model or 'default model'}) "
                          f"score {part.score:.2f}, {blocking} blocking, {len(part.items) - blocking} minor")
     lines += [f"  {item.label()}" for item in result.items]
     if not result.already:
@@ -55,3 +60,23 @@ def _text(args, result, quiet) -> str:
                      f"no status was set ({quiet}); the report was posted as one comment" if commented else
                      f"nothing was posted ({quiet})")
     return "\n".join([*lines, steps.render(args)])
+
+
+def _dismiss(args, ident, why) -> int:
+    """review --dismiss ID "why": one finding of this repo, by its id. Only the ledger changes."""
+    if not ident.isdigit():
+        raise CmemError(f"a finding id is a whole number, not {ident!r}", exit_code=2)
+    if not why.strip():
+        raise CmemError("say why the finding is dismissed", exit_code=2)
+    found = next(((row, f) for row in records.reviews(args.slug) for f in row["findings"] if f["id"] == int(ident)), None)
+    if found is None:  # the id must belong to this repo: nothing in another repo's history is touched
+        raise CmemError(f"no finding {ident} in the ledger for {args.slug}", exit_code=2)
+    row, finding = found
+    records.set_finding_outcome(finding["id"], "dismissed", why.strip())
+    data = {"id": finding["id"], "pr": row["pr"], "severity": finding["severity"], "text": finding["text"],
+            "why": why.strip()}
+    args.detail["dismissed"] = data["id"]
+    cli.emit(args, {"dismissed": data}, f"finding {ident} of PR #{row['pr']} is dismissed: {finding['text']}\n"
+             f"The status on the head is unchanged. `cmem-push review {row['pr']} --force` reviews it again with "
+             "this on record.")
+    return 0

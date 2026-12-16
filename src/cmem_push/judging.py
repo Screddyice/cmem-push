@@ -8,11 +8,18 @@ A round asks the first reviewer in the order that answers and scores that round'
 blocking finding fails the head whatever the score. A score at or over review.threshold passes. Under
 it, the next round asks a different reviewer, up to review.max_rounds. Nobody answering, or a score
 that could not be had, raises ReviewBlocked (exit 3): neither is ever a pass.
+
+A diff over limits.diff_bytes, or one no reviewer answered on, is cut into pieces of at most
+limits.piece_bytes and each piece is reviewed and scored on its own. The head's score is its lowest
+piece score, a blocking finding in any piece fails it, and a later round asks again only about the
+pieces that did not pass. When nobody answers on a piece either, the pieces are cut once more, to half
+the size, before the review gives up.
 """
 import dataclasses
+import re
 from dataclasses import dataclass, field
 
-from . import briefing, reviewing
+from . import briefing, pieces, reviewing
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 CONFIRMED, DISPUTED, UNPROVEN = "confirmed", "disputed", "unproven"
@@ -30,6 +37,9 @@ class Subject:
     flagged: str = ""
     threads: list = field(default_factory=list)
     threads_cut: bool = False
+    names: list = field(default_factory=list)   # every changed file
+    file_map: object = None                      # () -> one line per changed file, asked for only when cut
+    pairs: list = field(default_factory=list)   # split.pairs: sources and tests that stay in one piece
 
 
 @dataclass
@@ -71,6 +81,7 @@ class Part:
 class Round:
     number: int
     parts: list
+    lowest: float | None = None  # with pieces: the lowest standing score of all pieces after this round
 
     @property
     def items(self) -> list:
@@ -82,8 +93,8 @@ class Round:
 
     @property
     def score(self) -> float | None:
-        """The lowest score of the round's parts."""
-        return min((part.score for part in self.parts), default=None)
+        """The lowest score: of every piece as it stands, or of this round's parts."""
+        return self.lowest if self.lowest is not None else min((part.score for part in self.parts), default=None)
 
 
 @dataclass
@@ -91,10 +102,49 @@ class Outcome:
     decision: str
     reason: str
     rounds: list
+    pieces: int = 0  # how many pieces the diff was reviewed in; 0 when it went whole
 
     @property
     def score(self) -> float | None:
         return self.rounds[-1].score if self.rounds else None
+
+
+SECOND_LOOK = """One finding reported from another piece is listed under REPORTED FROM ANOTHER PIECE. It is about a
+file in this piece. Check it against this piece's diff and report it as [blocking] only if this diff
+shows it. If the diff does not show it, leave it out.
+
+"""
+
+
+class _Unanswered(reviewing.ReviewBlocked):
+    """No reviewer answered on what was sent. The diff may be cut smaller and asked again."""
+
+
+class _Cut:
+    """How the diff is sent: whole, or as pieces. smaller() moves to the next smaller cut."""
+
+    def __init__(self, cfg, subject):
+        self.subject, self.pieces, self.limit, self.files = subject, None, 0, None
+        self.sizes = [cfg.limits.piece_bytes, max(cfg.limits.piece_bytes // 2, 1)]
+        if len(subject.diff.encode("utf-8", "surrogateescape")) > cfg.limits.diff_bytes:
+            self.smaller()
+
+    @property
+    def total(self) -> int:
+        return len(self.pieces or [])
+
+    def smaller(self) -> bool:
+        while self.sizes:
+            limit = self.sizes.pop(0)
+            found = pieces.cut(self.subject.diff, limit, self.subject.pairs)
+            if len(found) > max(self.total, 1):
+                self.pieces, self.limit = found, limit
+                self.files = self.files or (self.subject.file_map() if self.subject.file_map else self.subject.names)
+                return True
+        return False
+
+    def what(self) -> str:
+        return f"a piece of {self.limit:,} bytes" if self.pieces else "the whole diff"
 
 
 def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None) -> Outcome:
@@ -102,34 +152,104 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None) -> Outco
     known about this pull request's findings from other heads, one line each. on_round(round) is called
     as each round ends, so the caller can record it before the next one starts."""
     threshold, left, rounds, said = cfg.review.threshold, list(order), [], list(earlier)
+    cut, standing = _Cut(cfg, subject), {}
     for number in range(1, cfg.review.max_rounds + 1):
         ask = [peer for peer in left if peer not in run.skipped]
         if rounds and not ask:
             return Outcome(UNSURE, f"the score was {rounds[-1].score:.2f} after round {number - 1} and no other "
-                           "reviewer is left to ask", rounds)
-        current = _round(run, cfg, number, ask, subject, said)
+                           "reviewer is left to ask", rounds, cut.total)
+        while True:  # until somebody answers, or the diff cannot be cut smaller
+            todo = [index for index, part in standing.items() if part.score < threshold] or None
+            try:
+                parts = _pieces(run, cfg, number, ask, subject, said, cut, todo) if cut.pieces else \
+                    [_whole(run, cfg, number, ask, subject, said)]
+                break
+            except _Unanswered:
+                was = cut.what()
+                if all(peer in run.skipped for peer in ask) or not cut.smaller():
+                    raise
+                standing = {}
+                run.notes.append(f"no reviewer answered on {was}, so it was cut into {cut.total} pieces of at most "
+                                 f"{cut.limit:,} bytes")
+        standing.update({part.index: part for part in parts})
+        current = Round(number, parts, min(part.score for part in standing.values()) if cut.pieces else None)
         rounds.append(current)
         if on_round:
             on_round(current)
         blocking = [item for item in current.items if item.blocks]
         if blocking:
             return Outcome(FAIL, f"{len(blocking)} blocking finding{'' if len(blocking) == 1 else 's'} in round "
-                           f"{number}", rounds)
+                           f"{number}", rounds, cut.total)
         if current.score >= threshold:
-            return Outcome(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}",
-                           rounds)
+            return Outcome(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}"
+                           + (f", the lowest of {cut.total} pieces" if cut.pieces else ""), rounds, cut.total)
         left = [peer for peer in left if peer not in current.reviewers]
         said += [f"round {number}, {item.reviewer}: {item.label()} ({item.state or 'open'})" for item in current.items]
-    return Outcome(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds", rounds)
+    return Outcome(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds", rounds, cut.total)
 
 
-def _round(run, cfg, number, ask, subject, said) -> Round:
+def _ask(run, cfg, ask, instructions, content) -> reviewing.Review:
+    try:
+        return reviewing.ask_review(run, ask, instructions, content, cfg.review.author)
+    except reviewing.ReviewBlocked as stop:
+        raise _Unanswered(str(stop), stop.tried, stop.timed_out) from None
+
+
+def _items(review, number, piece=0) -> list:
+    return [Item(found.severity, found.text or "(the reviewer gave no detail)", found.flagged, review.reviewer, number,
+                 piece) for found in review.findings]
+
+
+def _whole(run, cfg, number, ask, subject, said) -> Part:
     raised = briefing.raised_text(subject.threads, said, subject.threads_cut)
     instructions, content = briefing.build(subject.pr_text, subject.diff, subject.rules, raised, subject.lessons,
                                            subject.flagged)
-    review = reviewing.ask_review(run, ask, instructions, content, cfg.review.author)
-    items = [Item(found.severity, found.text, found.flagged, review.reviewer, number) for found in review.findings]
-    return Round(number, [Part(review, _score(run, cfg, subject, review, items, said), items)])
+    review = _ask(run, cfg, ask, instructions, content)
+    items = _items(review, number)
+    return Part(review, _score(run, cfg, subject, review, items, said), items)
+
+
+def _pieces(run, cfg, number, ask, subject, said, cut, todo) -> list:
+    """Review and score the pieces in todo (all of them when None), one at a time."""
+    raised, parts, total = briefing.raised_text(subject.threads, said, subject.threads_cut), [], cut.total
+    for index in todo or range(1, total + 1):
+        piece = cut.pieces[index - 1]
+        instructions, content = briefing.build(subject.pr_text, piece["prefix"] + piece["diff"], subject.rules, raised,
+                                               subject.lessons, subject.flagged, cut.files,
+                                               briefing.scope_note(index, total))
+        review = _ask(run, cfg, ask, instructions, content)
+        items = _items(review, number, index)
+        for item in items:
+            if item.severity == "blocking":
+                _second_look(run, cfg, ask, subject, cut, item, piece)
+        note = f"\n\nThis is piece {index} of {total} ({', '.join(piece['files'])}); the others are scored on their own."
+        scored = dataclasses.replace(subject, pr_text=subject.pr_text + note)
+        parts.append(Part(review, _score(run, cfg, scored, review, items, said), items, index, total))
+    return parts
+
+
+def _second_look(run, cfg, ask, subject, cut, item, piece) -> None:
+    """A blocking finding about a file that is only in another piece is asked again there, once, before
+    it counts. Seen again, it stands. Not seen, it is disputed. Nobody answering leaves it standing."""
+    named = [name for name in subject.names if re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/-])", item.text)]
+    if not named or any(name in piece["files"] for name in named):
+        return
+    there = next((at for at, other in enumerate(cut.pieces, 1) if named[0] in other["files"]), None)
+    if there is None:
+        return
+    other, where = cut.pieces[there - 1], f"piece {there}, where {named[0]} is"
+    reported = f"REPORTED FROM ANOTHER PIECE {briefing.DATA}\n- {item.text}\n"
+    instructions, content = briefing.build(subject.pr_text, other["prefix"] + other["diff"], subject.rules, reported,
+                                           files=cut.files, scope=briefing.scope_note(there, cut.total))
+    try:
+        review = reviewing.ask_review(run, ask, instructions + SECOND_LOOK, content, cfg.review.author)
+    except reviewing.ReviewBlocked:
+        item.why = f"could not be checked against {where}: no reviewer answered"
+        return
+    if review.blocking:
+        item.why = f"seen again by {review.reviewer} in {where}"
+    else:
+        item.state, item.why = DISPUTED, f"{review.reviewer} did not find it in {where}"
 
 
 def _score(run, cfg, subject, review, items, said) -> float:
