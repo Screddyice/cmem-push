@@ -100,8 +100,10 @@ def load(repo) -> Config:
             raise ConfigError(f'{root}: the default branch "{cfg["base"]}" is not a usable branch name; '
                               f'set "base" in {FILE}')
     given = data.get("commands", {})
-    for name in cfg["commands"]:
-        cfg["commands"][name] = cfg["commands"][name].strip()
+    for name, command in cfg["commands"].items():
+        if not isinstance(command, str):  # a command the defaults do not name is still a command line
+            raise ConfigError(f'{path}: "commands.{name}" must be a string')
+        cfg["commands"][name] = command.strip()
     # "" written on purpose means "no such command here". Only spaces is a slip: detect, as for a missing key.
     unset = [name for name in DEFAULTS["commands"] if name not in given or (given[name] and not given[name].strip())]
     cfg["commands"].update(_detect_commands(root, unset))
