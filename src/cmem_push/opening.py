@@ -24,7 +24,8 @@ def commits(repo, base: str, head: str) -> list[dict]:
 
 
 def title(found: list[dict], given: str = "") -> str:
-    """given, else the oldest commit's subject. With neither, a usage error (exit 2): a pull request needs a title."""
+    """given, else the subject of the oldest commit that has one. With neither, a usage error (exit 2): a pull
+    request needs a title."""
     taken = given.strip() or next((commit["subject"] for commit in found if commit["subject"]), "")
     if not taken:
         raise CmemError("no --title was given and no commit on this branch has a message to take one from. "
