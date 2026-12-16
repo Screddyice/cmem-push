@@ -42,6 +42,24 @@ def test_a_merge_that_github_did_although_gh_reported_an_error_counts_as_landed(
     assert records.last_pr_action(SLUG, 1)["action"] == "landed"
 
 
+def test_a_merge_error_followed_by_a_failed_read_back_is_held_not_lost(run_cli, hub):
+    (hub.repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"trusted_reviewers": ["ci"]}}))
+    hub.open(1)
+    hub.open(2)
+    hub.set(merge_then_fail="gh: the connection was reset",
+            fail=[{"match": r"^pr view 1 .*mergeCommit", "stderr": "gh: bad gateway (HTTP 502)", "times": 1}])
+    code, found, err = stage(run_cli, hub)
+    assert code == 3 and hub.pr(1)["state"] == "MERGED" and hub.pr(2)["state"] == "OPEN"
+    assert found["incident"]["number"] == 1 and "what landed could not be checked" in found["incident"]["reason"]
+    assert found["could_not_check"] == [1] and [row["pr"] for row in records.open_incidents(SLUG)] == [1]
+
+    hub.set(merge_then_fail="")
+    code, found, err = stage(run_cli, hub)
+    assert code == 0, err
+    assert found["closed_incidents"] == [{"number": 1, "why": "the credit is right now"}]
+    assert [pr["number"] for pr in found["landed"]] == [2]
+
+
 def test_a_last_line_that_looks_like_a_secret_is_not_put_on_the_status(run_cli, hub):
     (hub.repo.path / ".cmem-push.json").write_text(json.dumps(
         {"deploy": {"staging": "printf 'token sk-%030d rejected' 7; exit 1"}}))
