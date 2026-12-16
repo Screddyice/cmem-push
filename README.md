@@ -641,7 +641,8 @@ script can check, before anything is changed:
 - `paths.forbidden`: a pull request that changes one of these files does not land.
 - `paths.protected`: it lands only when its author is an owner of every protected file it changes,
   or its state is `approved`: a later `triaged`, `finished`, `skipped` or `incident` record keeps it, any
-  other record ends it.
+  other record ends it. The approval counts only for the commit it was given on, so a new commit needs
+  a new one.
 - One branch (`base` equals `production`): a pull request that changes a path in `database.watch`
   also needs a `cmem-push/preflight` status on its head, from an account `stage` trusts.
 

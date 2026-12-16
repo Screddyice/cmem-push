@@ -422,7 +422,7 @@ release skill is next).
 |---|---|---|
 | `paths.generated` | Built output that must not land from a PR | Left out of every size count. `pr` fails if the diff touches them. `resolve` restores them from the base. |
 | `paths.forbidden` | Files no PR may change, each `{"glob", "why"}` | `pr`, `review` and `stage` fail. |
-| `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's state in `triage` step 1 is `approved`. |
+| `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's state in `triage` step 1 is `approved`. The approval counts only for the commit it was given on. |
 | `paths.flagged` | Files that need a judgement, each `{"glob", "why"}` | `triage` and `review` tell the reviewer which rule applies. |
 
 Globs are anchored at the repo root. `**` is any number of folders, `*` stays inside one, and a

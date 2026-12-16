@@ -31,10 +31,11 @@ def changed(repo, facts: dict) -> tuple[list[str], str]:
     return gitio.diff_names(repo, start, facts["sha"]), ""
 
 
-def approved(slug, number) -> bool:
-    """Whether the PR's state is approved: the last row that gives it a state says so."""
-    gave = [row["action"] for row in records.pr_actions(slug) if row["pr"] == number and row["action"] not in KEEPS]
-    return gave[-1:] == ["approved"]
+def approval(slug, number) -> dict | None:
+    """The row that approved the PR, when that is the last row that gives it a state. It counts only for
+    the commit it was given on: compare its sha."""
+    gave = [row for row in records.pr_actions(slug) if row["pr"] == number and row["action"] not in KEEPS]
+    return gave[-1] if gave and gave[-1]["action"] == "approved" else None
 
 
 def paths_rules(repo, slug, cfg, facts: dict) -> list[str]:
@@ -46,9 +47,13 @@ def paths_rules(repo, slug, cfg, facts: dict) -> list[str]:
     names, moved = changed(repo, facts)
     if moved:
         return [moved]
-    reasons = paths.forbidden_gate(names, cfg.paths.forbidden)
-    reasons += paths.protected_gate(names, cfg.paths.protected, facts["author"],
-                                    approved=approved(slug, facts["number"]))
+    reasons, given = paths.forbidden_gate(names, cfg.paths.forbidden), approval(slug, facts["number"])
+    refused = paths.protected_gate(names, cfg.paths.protected, facts["author"],
+                                   approved=given is not None and given["sha"] == facts["sha"])
+    if refused and given:
+        refused.append(f"its approval was given on {(given['sha'] or '')[:8] or 'no named commit'}, "
+                       f"not on its head {facts['sha'][:8]}: an owner has to approve it again")
+    reasons += refused
     watched = [name for name in names if paths.matches(name, cfg.database.watch, "database.watch")] if one_branch else []
     if watched:
         said = staging._status_reasons(facts["preflight"], staging.PREFLIGHT, facts["sha"][:8])
