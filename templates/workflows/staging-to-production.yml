@@ -1,0 +1,61 @@
+name: staging-to-production
+
+# Moves staging to production by running `cmem-push promote`.
+# Who needs it: users get what landed on staging, once preflight says it is safe.
+# Longest acceptable delay: one day, so it runs every 24 hours. A run started by hand passes
+# --manual, which promote allows only for an account with admin permission on the repo.
+# It never calls a model.
+on:
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # push production and the release tag
+  statuses: write  # set cmem-push/preflight
+  pull-requests: read  # which pull requests are being promoted
+  issues: read  # which of their issues are still open
+  checks: read  # the checks on the staging commit
+
+concurrency:
+  group: staging-to-production
+  cancel-in-progress: false  # a promotion is never cut off halfway
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+      - name: Get cmem-push
+        uses: actions/checkout@v4
+        with:
+          repository: __CMEM_PUSH_REPO__
+          ref: __CMEM_PUSH_REF__
+          path: .cmem-push-tool
+          token: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Keep the tool's folder out of the work tree's changes
+        run: echo ".cmem-push-tool/" >> .git/info/exclude
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Set a git identity
+        run: |
+          git config --global user.name "cmem-push"
+          git config --global user.email "cmem-push@users.noreply.github.com"
+      - name: Promote staging to production
+        env:
+          GH_TOKEN: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+          PYTHONPATH: ${{ github.workspace }}/.cmem-push-tool/src
+          CMEM_PUSH_HOME: ${{ runner.temp }}/cmem-push
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            python -P -m cmem_push promote --manual
+          else
+            python -P -m cmem_push promote
+          fi

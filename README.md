@@ -1084,7 +1084,33 @@ diagnosis in no known shape is a failed attempt, never "nothing to do".
 
 ### install, init, status, doctor
 
-_Not built yet._
+`install` is described under [Install](#install). `doctor` and `status` are described under
+[Configuration](#configuration). `init` is not built yet.
+
+Each command has a skill of the same name in `skills/`, and `install` links them into your agents.
+A skill says which command to run, what it does, and what to do for each exit code, so an agent
+can take the next step without asking anyone.
+
+| Skill | Runs |
+|---|---|
+| `/cmem-push` | the whole path in order, stopping at the first gate that fails |
+| `/cmem-pr` | `cmem-push pr` |
+| `/cmem-review` | `cmem-push review` |
+| `/cmem-stage` | `cmem-push stage` |
+| `/cmem-preflight` | `cmem-push preflight` |
+| `/cmem-promote` | `cmem-push promote` |
+| `/cmem-triage` | `cmem-push triage` |
+| `/cmem-resolve` | `cmem-push resolve` |
+| `/cmem-eval` | `cmem-push eval review` |
+| `/cmem-bench` | `cmem-push bench` |
+| `/cmem-policy` | `cmem-push policy` |
+| `/cmem-install` | `cmem-push install` |
+| `/cmem-init` | `cmem-push init` |
+| `/cmem-status` | `cmem-push status` |
+| `/cmem-doctor` | `cmem-push doctor` |
+
+`tests/unit/test_skills.py` checks every skill: its front matter, that it runs its own command,
+that it says what exit codes 0 to 3 mean, and that a failed or blocked run names a next step.
 
 ### eval
 
@@ -1507,7 +1533,23 @@ signed-in account, and only when that account is the one running the command.
 
 ## Schedules
 
-_Not built yet._
+| File | When | Runs |
+|---|---|---|
+| `.github/workflows/ci.yml` | every pull request, and pushes to `staging` and `main` | the tests |
+| `.github/workflows/to-staging.yml` | hourly at minute 17, and on demand | `cmem-push stage` |
+| `.github/workflows/staging-to-production.yml` | every 24 hours at 05:43 UTC, and on demand by an admin | `cmem-push promote` |
+
+Scheduled workflows run from `main`, so the two schedules start once these files reach production.
+A run of `staging-to-production.yml` started by hand passes `--manual`. Neither workflow calls a
+model.
+
+`templates/workflows/` holds the same two files for another repo, and `pr-check.yml`, which runs
+`cmem-push pr --check` on every pull request. `cmem-push init` copies all three.
+
+GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
+merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
+repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
+commit statuses. The workflows use it when it is set and the workflow token when it is not.
 
 ## Path rules
 

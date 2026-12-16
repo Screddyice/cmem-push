@@ -1,0 +1,55 @@
+name: to-staging
+
+# Lands every ready pull request on staging by running `cmem-push stage`.
+# Who needs it: a reviewed pull request should reach staging without anyone merging it by hand.
+# Longest acceptable delay: one hour, so it runs hourly. GitHub has no event for "this pull request
+# just became ready" (a review status from a person's machine, green checks and no conflict all at
+# once), which is why this one is a schedule. It reads statuses and merges. It never calls a model.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # merge into staging
+  pull-requests: write  # merge, retarget and comment
+  statuses: write  # set cmem-push/staging
+  checks: read  # read the checks on each head
+  actions: read  # list runs that wait for a maintainer
+
+concurrency:
+  group: to-staging
+  cancel-in-progress: false  # a run that is merging is never cut off
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+      - name: Get cmem-push
+        uses: actions/checkout@v4
+        with:
+          repository: __CMEM_PUSH_REPO__
+          ref: __CMEM_PUSH_REF__
+          path: .cmem-push-tool
+          token: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Keep the tool's folder out of the work tree's changes
+        run: echo ".cmem-push-tool/" >> .git/info/exclude
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Set a git identity
+        run: |
+          git config --global user.name "cmem-push"
+          git config --global user.email "cmem-push@users.noreply.github.com"
+      - name: Land ready pull requests on staging
+        env:
+          GH_TOKEN: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
+          PYTHONPATH: ${{ github.workspace }}/.cmem-push-tool/src
+          CMEM_PUSH_HOME: ${{ runner.temp }}/cmem-push
+        run: python -P -m cmem_push stage

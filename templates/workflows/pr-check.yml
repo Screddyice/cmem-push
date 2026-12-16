@@ -1,0 +1,49 @@
+name: pr-check
+
+# Runs the cmem-push diff gates on a pull request and sets the cmem-push/size status.
+# It reacts to the pull request itself, so it has no schedule. It never calls a model.
+# On a pull request from a fork the token can only read, so the gates still run and fail the
+# job when they fail, but no status is set.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write  # set cmem-push/size
+
+concurrency:
+  group: pr-check-${{ github.ref }}
+  cancel-in-progress: true  # only the newest commit of a pull request matters
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Get cmem-push
+        uses: actions/checkout@v4
+        with:
+          repository: __CMEM_PUSH_REPO__
+          ref: __CMEM_PUSH_REF__
+          path: .cmem-push-tool
+          token: ${{ github.token }}
+          persist-credentials: false
+      - name: Keep the tool's folder out of the work tree's changes
+        run: echo ".cmem-push-tool/" >> .git/info/exclude
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}/.cmem-push-tool/src
+          CMEM_PUSH_HOME: ${{ runner.temp }}/cmem-push
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python -P -m cmem_push pr --check --base "$BASE" --head "$HEAD"
