@@ -43,6 +43,36 @@ def test_reviewers_lists_the_chain_the_outages_and_each_model(fake_jury):
                                     "models": {"codex": None, "devin": "swe-2-flash-medium"}}
 
 
+@pytest.mark.parametrize("state, why", [
+    ({"raises": {"chain": "boom"}}, "RuntimeError: boom"),
+    ({"raises": {"outages": "boom"}}, "RuntimeError: boom"),
+    ({"raises": {"model_for": "boom"}}, "RuntimeError: boom"),
+    ({"outages_shape": 7}, "outages"),
+    ({"outages_shape": ["codex"]}, "outages"),
+    ({"chain": ["codex", 7]}, "chain"),            # a name that is not text is not dropped quietly
+    ({"chain": "codex"}, "chain"),
+    ({"chain": None}, "chain"),
+    ({"models": {"codex": ["gpt-x"]}}, "model_for"),
+])
+def test_a_jury_that_fails_while_listing_reviewers_is_exit_3_with_one_json_answer(fake_jury, state, why):
+    fake_jury.set(**{"chain": ["codex", "devin"], **state})
+    code, answer, done = bridge({"op": "reviewers", "author": "claude"})
+    assert code == 3 and answer["ok"] is False and why in answer["error"] and "Traceback" not in done.stderr
+    assert len(done.stdout.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("state", [
+    {"raises": {"model_for": "boom"}}, {"raises": {"outages": "boom"}}, {"outages_shape": 7},
+    {"outages_shape": ["devin"]}, {"models": {"devin": {"name": "swe"}}},
+])
+def test_a_jury_fault_before_the_ask_is_no_answer_from_that_reviewer_and_nobody_is_asked(fake_jury, state):
+    fake_jury.set(peers={"devin": APPROVE}, **state)
+    code, answer, done = bridge(ASK)
+    assert code == 0 and answer["ok"] is False and answer["kind"] == "no_answer" and answer["peer"] == "devin"
+    assert answer["reason"].startswith("the jury raised ") and "Traceback" not in done.stderr
+    assert fake_jury.calls("ask_peer") == []  # an outage list that cannot be read asks nobody
+
+
 @pytest.mark.parametrize("name", ["ask_peer", "chain", "model_for", "outages"])
 def test_a_jury_without_one_of_the_four_names_is_exit_3_before_anything_is_asked(fake_jury, name):
     fake_jury.set(peers={"devin": APPROVE}, missing=[name])
@@ -57,6 +87,9 @@ def test_a_jury_that_cannot_be_imported_or_found_is_exit_3(fake_jury, tmp_path):
     assert code == 3 and "No module named 'llmjury'" in answer["error"]
     code, answer, _ = bridge(ASK, module=tmp_path / "gone.py")
     assert code == 3 and "gone.py" in answer["error"]
+    (tmp_path / "exits.py").write_text("import sys\nsys.exit(5)\n")  # a module that exits when loaded
+    code, answer, _ = bridge(ASK, module=tmp_path / "exits.py")
+    assert code == 3 and "SystemExit: 5" in answer["error"]
 
 
 def test_a_reviewer_in_an_outage_is_not_asked(fake_jury):
@@ -66,11 +99,39 @@ def test_a_reviewer_in_an_outage_is_not_asked(fake_jury):
     assert fake_jury.calls("ask_peer") == []
 
 
+@pytest.mark.parametrize("state", [{"raises": {"model_for": "boom"}}, {"models": {"devin": 7}}])
+def test_an_outage_is_an_outage_even_when_the_model_cannot_be_read(fake_jury, state):
+    fake_jury.set(peers={"devin": APPROVE}, outages={"devin": 4102444800}, **state)
+    code, answer, _ = bridge(ASK)
+    assert code == 0 and answer["ok"] is False and answer["kind"] == "outage" and answer["model"] is None
+    assert fake_jury.calls("ask_peer") == []
+
+
 def test_no_answer_carries_the_jurys_reason(fake_jury):
     fake_jury.set(peers={"devin": {"fail": "usage limit, resets 5pm"}})
     code, answer, _ = bridge(ASK)
     assert code == 0 and answer["ok"] is False and answer["kind"] == "no_answer"
     assert answer["reason"] == "usage limit, resets 5pm" and answer["peer"] == "devin"
+
+
+def test_a_reason_the_jury_put_in_a_new_failure_note_is_still_read(fake_jury):
+    fake_jury.set(peers={"devin": {"fail": "usage limit, resets 5pm", "rebind": True}}, stale_failure="old reason")
+    code, answer, _ = bridge(ASK)
+    assert code == 0 and answer["kind"] == "no_answer" and answer["reason"] == "usage limit, resets 5pm"
+
+
+def test_a_jury_that_exits_while_asking_is_no_answer_with_one_json_line(fake_jury):
+    fake_jury.set(peers={"devin": {"exit": 7}})
+    code, answer, done = bridge(ASK)
+    assert code == 0 and answer["ok"] is False and answer["kind"] == "no_answer"
+    assert answer["reason"] == "the jury raised SystemExit: 7" and len(done.stdout.strip().splitlines()) == 1
+
+
+def test_a_jury_that_exits_while_listing_is_exit_3_with_one_json_line(fake_jury):
+    fake_jury.set(chain=["codex"], raises={"chain": "exit"})
+    code, answer, done = bridge({"op": "reviewers", "author": "claude"})
+    assert code == 3 and answer["ok"] is False and "SystemExit" in answer["error"]
+    assert len(done.stdout.strip().splitlines()) == 1
 
 
 def test_no_answer_without_a_reason_says_so(fake_jury):
@@ -98,6 +159,8 @@ def test_a_fault_inside_the_jury_is_no_answer_from_that_reviewer(fake_jury):
     {"verdict": "approve", "summary": "fine", "findings": [1, 2]},
     {"verdict": "approve", "summary": "fine", "findings": ["[minor] x"]},          # an approval with a finding
     {"verdict": "changes_requested", "summary": "bad", "findings": []},            # a rejection with none
+    {"verdict": "changes_requested", "summary": "bad", "findings": [""]},          # a finding that says nothing
+    {"verdict": "changes_requested", "summary": "bad", "findings": ["[minor] x", "  \n"]},
 ])
 def test_an_answer_in_another_shape_is_a_failure_not_a_review(fake_jury, shape):
     fake_jury.set(peers={"devin": {"shape": shape}})

@@ -160,7 +160,12 @@ echo '{"op": "reviewers", "author": "claude"}' |
 - It uses four functions from the jury: `ask_peer`, `chain`, `model_for` and `outages`. If one is
   missing it exits 3 before it asks anything, so a jury update cannot turn into a wrong answer.
 - One process asks one reviewer. Whatever the jury or a reviewer's CLI prints goes to stderr.
-- Exit codes: 0 the bridge worked, 2 a bad request, 3 the jury could not be loaded.
+- Exit codes: 0 the bridge worked, 2 a bad request, 3 for either request when the jury could not
+  be loaded or lacks one of the four functions, and for `reviewers` when the jury failed while
+  listing. A fault inside the jury while one reviewer is asked is `no_answer` from that reviewer
+  (exit 0), and nobody is asked when the outage list cannot be read. Every exit prints one JSON line.
+- A review counts only in the known shape: `approve` with no findings, or `changes_requested`
+  with findings that each say something. Anything else is `bad_answer`.
 
 Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
 `tests/fakes/model_fakes.py`.
@@ -176,21 +181,30 @@ from cmem_push import jury
 
 run = jury.Run()                              # one per command run
 for peer in jury.reviewers("claude", run):    # "claude" wrote the change
-    result = jury.ask(peer, instructions, content, "claude")
+    result = jury.ask(peer, instructions, content, "claude", run)
     if isinstance(result, jury.Answer):
         break
 ```
 
 - `reviewers(author, run)` gives the jury's order without the author and without any reviewer on the
-  author's model family.
+  author's model family. An author whose family is not known (a harness such as `cursor`) only has
+  itself left out, and `run.notes` says so. Both calls need the run, so every skip and timeout is
+  recorded where the report reads it.
 - `ask` returns an `Answer` (`peer`, `model`, `verdict`, `summary`, `findings`, `seconds`) or a
   `Failure` whose `kind` says what to do next.
 - `skipped`: the reviewer is signed out, out of credits, over a quota or usage limit, in a jury
-  outage, or not installed. Call `run.skip(peer, reason)` and leave it out for the rest of the run.
+  outage, or not installed. `ask` records it in `run.skipped` and never asks that reviewer again in
+  the run; it answers with the recorded skip instead.
   `reviewers` also skips a reviewer before it is asked when the router's availability file
   (`CMEM_PUSH_AVAILABILITY`, default `~/.local/state/model-routing/availability.json`) marked every
-  one of its models unavailable in the last 24 hours.
-- `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a skip.
+  one of its models unavailable in the last 24 hours. That file is keyed by the provider CLI's
+  name, which is the reviewer's name in the jury. An entry that cannot be read skips nobody and is
+  noted in `run.notes`; the other entries still count.
+- The skip rule reads the failure text. A status code (401, 402, 403) counts beside an error word or
+  its HTTP name and `billing` beside its problem, so a number or that word in a tool's own output
+  does not take a healthy reviewer out.
+- `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a
+  skip, also when the same message names a limit or an error code. `ask` adds it to `run.timed_out`.
 - `failed`: anything else. Try the next reviewer.
 - No failure is a pass. A jury that cannot run, or that lost one of the four functions the bridge
   uses, raises `JuryError` (exit 3).
@@ -216,7 +230,8 @@ score = reviewing.merge_score(run, reviewing.evidence(pr_text, checks, stat, rev
   `verdict`, `summary`, `findings`, `seconds`, `tried`). A skipped reviewer goes into `run.skipped`
   and is not asked again in that run. A timeout goes into `run.timed_out`, and that reviewer can be
   asked again with a smaller piece. No answer from anyone raises `ReviewBlocked` (exit 3), which
-  carries `tried` and `timed_out`.
+  carries `tried` and `timed_out`. When every reviewer was skipped, also before anyone was asked,
+  the message names each one with its reason.
 - `parse_findings` reads each finding's severity from its `[blocking]` or `[minor]` label. A finding
   with no label is filed as minor and `flagged`.
 - `evidence` builds the text the scorer reads. Findings are split by severity and kept whole. The
@@ -225,8 +240,8 @@ score = reviewing.merge_score(run, reviewing.evidence(pr_text, checks, stat, rev
   one scored 0.14. With it left out the same review scored 0.60, blocking findings scored 0.03 to
   0.08 and clean approvals 0.82 to 0.84.
 - `merge_score` asks JEV one yes/no question and returns the probability that the change is safe to
-  merge. It adds the cost to `run.jev_cost`. A JEV that cannot be reached raises (exit 3). `None`
-  means JEV answered without a number, which is no score.
+  merge. It adds the cost to `run.jev_cost`. A JEV that cannot be reached, or that answers without
+  a number from 0 to 1, raises (exit 3): no score is blocked, not a failed gate.
 - Evidence longer than JEV reads is refused, not cut, because a cut could hide a finding.
 
 ## Model router

@@ -6,15 +6,17 @@ ASK_SECONDS.
 
     run = jury.Run()                                 one per command run; it remembers who is out
     order = jury.reviewers(author, run)              who can review this author's work, in order
-    result = jury.ask(peer, instructions, content, author)
+    result = jury.ask(peer, instructions, content, author, run)
         -> Answer(peer, model, verdict, summary, findings, seconds)
         -> Failure(peer, model, kind, reason, seconds)
 
-A Failure's kind says what the caller does next:
+The run is not optional in either call, so a skip or a timeout is always recorded somewhere a
+report can read it. A Failure's kind says what the caller does next:
     skipped    signed out, out of credits, over a quota or usage limit, in an outage, or not
-               installed. Leave it out for the rest of the run: run.skip(peer, reason).
-    timed_out  the reviewer is there but the input was too big for the time allowed. Record it and
-               ask again with less.
+               installed. It is out for the rest of the run: ask records it in run.skipped and
+               does not ask that reviewer again.
+    timed_out  the reviewer is there but the input was too big for the time allowed. ask adds it
+               to run.timed_out; ask again with less.
     failed     anything else. Try the next reviewer.
 None of the three is a pass. A jury that cannot be run at all raises JuryError (exit 3).
 """
@@ -34,13 +36,16 @@ AVAILABILITY_HOURS = 24  # how long the router itself trusts a mark for auth, cr
 BRIDGE = Path(__file__).with_name("jury_bridge.py")
 SKIPPED, TIMED_OUT, FAILED = "skipped", "timed_out", "failed"
 
+# A reason can end in a line of a tool's own output, so a bare number or the word "billing" does not
+# count: 401, 402 and 403 count beside an error word or their HTTP name, billing beside its problem.
 _SKIP = re.compile(
     r"not (logged|signed) in|(log|sign) ?in (required|again|first)|please (log|sign) ?in|run /login|"
-    r"authentication (required|failed|error)|unauthori[sz]ed|\b401\b|\b403\b|"
+    r"authentication[ _](required|failed|error)|unauthori[sz]ed|"
+    r"\b(http|status|error|code)\W{0,3}40[123]\b|\b40[123]\W{0,3}(unauthori[sz]ed|payment required|forbidden)|"
     r"invalid (api[ _-]?key|token|credentials)|(token|session) (has )?expired|"
     r"usage limit|quota|out of (credits?|tokens|usage)|insufficient (credits?|balance|funds)|credit balance|"
-    r"not included in your|payment required|\b402\b|billing|spend(ing)? limit|"
-    r"not installed|could not start", re.I)
+    r"not included in your|payment required|billing (hard )?limit|billing (error|issue|problem)|"
+    r"spend(ing)? limit|not installed|could not start", re.I)
 _TIMED_OUT = re.compile(r"timed out", re.I)
 # Which maker a model or reviewer name belongs to. The first match wins.
 _FAMILIES = (("claude", "anthropic"), ("fable", "anthropic"), ("opus", "anthropic"), ("sonnet", "anthropic"),
@@ -99,24 +104,28 @@ def family(name: str | None) -> str | None:
 
 
 def classify(reason: str) -> str:
-    """The kind of failure a reason describes."""
-    if _SKIP.search(reason or ""):
-        return SKIPPED
-    return TIMED_OUT if _TIMED_OUT.search(reason or "") else FAILED
+    """The kind of failure a reason describes. A timeout wins over a skip word in the same reason:
+    a skip takes the reviewer out for the whole run, and one that really is out says so when asked again."""
+    if _TIMED_OUT.search(reason or ""):
+        return TIMED_OUT
+    return SKIPPED if _SKIP.search(reason or "") else FAILED
 
 
-def reviewers(author: str, run: Run | None = None) -> list[str]:
+def reviewers(author: str, run: Run) -> list[str]:
     """The reviewers for this author's work, in the jury's order. Never the author or a reviewer on
-    the author's model family. A reviewer that is out is left out, and run records why."""
+    the author's model family. A reviewer that is out is left out, and run records why. When the
+    author's family is not known, only the author itself can be left out, and run.notes says so."""
     listed = _bridge({"op": "reviewers", "author": author}, LIST_SECONDS)
     if listed is None:
         raise JuryError(f"the jury did not list its reviewers in {LIST_SECONDS}s")
-    run = Run() if run is None else run
     try:
         order, models, out = list(listed["chain"]), dict(listed["models"]), dict(listed["outages"])
     except (KeyError, TypeError, ValueError):
         raise JuryError(f"the jury bridge listed reviewers in an unknown shape: {str(listed)[:200]}") from None
     marks, mine = _availability(run), family(author)
+    unknown = f"the author {author} has no known model family, so only {author} itself was left out"
+    if mine is None and unknown not in run.notes:
+        run.notes.append(unknown)
     for peer in order:
         if peer in out:
             run.skip(peer, "the jury lists it as in an outage")
@@ -126,10 +135,24 @@ def reviewers(author: str, run: Run | None = None) -> list[str]:
             and (mine is None or family(models.get(peer) or peer) != mine)]
 
 
-def ask(peer: str, instructions: str, content: str, author: str, timeout: float = ASK_SECONDS) -> Answer | Failure:
-    """One reviewer's answer to instructions + content, or how it failed."""
+def ask(peer: str, instructions: str, content: str, author: str, run: Run,
+        timeout: float = ASK_SECONDS) -> Answer | Failure:
+    """One reviewer's answer to instructions + content, or how it failed. It keeps the run's books:
+    a reviewer the run already skipped is not asked again, a skip is recorded for the rest of the
+    run and each timeout is added to run.timed_out."""
     if has_secret(instructions) or has_secret(content):
         raise JuryError(f"the text for reviewer {peer} matches a secret pattern; nothing was sent")
+    if peer in run.skipped:
+        return Failure(peer, None, SKIPPED, run.skipped[peer], 0.0)
+    result = _ask(peer, instructions, content, author, timeout)
+    if isinstance(result, Failure) and result.kind == SKIPPED:
+        run.skip(peer, result.reason)
+    elif isinstance(result, Failure) and result.kind == TIMED_OUT:
+        run.timed_out.append(peer)
+    return result
+
+
+def _ask(peer: str, instructions: str, content: str, author: str, timeout: float) -> Answer | Failure:
     started = time.monotonic()
     said = _bridge({"op": "ask", "peer": peer, "author": author, "instructions": instructions,
                     "content": content}, timeout)
@@ -173,21 +196,28 @@ def _bridge(request: dict, timeout: float) -> dict | None:
 
 def _availability(run: Run) -> dict[str, str]:
     """Providers the router's availability file marks as out, each with the reason: every model
-    listed for it is not ok, and each mark is recent and not a passing rate limit."""
+    listed for it is not ok, and each mark is recent and not a passing rate limit. The file is
+    {provider CLI: {model: mark}}, and the router's name for a provider CLI (codex, cursor, devin)
+    is the jury's name for that reviewer, so its keys are compared with reviewer names as they are."""
     path = Path(os.environ.get("CMEM_PUSH_AVAILABILITY") or "~/.local/state/model-routing/availability.json")
     path, out = path.expanduser(), {}
     if not path.is_file():
         return out  # no router on this machine
     try:
         data = json.loads(path.read_text())
-        oldest = time.time() - AVAILABILITY_HOURS * 3600
-        for provider, models in data.items():
+        providers = list(data.items())
+    except (OSError, ValueError, AttributeError) as exc:
+        run.notes.append(f"could not read the availability file {path}: {type(exc).__name__}; it skipped nobody")
+        return {}
+    oldest = time.time() - AVAILABILITY_HOURS * 3600
+    for provider, models in providers:
+        try:  # one provider's entry that cannot be read says nothing about the others
             marks = list(models.values())
             if marks and all(mark["ok"] is False and mark.get("kind") != "rate_limit"
                              and float(mark.get("checked") or 0) >= oldest for mark in marks):
                 out[provider] = (f"the router marks every {provider} model unavailable "
                                  f"({str(marks[0].get('reason') or marks[0].get('kind') or 'no reason given')[:80]})")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        run.notes.append(f"could not read the availability file {path}: {type(exc).__name__}; it skipped nobody")
-        return {}
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            run.notes.append(f"could not read the availability file's entry for {provider}: "
+                             f"{type(exc).__name__}; it did not skip {provider}")
     return out
