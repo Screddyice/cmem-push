@@ -3,14 +3,15 @@
     result = review_pull(args, cfg, run, "7", Options(publish=True))
 
 The diff is made here from the PR's merge base to its head, byte for byte. A head that already has a
-cmem-push/review status is left alone unless forced. Whatever cannot be read, fetched or asked raises
+cmem-push/review status is left alone unless forced, and a head whose diff already passed on an
+earlier head takes that pass without a new review. Whatever cannot be read, fetched or asked raises
 a CmemError that says so: a review that did not run is exit 3 and never sets a status.
 """
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, context, gh, gitio, history, judging, lessons, paths, pieces, records, routing,
-               steps, verdicts)
+from . import (CmemError, briefing, carrying, context, gh, gitio, history, judging, lessons, paths, pieces, proving,
+               records, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
@@ -65,6 +66,17 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                              "no scorer")
             _publish(args, cfg, run, result, opts, hosted=False)  # nobody else is asked to read it either
             return result
+    if not opts.force:
+        with steps.step(args, "carry") as step:
+            old = carrying.find(slug, cfg, run, number, sha, result.diff_hash)
+            if old is None:
+                step.skip("no earlier head passed with this diff")
+        if old:
+            result.outcome, result.carried_from = "pass", old
+            result.reason = (f"the diff is the one that passed on {old[:12]}, byte for byte, so that pass was "
+                             "carried to this head")
+            _publish(args, cfg, run, result, opts, hosted=False)
+            return result
     with steps.step(args, "brief"):
         rules = context.load(repo, f"origin/{base}", list(cfg.review.context_files), cfg.review.context_chars)
         threads, cut = briefing.threads(slug, number)
@@ -84,7 +96,9 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                               {"title": title, "paths": names, "bytes": len(diff.encode("utf-8", "surrogateescape"))})
         result.routed_by = route.routed_by
     with steps.step(args, "review") as step:
-        outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run))
+        with proving.Prover(run, cfg, repo, slug, number, sha) as proof:
+            outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run),
+                                    proof.prove)
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
         result.pieces = outcome.pieces
         if result.exit_code:
@@ -121,6 +135,8 @@ def _recorder(slug, result, run):
                 item.id = ident
                 if item.state == judging.DISPUTED:
                     records.set_finding_outcome(ident, "dismissed", f"disputed: {item.why}")
+                elif item.state:  # confirmed: open, with where its failing test is kept. unproven: open, with why
+                    records.set_finding_outcome(ident, "open", item.test or f"{item.state}: {item.why}")
             result.records.setdefault("reviews", []).append(row)
     return on_round
 

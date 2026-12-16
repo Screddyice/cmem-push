@@ -1,0 +1,74 @@
+"""End to end: a pass moves to a new head only with the same diff and a trusted status."""
+import json
+
+from cmem_push import ledger, records
+from fakes.model_fakes import APPROVE, fake_jev, fake_jury  # noqa: F401
+from fakes.review_fakes import scene  # noqa: F401
+
+
+def review(run_cli, scene, *more):
+    code, out, err = run_cli("review", "7", "--repo", scene.repo.path, "--json", *more)
+    return code, json.loads(out), err
+
+
+def passed(run_cli, scene, fake_jury, fake_jev):
+    """Review head one to a pass, and give the fake gh the status the command set on it."""
+    old = scene.head("app.py", "print('a')\n")
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.93}})
+    code, data, err = review(run_cli, scene)
+    assert code == 0, err
+    return old, scene.statuses()[-1], data["diff_hash"]
+
+
+def reworded(scene, old, status, creator="octo", **more):
+    """A new head with the same diff (the commit message changed), and the old head's status as GitHub has it."""
+    scene.repo.git("commit", "-q", "--amend", "-m", "reworded")
+    scene.repo.git("push", "-q", "--force", "origin", f"HEAD:refs/heads/{scene.branch}")  # the throwaway origin
+    scene.gh.rule(rf"^api repos/acme/widget/commits/{old}/statuses", [
+        {"context": "cmem-push/review", "state": status["state"], "description": status["description"],
+         "creator": {"login": creator}}], first=True)
+    return scene.at(push=False, **more)
+
+
+def test_a_rebase_with_the_same_diff_carries_the_pass_and_asks_no_reviewer(run_cli, scene, fake_jury, fake_jev):
+    old, status, digest = passed(run_cli, scene, fake_jury, fake_jev)
+    asked, scored = len(fake_jury.calls("ask_peer")), len(fake_jev.calls())
+    new = reworded(scene, old, status)
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["sha"], data["carried_from"], data["diff_hash"]) == (0, "pass", new, old, digest), err
+    assert data["reason"] == (f"the diff is the one that passed on {old[:12]}, byte for byte, so that pass was carried to "
+                              "this head")
+    assert (len(fake_jury.calls("ask_peer")), len(fake_jev.calls())) == (asked, scored), "no reviewer and no scorer"
+    last = scene.statuses()[-1]
+    assert (last["sha"], last["state"]) == (new, "success") and last["description"].endswith(f" diff:{digest}")
+    body = scene.comments()[-1]
+    assert f"Head `{new[:12]}` into `staging`. The diff is the one that passed on {old[:12]}" in body
+    assert "/devin review" not in body and "### What the review used" not in body
+    assert [row["sha"] for row in records.reviews("acme/widget", 7)] == [old], "a carried pass is not a review"
+    assert records.last_pr_action("acme/widget", 7) is None, "the last PR action decides triage; a carry is not one"
+    pull, = ledger.recent_runs(1, command="review")[0]["detail"]["pulls"]
+    assert (pull["sha"], pull["outcome"], pull["carried_from"]) == (new, "pass", old) and "\ncarry: " in err
+
+
+def test_a_changed_diff_or_an_untrusted_status_is_reviewed_again(run_cli, scene, fake_jury, fake_jev):
+    old, status, digest = passed(run_cli, scene, fake_jury, fake_jev)
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/mallory/permission", {"permission": "write"})
+    reworded(scene, old, status, creator="mallory")
+    code, data, err = review(run_cli, scene)
+    assert (code, data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, "", 2), err
+    assert any("set by mallory, who is neither an admin nor in review.trusted_reviewers" in note for note in data["run"]["notes"])
+    changed = scene.head("app.py", "print('b')\n")
+    code, data, err = review(run_cli, scene)
+    assert (data["sha"], data["carried_from"], len(fake_jury.calls("ask_peer"))) == (changed, "", 3), err
+    assert data["diff_hash"] != digest
+
+
+def test_force_reviews_the_same_diff_again_and_no_publish_carries_without_posting(run_cli, scene, fake_jury, fake_jev):
+    old, status, _ = passed(run_cli, scene, fake_jury, fake_jev)
+    reworded(scene, old, status)
+    posted = len(scene.statuses())
+    code, data, err = review(run_cli, scene, "--no-publish")
+    assert (code, data["carried_from"], data["published"], len(scene.statuses())) == (0, old, False, posted), err
+    code, data, err = review(run_cli, scene, "--force")
+    assert (code, data["carried_from"], len(fake_jury.calls("ask_peer"))) == (0, "", 2), err

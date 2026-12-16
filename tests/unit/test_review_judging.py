@@ -125,3 +125,36 @@ def test_an_unlabelled_finding_is_minor_and_flagged_and_the_scorer_sees_it_apart
     assert item.to_dict() == {"severity": "minor", "text": "the loop never ends", "flagged": True, "reviewer": "codex",
                               "round": 1, "piece": 0, "state": "", "why": "", "test": "", "id": None}
     assert "gave no severity (1)" in seen[0]
+
+
+def test_a_blocking_finding_is_put_to_the_proof_before_it_blocks(cfg, fake_jury, scores):
+    fake_jury.set(chain=["codex", "devin"], peers={"codex": CHANGES, "devin": CHANGES})
+    seen, proved = scores(0.9, 0.5, 0.9), []
+
+    def dispute(item):
+        proved.append(item.text)
+        item.state, item.why = "disputed", "the test devin wrote for it passes on this head"
+    outcome = judging.judge(reviewing.Run(), cfg, ["codex", "devin"], subject(), prove=dispute)
+    blocking, minor = outcome.rounds[0].items
+    assert outcome.decision == "pass" and proved == ["app.py:7 the delete has no tenant filter"]
+    assert (blocking.state, blocking.blocks, minor.state) == ("disputed", False, "")
+    assert "Blocking findings this round (0)" in seen[0]
+    assert "disputed this round, so it does not block (the test devin wrote for it passes on this head)" in seen[0]
+
+    def confirm(item):
+        item.state, item.why, item.test = "confirmed", "a test written by devin fails on this head", "/proofs/t.py"
+    outcome = judging.judge(reviewing.Run(), cfg, ["codex", "devin"], subject(), prove=confirm)
+    assert (outcome.decision, len(outcome.rounds)) == ("fail", 1)
+    assert outcome.reason == "1 blocking finding in round 1, 1 confirmed by a failing test"
+
+
+def test_a_disputed_finding_and_a_low_score_get_another_round_and_the_next_reviewer_is_told(cfg, fake_jury, scores):
+    fake_jury.set(chain=["codex", "devin"], peers={"codex": CHANGES, "devin": APPROVE})
+    scores(0.5, 0.9)
+
+    def dispute(item):
+        item.state, item.why = "disputed", "no test was written"
+    outcome = judging.judge(reviewing.Run(), cfg, ["codex", "devin"], subject(), prove=dispute)
+    assert (outcome.decision, len(outcome.rounds)) == ("pass", 2)
+    assert ("- round 1, codex: [blocking] app.py:7 the delete has no tenant filter (disputed)"
+            in fake_jury.calls("ask_peer")[1]["content"])

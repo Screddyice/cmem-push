@@ -50,11 +50,13 @@ def test_a_finding_about_another_pieces_file_gets_its_second_look_end_to_end(run
     fake_jev.set(answers={"safe_to_merge": {"noul": 0.9}})
     code, data, err = review(run_cli, scene)
     assert (code, data["outcome"]) == (1, "fail"), err
-    assert [(f["piece"], f["why"]) for f in data["findings"]] == [
-        (1, "seen again by codex in piece 3, where src/gamma.py is"),
-        (2, "seen again by codex in piece 3, where src/gamma.py is"), (3, "")]
+    unproven = "no test command is set (commands.test), so no test could be run"
+    assert [(f["piece"], f["state"], f["why"]) for f in data["findings"]] == [
+        (1, "unproven", f"seen again by codex in piece 3, where src/gamma.py is; {unproven}"),
+        (2, "unproven", f"seen again by codex in piece 3, where src/gamma.py is; {unproven}"), (3, "unproven", unproven)]
     assert len(fake_jury.calls("ask_peer")) == 5
-    assert "(codex, round 1, piece 1, finding 1). Seen again by codex in piece 3, where src/gamma.py is." in scene.comments()[0]
+    assert ("(codex, round 1, piece 1, finding 1). No proof was made: seen again by codex in piece 3, where "
+            "src/gamma.py is; no test command is set") in scene.comments()[0]
 
 
 def test_a_disputed_finding_is_dismissed_in_the_ledger_with_the_reason_and_shown_as_disputed(sandbox):

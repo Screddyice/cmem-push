@@ -39,7 +39,7 @@ def run(args) -> int:
     finally:  # what the run learned about its models is kept even when the review could not finish
         args.detail["run"] = dataclasses.asdict(models)
     args.detail["pulls"] = [{"pr": result.number, "sha": result.sha, "outcome": result.outcome, "score": result.score,
-                             "records": result.records}]
+                             "carried_from": result.carried_from, "records": result.records}]
     cli.emit(args, {**result.to_dict(), "run": args.detail["run"]}, _text(args, result, quiet))
     return result.exit_code
 

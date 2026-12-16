@@ -12,9 +12,13 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from pathlib import Path
+
 from . import gh
+from .secrets import has_secret
 
 CONTEXT = "cmem-push/review"
+TEST_CHARS = 4000  # of one failing test shown in the comment
 HOSTED = "/devin review"
 WORDS = {"pass": "passed", "fail": "failed", "unsure": "not settled"}
 _HASH = re.compile(r"(?:^|\s)diff:([0-9a-f]{16})$")
@@ -46,6 +50,7 @@ class Result:
     mode: str = "full"
     published: bool = False
     already: bool = False       # this head had a status, so nothing was reviewed
+    carried_from: str = ""      # the earlier head whose pass was carried to this one, so nothing was reviewed
     rules: dict = field(default_factory=dict)    # context.Rules.to_dict()
     lessons: dict = field(default_factory=dict)  # lessons.Lessons.to_dict()
     threads: int = 0
@@ -79,7 +84,8 @@ class Result:
         return {"pr": self.number, "url": self.url, "sha": self.sha, "title": self.title, "base": self.base,
                 "outcome": self.outcome, "reason": self.reason, "score": self.score, "threshold": self.threshold,
                 "routed_by": self.routed_by, "diff_hash": self.diff_hash, "mode": self.mode,
-                "published": self.published, "already": self.already, "rounds": rounds, "findings": [item.to_dict() for item in self.items],
+                "published": self.published, "already": self.already, "carried_from": self.carried_from,
+                "rounds": rounds, "findings": [item.to_dict() for item in self.items],
                 "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces,
                 "earlier": self.earlier,
                 "notes": self.notes,
@@ -102,8 +108,24 @@ def _finding(item) -> str:
     where = f"{item.reviewer}, round {item.round}" + (f", piece {item.piece}" if item.piece else "") + (
         f", finding {item.id}" if item.id else "")
     why = item.why[:1].upper() + item.why[1:]
-    tail = f". Disputed, so it does not block: {item.why}." if item.state == "disputed" else f". {why}." if why else ""
+    tail = {"disputed": f". Disputed, so it does not block: {item.why}.", "confirmed": f". Confirmed: {item.why}.",
+            "unproven": f". No proof was made: {item.why}."}.get(item.state, f". {why}." if why else "")
     return f"- {item.label()} ({where}){tail}"
+
+
+def _tests(items) -> list:
+    """The failing test kept for each confirmed finding, so the author has it whoever's branch this is."""
+    lines = []
+    for item in items:
+        try:
+            text = Path(item.test).read_text(errors="replace") if item.test else ""
+        except OSError:
+            text = ""
+        if text and not has_secret(text):
+            name = "/".join(Path(item.test).parts[-2:])
+            lines += ["", f"<details><summary>Failing test for finding {item.id} ({name})</summary>", "", "```",
+                      text[:TEST_CHARS].rstrip("\n"), "```", "", "</details>"]
+    return lines
 
 
 def markdown(result: Result, run) -> str:
@@ -127,8 +149,12 @@ def markdown(result: Result, run) -> str:
         lines += ["", "### Findings", ""]
         ordered = sorted(result.items, key=lambda item: 0 if item.blocks else 2 if item.state == "disputed" else 1)
         lines += [_finding(item) for item in ordered] or ["No findings."]
+        lines += _tests(ordered)
     if result.earlier:
         lines += ["", "### Earlier findings", "", *(f"- {line}" for line in result.earlier)]
+    if result.carried_from:  # nothing was reviewed, so there is nothing a review used
+        lines += ["", *(f"- {note}" for note in [*result.notes, *run.notes]), f"- Diff:{result.diff_hash}."]
+        return ("\n".join(lines) + "\n").replace(str(Path.home()), "~")
     lines += ["", "### What the review used", ""]
     files = [entry["path"] for entry in result.rules.get("files", [])]
     skipped = [f"{entry['path']} ({entry['why']})" for entry in result.rules.get("skipped", [])]
@@ -149,7 +175,7 @@ def markdown(result: Result, run) -> str:
         lines.append(f"- Timed out: {', '.join(run.timed_out)}.")
     lines += [f"- {note}" for note in [*result.notes, *run.notes]]
     lines.append(f"- JEV: {_plural(run.jev_calls, 'call')}, ${run.jev_cost:.4f}. Reviewed diff:{result.diff_hash}.")
-    return "\n".join(lines) + "\n"
+    return ("\n".join(lines) + "\n").replace(str(Path.home()), "~")  # a comment is public: no local folder names
 
 
 def publish(slug, result: Result, body: str, hosted: bool) -> None:
