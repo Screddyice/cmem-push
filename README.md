@@ -164,7 +164,8 @@ gate should never do by accident:
 - `base` and `production` must be branch names as git defines them. A revision or a refspec
   (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
 - With `--json` a command prints exactly one object, when it ends, even if it gave no answer of its
-  own (then `command`, `ok` and `exit_code`). If it fails after giving an
+  own (then `command`, `ok` and `exit_code`). Asking for `--help` runs nothing, so it prints the
+  help and no object. If it fails after giving an
   answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
   `partial`, so a success never sits beside a failing exit code.
 - A command file that cannot be imported, fails while registering, or calls `exit` while loading
