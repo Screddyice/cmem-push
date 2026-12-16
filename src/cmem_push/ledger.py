@@ -54,6 +54,7 @@ def _migrate(conn, folder: Path) -> list[str]:
                                   "add a new migration instead of editing it")
             if was is not None:
                 continue
+            _no_transaction_statements(name, sql)
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             record = f"INSERT INTO schema_migrations VALUES ({version}, '{found[2]}', '{checksum}', '{stamp}')"
             try:
@@ -67,6 +68,21 @@ def _migrate(conn, folder: Path) -> list[str]:
     except sqlite3.Error as exc:
         raise LedgerError(f"ledger migration {name} failed: {exc}") from None
     return done
+
+
+def _no_transaction_statements(name: str, sql: str) -> None:
+    """A migration runs inside one transaction together with its own record, so that it applies whole
+    or not at all. A COMMIT or ROLLBACK of its own would split that, so it is refused before it runs."""
+    statement = ""
+    for piece in re.split(r"(;)", sql):
+        statement += piece
+        if piece != ";" or not sqlite3.complete_statement(statement):  # a trigger body holds ; and END
+            continue
+        bare = re.sub(r"\A(?:\s+|--[^\n]*\n?|/\*.*?\*/)*", "", statement, flags=re.S)
+        if re.match(r"(?i)(begin|commit|end|rollback|savepoint|release)\b", bare):
+            raise LedgerError(f"ledger migration {name} holds a transaction statement ({bare.split()[0].upper()}); "
+                              "each migration already runs inside one transaction")
+        statement = ""
 
 
 def migrate(db=None, migrations=None) -> list[str]:
