@@ -256,7 +256,8 @@ code.
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
   push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger. The newest verdict
-  on the same change counts, so a later failure is never passed over for an older pass. `--force` reviews the head anyway. `--json` has `carried_from`.
+  on the same change (by when its status was set) counts, so a later failure is never passed over
+  for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
   ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
@@ -412,11 +413,11 @@ test has to fail under a name that is not among the failures without it, twice i
 is `unproven`, so a blocking finding there is never dropped on a guess. `commands.setup`, when the repo
 sets it, runs in the work tree first. A link the model adds is not followed.
 
-Only files the model added are run: anything it changed in an existing file is undone first, so
-its own fix cannot make its test pass. A proof runs the PR's own code, so for a head on a fork it
-is not made: the finding stays `unproven` and blocks, and the report says so. Set
-`CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that holds no credentials
-worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
+Only files the model added are run: anything it changed in an existing file is undone first, even
+when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
+PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
+the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
