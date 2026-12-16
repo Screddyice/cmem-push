@@ -29,12 +29,13 @@ def test_path_is_per_channel(sandbox, monkeypatch):
 
 def test_migrate_twice_is_idempotent(tmp_path):
     db = tmp_path / "deep" / "ledger.db"
-    assert ledger.migrate(db) == ["0001_runs"]
+    assert ledger.migrate(db) == ["0001_runs", "0002_records"]
     assert ledger.migrate(db) == []
     assert {"runs", "schema_migrations"} <= tables(db)
     with sqlite3.connect(db) as conn:
         rows = conn.execute("SELECT version, name, checksum, applied_at FROM schema_migrations").fetchall()
-    assert len(rows) == 1 and rows[0][:2] == (1, "runs") and len(rows[0][2]) == 64 and rows[0][3]
+    assert [row[:2] for row in rows] == [(1, "runs"), (2, "records")]
+    assert all(len(row[2]) == 64 and row[3] for row in rows)
 
 
 def test_an_edited_migration_is_refused(tmp_path, migrations):
@@ -51,23 +52,23 @@ def test_an_older_database_is_upgraded_and_keeps_its_rows(tmp_path, migrations):
     db = tmp_path / "ledger.db"
     ledger.migrate(db, migrations)
     ledger.record_run("pr", "acme/widget", "feat", "abc", "2026-01-01T00:00:00+00:00", 5, "ok", db=db)
-    (migrations / "0002_note.sql").write_text("ALTER TABLE runs ADD COLUMN note TEXT;\n")
-    assert ledger.migrate(db, migrations) == ["0002_note"]
+    (migrations / "0003_note.sql").write_text("ALTER TABLE runs ADD COLUMN note TEXT;\n")
+    assert ledger.migrate(db, migrations) == ["0003_note"]
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT command, note FROM runs").fetchall() == [("pr", None)]
-        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (2,)
+        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (3,)
 
 
 def test_a_failing_migration_leaves_nothing_behind(tmp_path, migrations):
     db = tmp_path / "ledger.db"
     ledger.migrate(db, migrations)
-    (migrations / "0002_bad.sql").write_text("CREATE TABLE half (id INTEGER);\nTHIS IS NOT SQL;\n")
+    (migrations / "0003_bad.sql").write_text("CREATE TABLE half (id INTEGER);\nTHIS IS NOT SQL;\n")
     with pytest.raises(ledger.LedgerError) as caught:
         ledger.migrate(db, migrations)
-    assert "0002_bad" in str(caught.value)
+    assert "0003_bad" in str(caught.value)
     assert "half" not in tables(db)
     with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (2,)
 
 
 def test_losing_a_race_to_another_process_is_not_an_error(tmp_path, monkeypatch):
@@ -104,9 +105,9 @@ def test_an_unknown_outcome_is_rejected(sandbox):
 
 
 def test_migrations_on_a_new_database_run_in_number_order(tmp_path, migrations):
-    (migrations / "0002_note.sql").write_text("ALTER TABLE runs ADD COLUMN note TEXT;\n")
+    (migrations / "0003_note.sql").write_text("ALTER TABLE runs ADD COLUMN note TEXT;\n")
     (migrations / "0010_index.sql").write_text("CREATE INDEX runs_note_idx ON runs (note);\n")
-    assert ledger.migrate(tmp_path / "ledger.db", migrations) == ["0001_runs", "0002_note", "0010_index"]
+    assert ledger.migrate(tmp_path / "ledger.db", migrations) == ["0001_runs", "0002_records", "0003_note", "0010_index"]
 
 
 @pytest.mark.parametrize("name", ["note.sql", "2_note.sql", "0002_Note.sql", "0002_it's.sql", "0002_note.sql.sql"])
