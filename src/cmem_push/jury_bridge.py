@@ -10,20 +10,24 @@ note is read for the reason if the jury still has one; without it the reason is 
 Requests:
     {"op": "reviewers", "author": A}
         -> {"ok": true, "chain": [peer], "outages": {peer: until}, "models": {peer: model or null}}
-    {"op": "ask", "peer": P, "author": A, "instructions": "...", "content": "..."}
-        -> {"ok": true, "peer", "model", "verdict", "summary", "findings", "seconds"}
-        -> {"ok": false, "peer", "model", "kind", "reason", "seconds"} with kind "outage" (the jury
-           lists the reviewer as out, so it was not asked), "no_answer" or "bad_answer"
+    {"op": "ask", "peer": P, "author": A, "instructions": "...", "content": "...", "limit": seconds}
+        -> {"ok": true, "peer", "model", "verdict", "summary", "findings", "seconds", "time_limit"}
+        -> {"ok": false, "peer", "model", "kind", "reason", "seconds", "time_limit"} with kind "outage"
+           (the jury lists the reviewer as out, so it was not asked), "no_answer" or "bad_answer"
 
 One process asks one reviewer, because the jury keeps per-run state in module globals. The caller
-sets the time limit and stops the whole process group when it runs out.
+sets the time limit and stops the whole process group when it runs out. When the jury has an
+optional run(..., timeout=...), lift() gives its model calls that limit; time_limit says whether
+the caller's limit ("caller") or the jury's own ("jury") applies.
 
 Exit codes: 0 the bridge worked (also when the reviewer gave no answer), 2 a bad request,
 3 the jury could not be loaded, lacks a name, or failed while listing its reviewers. Every exit
 prints its one JSON line: a fault inside chain, model_for or outages is caught, never a traceback.
 """
 import importlib.util
+import inspect
 import json
+import math
 import os
 import sys
 import time
@@ -31,6 +35,7 @@ import time
 REQUIRED = ("ask_peer", "chain", "model_for", "outages")
 VERDICTS = ("approve", "changes_requested")
 USE = "review"
+MODEL_CALL_SECONDS = 60  # a jury run() call with at least this timeout starts a reviewer, not a git helper
 
 
 def main(argv):
@@ -55,6 +60,10 @@ def main(argv):
         asked = [request[key] for key in ("peer", "instructions", "content")] if op == "ask" else []
         if not all(isinstance(value, str) for value in asked):
             raise ValueError("peer, instructions and content must be strings")
+        limit = request.get("limit") if op == "ask" else None
+        if op == "ask" and "limit" in request and not (
+                isinstance(limit, (int, float)) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0):
+            raise ValueError("limit must be a number of seconds above 0")
     except (ValueError, KeyError, TypeError) as exc:
         return finish(2, {"ok": False, "error": "bad request: %s: %s" % (type(exc).__name__, exc)})
     try:
@@ -77,7 +86,7 @@ def main(argv):
             return finish(3, {"ok": False, "error": "the jury failed while listing its reviewers: %s: %s"
                                                     % (type(exc).__name__, exc)})
         return finish(0, listed)
-    return finish(0, ask(jury, author, *asked))
+    return finish(0, ask(jury, author, *asked, limit=limit))
 
 
 def _outages(jury):
@@ -104,8 +113,37 @@ def load(path):
     return module
 
 
-def ask(jury, author, peer, instructions, content):
-    answer = {"ok": False, "peer": peer, "model": None, "seconds": 0.0}
+def lift(jury, limit):
+    """Wrap the jury's run for this process: a call with a timeout of MODEL_CALL_SECONDS or more (a
+    model call; git helpers use less) gets the limit when it is longer. No limit is lowered and
+    nothing else changes. "caller" when wrapped, "jury" when the jury's own limits apply."""
+    inner = getattr(jury, "run", None)
+    try:
+        signature = inspect.signature(inner) if limit is not None and callable(inner) else None
+    except (TypeError, ValueError):
+        signature = None
+    named = signature and signature.parameters.get("timeout")
+    if not named or named.kind not in (named.POSITIONAL_OR_KEYWORD, named.KEYWORD_ONLY):
+        return "jury"
+
+    def run(*args, **kwargs):
+        try:
+            bound = signature.bind(*args, **kwargs)
+        except TypeError:
+            return inner(*args, **kwargs)  # the jury's own error, unchanged
+        bound.apply_defaults()
+        given = bound.arguments.get("timeout")
+        if (isinstance(given, (int, float)) and not isinstance(given, bool)
+                and MODEL_CALL_SECONDS <= given < limit):
+            bound.arguments["timeout"] = limit
+        return inner(*bound.args, **bound.kwargs)
+
+    jury.run = run  # the jury looks run up in its own globals, so its callers get the wrapper
+    return "caller"
+
+
+def ask(jury, author, peer, instructions, content, limit=None):
+    answer = {"ok": False, "peer": peer, "model": None, "seconds": 0.0, "time_limit": lift(jury, limit)}
     started = time.monotonic()
     try:  # a fault anywhere inside the jury costs this reviewer, not the whole run
         if peer in _outages(jury):  # checked first: an outage list that cannot be read asks nobody

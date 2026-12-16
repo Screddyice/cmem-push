@@ -185,3 +185,40 @@ def test_a_bad_request_is_exit_2(fake_jury, request_text):
 def test_the_module_path_is_required(fake_jury):
     done = subprocess.run([sys.executable, str(BRIDGE)], input=json.dumps(ASK), capture_output=True, text=True)
     assert done.returncode == 2
+
+
+def run_timeouts(fake_jury):
+    return [call["timeout"] for call in fake_jury.calls("run")]
+
+
+def test_the_callers_limit_replaces_the_jurys_shorter_model_call_limits_and_nothing_else(fake_jury):
+    fake_jury.set(peers={"devin": {**APPROVE, "runs": [None, 70, 150, 5, 20, 240]}})
+    code, answer, _ = bridge({**ASK, "limit": 200})
+    assert code == 0 and answer["ok"] is True and answer["time_limit"] == "caller"
+    assert run_timeouts(fake_jury) == [200, 200, 200, 5, 20, 240]  # git helpers keep theirs; a longer limit is never lowered
+
+
+def test_a_limit_shorter_than_the_jurys_leaves_the_jurys(fake_jury):
+    fake_jury.set(peers={"devin": {**APPROVE, "runs": [None, 150]}})
+    code, answer, _ = bridge({**ASK, "limit": 30})
+    assert code == 0 and answer["ok"] is True and run_timeouts(fake_jury) == [70, 150]
+
+
+def test_a_jury_without_run_keeps_its_own_limits_and_says_so(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE}, missing=["run"])
+    code, answer, _ = bridge({**ASK, "limit": 200})
+    assert code == 0 and answer["ok"] is True and answer["time_limit"] == "jury"
+
+
+def test_without_a_limit_the_jurys_limits_apply(fake_jury):
+    fake_jury.set(peers={"devin": {**APPROVE, "runs": [None, 150]}})
+    code, answer, _ = bridge(ASK)
+    assert code == 0 and answer["time_limit"] == "jury" and run_timeouts(fake_jury) == [70, 150]
+
+
+@pytest.mark.parametrize("limit", ["200", True, None, [200], 0, -5, float("inf")])
+def test_a_bad_limit_is_a_bad_request(fake_jury, limit):
+    fake_jury.set(peers={"devin": APPROVE})
+    code, answer, _ = bridge({**ASK, "limit": limit})
+    assert code == 2 and answer["ok"] is False and "limit" in answer["error"]
+    assert fake_jury.calls("ask_peer") == []
