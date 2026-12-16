@@ -1,0 +1,240 @@
+"""The testing environment for `pr`: a clean work tree of one commit, and the repo's commands run in it.
+
+    with proof.worktree(repo, sha) as tree:
+        ran = proof.run_all(args, cfg, tree)        # setup, lint, typecheck, test, e2e
+    if not proof.passed(ran): ...
+
+The work tree holds the commit and nothing else, so a file that was never committed cannot make a test
+pass. Each command is one timed step (steps.py). A command that exits non-zero has failed; one that ran
+out of time or could not start is blocked, because a check that did not run is never a pass.
+
+    found = proof.red_first(args, cfg, repo, merge_base, head, changed_names)
+
+is the red-first proof: the tests a change touches must fail on the code the change started from.
+"""
+import contextlib
+import re
+import shlex
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from . import CmemError, config, gitio, paths, proc, steps
+
+TIMEOUT = 3600  # seconds for one command
+ORDER = ("setup", "lint", "typecheck", "test", "e2e")  # setup is optional: it prepares the clean work tree
+
+
+@contextlib.contextmanager
+def worktree(repo, sha):
+    """A clean, detached work tree of sha under CMEM_PUSH_HOME/worktrees. It is removed afterwards."""
+    home = config.home() / "worktrees"
+    home.mkdir(parents=True, exist_ok=True)
+    tree = Path(tempfile.mkdtemp(prefix=f"{str(sha)[:12]}-", dir=home)).resolve()
+    try:
+        gitio.worktree_add(repo, tree, sha)
+        yield tree
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+        gitio.run(repo, "worktree", "prune")  # git forgets a work tree whose folder is gone
+
+
+@dataclass
+class Ran:
+    """One command and how it ended. outcome is ok, failed, blocked or skipped."""
+    name: str
+    command: str
+    outcome: str
+    code: int | None = None  # None when it did not run
+    seconds: float = 0.0
+    output: str = ""  # stdout, then stderr, as the command wrote them
+    why: str = ""
+
+    def tail(self, lines: int = 30, chars: int = 3000) -> str:
+        """The end of the output: what a person reads to see how the run went."""
+        return "\n".join(self.output.rstrip().splitlines()[-lines:])[-chars:]
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "command": self.command, "outcome": self.outcome, "code": self.code,
+                "seconds": self.seconds, "why": self.why, "output": self.tail()}
+
+
+def run(args, name: str, command: str, cwd, timeout: float | None = None, judge=None, passed=None) -> Ran:
+    """Run one command line in cwd as the step `name`.
+
+    judge(ran) is called when the command failed and may change ran.outcome and ran.why before the
+    step is closed: the baseline uses it to clear a failure that is also on the base. passed(ran) is
+    the same for a command that exited 0: the red-first proof uses it, because there a pass is the failure.
+    """
+    at = len(args.detail.get("steps", []))
+    limit = TIMEOUT if timeout is None else timeout
+    with steps.step(args, name) as step:
+        result = proc.run(command, cwd=str(cwd), timeout=limit)
+        ran = Ran(name, command, "ok", result.code, 0.0, result.out + result.err)
+        if result.timed_out:
+            ran.outcome, ran.why = "blocked", f"timed out after {limit:g}s"
+        elif result.missing or result.code == 126:
+            said = result.err.strip().splitlines()
+            ran.outcome, ran.why = "blocked", "could not start: " + (said[-1] if said else f"exit {result.code}")
+        elif result.code != 0:
+            ran.outcome, ran.why = "failed", f"exit {result.code}"
+            if judge:
+                judge(ran)
+        elif passed:
+            passed(ran)
+        {"failed": step.fail, "blocked": step.block}.get(ran.outcome, lambda why: None)(ran.why)
+    entry = args.detail["steps"][at]
+    ran.seconds = entry["seconds"]
+    if ran.why:
+        entry["why"] = ran.why
+    return ran
+
+
+def run_all(args, cfg, cwd, judges=None, timeout: float | None = None) -> list[Ran]:
+    """Run the configured commands in order and stop at the first that does not pass.
+
+    A command that is not set is recorded as skipped, and so is everything after a failure. judges maps
+    a command name to the judge run() gives it.
+    """
+    ran, stopped = [], ""
+    for name in ORDER:
+        command = cfg.commands.get(name, "")
+        if not command and name == "setup":
+            continue
+        why = f"no {name} command is set" if not command else f"{stopped} did not pass" if stopped else ""
+        if why:
+            steps.skip(args, name, why)
+            ran.append(Ran(name, command, "skipped", why=why))
+            continue
+        ran.append(run(args, name, command, cwd, timeout, (judges or {}).get(name)))
+        stopped = "" if ran[-1].outcome == "ok" else name
+    return ran
+
+
+def passed(ran: list[Ran]) -> bool:
+    """Every command that is set ran and passed. A command skipped because an earlier one failed is no pass."""
+    return all(one.outcome == "ok" or (one.outcome == "skipped" and not one.command) for one in ran)
+
+
+_TEST_FOLDERS = frozenset({"test", "tests", "__tests__", "spec", "specs", "e2e", "testdata"})
+_TEST_NAME = re.compile(r"^(?:test_.*|.*_test\.\w+|.*\.(?:test|spec)\.\w+|.*(?:Test|Tests|Spec)\.\w+|conftest\.py)$")
+_NOT_CODE = frozenset({".md", ".mdx", ".rst", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
+                       ".ico", ".pdf"})
+_NOT_CODE_NAMES = frozenset({"license", "licence", "notice", "authors", "changelog", "codeowners", ".gitignore",
+                             ".gitattributes"})
+
+
+def kinds(names, generated=()) -> dict:
+    """Sort changed paths into tests, production and other.
+
+    A test is a file in a test folder or with a test name. Other is what no test can prove: built
+    output, lockfiles, documents and images. Everything else is production code, settings and workflow
+    files included, because a change to them changes what runs.
+    """
+    found = {"tests": [], "production": [], "other": []}
+    for name in names:
+        path = PurePosixPath(name)
+        if paths.matches(name, generated, "paths.generated") or path.name in paths.LOCKFILES:
+            kind = "other"
+        elif _TEST_FOLDERS.intersection(path.parts[:-1]) or _TEST_NAME.match(path.name):
+            kind = "tests"
+        elif path.suffix.lower() in _NOT_CODE or path.name.lower() in _NOT_CODE_NAMES:
+            kind = "other"
+        else:
+            kind = "production"
+        found[kind].append(name)
+    return found
+
+
+@dataclass
+class Proof:
+    """How the red-first proof ended: proved, not_red, no_tests, waived, not_needed or blocked."""
+    status: str
+    why: str = ""
+    tests: list = field(default_factory=list)  # the changed test files that were run on the base code
+    failures: list = field(default_factory=list)  # the failing tests that are not on the base, when names are known
+    ran: Ran | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status in ("proved", "waived", "not_needed")
+
+    def to_dict(self) -> dict:
+        ran = self.ran.to_dict() if self.ran else {}
+        return {"status": self.status, "why": self.why, "tests": self.tests, "failures": self.failures,
+                "command": ran.get("command", ""), "output": ran.get("output", "")}
+
+
+def _overlay(repo, tree, head: str, tests: list) -> None:
+    """Put head's version of each changed test file into the work tree of the base code."""
+    listed = gitio.git(repo, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", head, "--", *tests)
+    there = [name for name in listed.split("\0") if name]
+    for name in set(tests) - set(there):  # a test the change deletes is not run against the base code
+        (tree / name).unlink(missing_ok=True)
+    if there:
+        gitio.git(tree, "--literal-pathspecs", "checkout", "--quiet", head, "--", *there)
+
+
+def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", known=None) -> Proof:
+    """The base half of the red-first proof: the tests the change touches, run on the base code, must fail.
+
+    names are the paths the change touches. reason is --no-tests-reason: it waives the proof and is kept.
+    known() returns the test names that already fail on the base (the baseline); with commands.failures
+    set, a failure only counts when it is not one of them. The other half, that the same tests pass on the
+    branch, is the branch's own test run.
+
+    The run is commands.proof when set, with "{files}" standing for the changed test files, each quoted
+    for the shell. Without it the whole test command runs.
+    """
+    found = kinds(names, [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated])
+    tests = found["tests"]
+    if not found["production"]:
+        return Proof("not_needed", "only tests changed" if tests else "no production code changed", tests)
+    if reason:
+        return Proof("waived", reason, tests)
+    if not tests:
+        return Proof("no_tests", "production code changed and no test did. Add a test that fails without the "
+                     "change, or say why none is needed with --no-tests-reason.")
+    single = cfg.commands.get("proof", "")
+    if single and "{files}" not in single:
+        raise CmemError('"commands.proof" must hold {files}, the place for the changed test files', exit_code=2)
+    command = single.replace("{files}", " ".join(shlex.quote(name) for name in tests)) or cfg.commands.test
+    if not command:
+        return Proof("blocked", "tests changed and no test command is set (commands.test), so nothing can "
+                     "show that they fail on the base code", tests)
+    from . import baseline  # baseline imports this module
+    proof = Proof("proved", tests=tests)
+
+    def failed(ran) -> None:
+        pattern = cfg.commands.failures
+        names_now = baseline.failures(ran.output, pattern) if pattern else []
+        old = set(known()) if known and pattern else set()
+        proof.failures = [name for name in names_now if name not in old]
+        if names_now and not proof.failures:
+            proof.status = "not_red"
+            ran.why = proof.why = ("the changed tests add no failure on the base code: every test that fails "
+                                   "there already failed before the change")
+        elif not names_now and old:
+            proof.status, ran.outcome = "blocked", "blocked"
+            ran.why = proof.why = ("the run on the base code failed and named no test, and the base has failing "
+                                   "tests of its own, so nothing shows the failure is new")
+        else:
+            ran.outcome = "ok"
+            ran.why = proof.why = "the changed tests failed on the base code, as they should"
+
+    def passed(ran) -> None:
+        proof.status, ran.outcome = "not_red", "failed"
+        ran.why = proof.why = ("the changed tests pass on the base code, so they do not show that the change "
+                               "does anything. Add a test that fails without it, or use --no-tests-reason.")
+
+    with worktree(repo, base) as tree:
+        _overlay(repo, tree, gitio.head_sha(repo, head), tests)  # a name such as HEAD means another commit in there
+        if cfg.commands.get("setup"):
+            setup = run(args, "red-first:setup", cfg.commands.setup, tree)
+            if setup.outcome != "ok":
+                return Proof("blocked", f"the setup command did not pass on the base code: {setup.why}", tests, ran=setup)
+        proof.ran = run(args, "red-first", command, tree, judge=failed, passed=passed)
+    if proof.ran.outcome == "blocked" and proof.status == "proved":
+        proof.status, proof.why = "blocked", f"the run on the base code did not finish: {proof.ran.why}"
+    return proof

@@ -1,0 +1,160 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from cmem_push import config, proof
+
+RUNNER = """status=0
+for t in tests/test_*.sh; do
+  [ -e "$t" ] || continue
+  sh "$t" || { echo "FAILED $t"; status=1; }
+done
+exit $status
+"""
+WANTS_TWO = "grep -q 2 value.txt\n"  # fails on the base, where value.txt holds 1
+
+
+@pytest.fixture
+def args():
+    return SimpleNamespace(detail={})
+
+
+@pytest.fixture
+def branch(git_repo):
+    """branch(files, removed, **commands): a base with value.txt = 1 and a runner, then a branch with
+    the files. Returns (cfg, base sha, head sha, changed names)."""
+    def make(files, removed=(), seed=None, **commands):
+        commands = {"test": "sh run-tests.sh", "lint": "", "e2e": "", **commands}
+        (git_repo.path / config.FILE).write_text(json.dumps({"commands": commands}))
+        for name, content in {"run-tests.sh": RUNNER, "value.txt": "1\n", **(seed or {})}.items():
+            base = git_repo.commit(name, content, "base")
+        git_repo.git("checkout", "-q", "-b", "feat")
+        for name in removed:
+            git_repo.git("rm", "-q", "--", name)
+        for name, content in files.items():
+            head = git_repo.commit(name, content, "change")
+        return config.load(git_repo.path), base, head, [*files, *removed]
+    return make
+
+
+def prove(args, git_repo, made, **more):
+    cfg, base, head, names = made
+    return proof.red_first(args, cfg, git_repo.path, base, head, names, **more)
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("tests/unit/test_app.py", "tests"), ("src/app.test.ts", "tests"), ("src/app.spec.tsx", "tests"),
+    ("pkg/conn_test.go", "tests"), ("src/FooTest.java", "tests"), ("tests/conftest.py", "tests"),
+    ("tests/fakes/gh", "tests"), ("src/__tests__/app.js", "tests"), ("e2e/login.ts", "tests"),
+    ("src/app.py", "production"), ("src/contest.py", "production"), ("src/latest.ts", "production"),
+    (".github/workflows/ci.yml", "production"), ("pyproject.toml", "production"), ("Makefile", "production"),
+    ("README.md", "other"), ("docs/guide.rst", "other"), ("LICENSE", "other"), ("logo.png", "other"),
+    ("package-lock.json", "other"), ("sub/yarn.lock", "other"), ("dist/app.js", "other"),
+    ("requirements.txt", "production"), ("CMakeLists.txt", "production"), ("dist/app.test.js", "other"),
+])
+def test_every_changed_file_is_a_test_production_code_or_neither(name, kind):
+    found = proof.kinds([name], generated=["dist/"])
+    assert found[kind] == [name] and sum(map(len, found.values())) == 1
+
+
+def test_a_test_that_fails_on_the_base_code_and_ships_with_the_fix_is_the_proof(args, git_repo, branch):
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}))
+    assert found.status == "proved" and found.tests == ["tests/test_value.sh"]
+    assert "FAILED tests/test_value.sh" in found.ran.output and found.ran.code == 1
+    assert found.to_dict()["command"] == "sh run-tests.sh" and "FAILED" in found.to_dict()["output"]
+    step = args.detail["steps"][0]
+    assert (step["name"], step["outcome"]) == ("red-first", "ok") and "failed on the base code" in step["why"]
+
+
+def test_changed_tests_that_pass_on_the_base_code_prove_nothing(args, git_repo, branch):
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": "test -s value.txt\n"}))
+    assert found.status == "not_red" and "pass on the base code" in found.why
+    assert args.detail["steps"][0]["outcome"] == "failed"
+
+
+def test_production_code_with_no_test_change_fails_without_running_anything(args, git_repo, branch):
+    found = prove(args, git_repo, branch({"value.txt": "2\n"}))
+    assert found.status == "no_tests" and "--no-tests-reason" in found.why and found.ran is None
+    assert args.detail == {}
+
+
+def test_a_reason_waives_the_proof_and_is_kept(args, git_repo, branch):
+    found = prove(args, git_repo, branch({"value.txt": "2\n"}), reason="a workflow file; nothing here can run it")
+    assert found.status == "waived" and found.why == "a workflow file; nothing here can run it"
+    assert found.ok and args.detail == {}
+
+
+@pytest.mark.parametrize("files, why", [
+    ({"README.md": "# widget\n\nMore.\n"}, "no production code changed"),
+    ({"tests/test_more.sh": "true\n"}, "only tests changed"),
+])
+def test_a_change_without_production_code_needs_no_proof(args, git_repo, branch, files, why):
+    found = prove(args, git_repo, branch(files))
+    assert (found.status, found.why, found.ok) == ("not_needed", why, True)
+
+
+def test_without_a_test_command_the_proof_is_blocked(args, git_repo, branch):
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, test=""))
+    assert found.status == "blocked" and "no test command" in found.why and not found.ok
+
+
+def test_a_proof_command_runs_only_the_changed_tests(args, git_repo, branch):
+    one = "sh -c 'for t in \"$@\"; do echo ran \"$t\"; sh \"$t\" || exit 1; done' -- {files}"
+    made = branch({"value.txt": "2\n", "tests/test value.sh": WANTS_TWO}, seed={"tests/test_slow.sh": "true\n"},
+                  proof=one)
+    found = prove(args, git_repo, made)
+    assert found.status == "proved" and found.ran.output.strip() == "ran tests/test value.sh"
+
+
+def test_a_failure_the_base_already_has_is_not_the_proof(args, git_repo, branch):
+    seed = {"tests/test_old.sh": "false\n"}
+    passes = branch({"value.txt": "2\n", "tests/test_value.sh": "test -s value.txt\n"}, seed=seed,
+                    failures=r"^FAILED (\S+)")
+    found = prove(args, git_repo, passes, known=lambda: ["tests/test_old.sh"])
+    assert found.status == "not_red" and "already" in found.why
+
+
+def test_a_new_failure_beside_an_old_one_is_the_proof_and_is_named(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed={"tests/test_old.sh": "false\n"},
+                  failures=r"^FAILED (\S+)")
+    found = prove(args, git_repo, made, known=lambda: ["tests/test_old.sh"])
+    assert found.status == "proved" and found.failures == ["tests/test_value.sh"]
+
+
+def test_a_test_the_change_deletes_is_not_run_on_the_base_code(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": "test -s value.txt\n"},
+                  removed=["tests/test_gone.sh"], seed={"tests/test_gone.sh": "false\n"})
+    assert prove(args, git_repo, made).status == "not_red", "the deleted test failing would be a false proof"
+
+
+def test_setup_runs_first_and_a_setup_that_fails_blocks_the_proof(args, git_repo, branch):
+    files = {"value.txt": "2\n", "tests/test_value.sh": "test -e installed && grep -q 2 value.txt\n"}
+    assert prove(args, git_repo, branch(files, setup="touch installed")).status == "proved"
+    (git_repo.path / config.FILE).write_text(json.dumps({"commands": {"test": "sh run-tests.sh", "setup": "exit 7"}}))
+    cfg = config.load(git_repo.path)
+    found = proof.red_first(args, cfg, git_repo.path, "HEAD~2", "HEAD", ["value.txt", "tests/test_value.sh"])
+    assert found.status == "blocked" and "setup" in found.why
+
+
+def test_a_proof_run_that_cannot_finish_is_blocked_not_red(args, git_repo, branch, monkeypatch):
+    monkeypatch.setattr(proof, "TIMEOUT", 0.3)
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, test="sleep 5"))
+    assert found.status == "blocked" and "timed out" in found.why
+    assert args.detail["steps"][0]["outcome"] == "blocked"
+
+
+def test_a_failure_with_no_name_on_a_base_that_already_fails_is_blocked(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, test="echo crashed; exit 2",
+                  failures=r"^FAILED (\S+)")
+    found = prove(args, git_repo, made, known=lambda: ["tests/test_old.sh"])
+    assert found.status == "blocked" and "named no test" in found.why
+    assert args.detail["steps"][0]["outcome"] == "blocked"
+    assert prove(args, git_repo, made, known=lambda: []).status == "proved", "on a green base the failure is the change's"
+
+
+def test_a_proof_command_without_the_files_placeholder_is_a_config_error(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, proof="sh run-tests.sh")
+    with pytest.raises(Exception) as stopped:
+        prove(args, git_repo, made)
+    assert stopped.value.exit_code == 2 and "commands.proof" in str(stopped.value)
