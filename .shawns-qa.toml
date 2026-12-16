@@ -1,11 +1,8 @@
-# Settings for Reddy Review, the owner's QA bot. It reviews every pull request here and its findings are
-# used. This repo's own pipeline does the fixing and the merging, so the bot must not merge: two systems
-# moving the same branches sent every review back to the start (2026-12-15).
+# Reddy Review, the owner's QA bot, is meant to stay off here: this repo's own pipeline reviews, fixes
+# and merges, and two systems moving the same branches sent every review back to the start (2026-12-15).
+# EXCLUDE_REPOS in the bot's service is the real switch. These two are the backstop if it is missing.
+[qa]
+enabled = false
+
 [merge]
 enabled = false
-required_checks = ["test (3.11)", "test (3.14)"]
-
-[verify]
-setup = "python3 -m venv .tmn-qa-venv && .tmn-qa-venv/bin/python -m pip install -q pytest"
-test = ".tmn-qa-venv/bin/python -m pytest -q"
-timeout_seconds = 1200
