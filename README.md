@@ -547,6 +547,19 @@ A pull request is ready when all of these hold:
   an admin on the repo, or a login in `review.trusted_reviewers`. A status from anyone else is
   named in the report and does not count.
 
+The CI account. The hourly `to-staging.yml` sets `cmem-push/staging` as the account the workflow
+runs as, and `promote` reads it the next day; `pr-check.yml` sets `cmem-push/size` and the promote
+workflow `cmem-push/preflight`. `stage.ci_account` names that account (`init` writes
+`"github-actions[bot]"`, the account GitHub's own workflow token posts as; if the workflows use a
+`CMEM_PUSH_TOKEN`, name that token's account instead). Its statuses are trusted for
+`cmem-push/staging`, `cmem-push/preflight` and `cmem-push/size` only, never for `cmem-push/review` or
+`cmem-push/integration`, even when the same login is an admin or listed in `review.trusted_reviewers`.
+The account is matched on the creator login GitHub reports for the status, not on anything written in
+it. Empty, the default, trusts nobody extra. What this trades: anyone who can run a workflow in the
+repo can set those three statuses, which is no more than a collaborator can already do by pushing to
+the branch on a repo without branch protection. A review still has to come from an admin or a listed
+reviewer.
+
 Stacks. A pull request whose base is another open pull request's head branch is stacked on it. The
 parent lands first, and the report shows the child as landing after it, once it is retargeted to
 the base branch. A pull request that cannot land holds up only what is stacked on it: the rest of
@@ -1564,7 +1577,7 @@ are the defaults:
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
-  "stage": {"retarget": true},
+  "stage": {"retarget": true, "ci_account": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7},

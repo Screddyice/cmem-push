@@ -5,8 +5,9 @@ import time
 
 from . import gh, opening, records
 
-REVIEW, STAGING, PREFLIGHT, INTEGRATION = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
-                                                                           "integration"))
+REVIEW, STAGING, PREFLIGHT, INTEGRATION, SIZE = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
+                                                                                 "integration", "size"))
+CI_CONTEXTS = (STAGING, PREFLIGHT, SIZE)  # what CI sets; stage.ci_account is trusted for these and nothing else
 HOLD, PARKED = "hold", "parked"
 _PARKED_NOTE = "parked: "  # review puts this in front of the reason, in its ledger note and in its status
 PR_FIELDS = ("number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository,"
@@ -37,18 +38,25 @@ def scheduled() -> bool:
 
 
 class Trust:
-    """Whether a status set by this account counts: an admin on the repo, or a login listed in
-    review.trusted_reviewers. Anyone with write access can post a status, so the name alone proves nothing.
+    """Whether a status of this context set by this account counts: an admin on the repo, or a login listed
+    in review.trusted_reviewers. Anyone with write access can post a status, so the name alone proves nothing.
     Calling it gives True, False, or None when GitHub would not say (it refuses the question to an
-    account without push access, which is who runs a dry run on someone else's repo)."""
+    account without push access, which is who runs a dry run on someone else's repo).
 
-    def __init__(self, slug, listed=()):
+    ci_account (stage.ci_account) is the account CI runs as. Its statuses count for CI_CONTEXTS and never
+    for any other context, whatever else is true of it: a workflow anyone with write access can run must
+    not be able to pass a review. "" trusts nobody extra. login is the creator GitHub reports."""
+
+    def __init__(self, slug, listed=(), ci_account=""):
         self.slug, self.known = slug, {str(login).lower(): True for login in listed}
+        self.ci = str(ci_account or "").strip().lower()
 
-    def __call__(self, login):
-        key = str(login or "").lower()
+    def __call__(self, login, context=None):
+        key = str(login or "").strip().lower()
         if not key:
             return False
+        if self.ci and key == self.ci:
+            return context in CI_CONTEXTS
         if key not in self.known:
             try:
                 self.known[key] = gh.permission(self.slug, login) == "admin"
@@ -94,7 +102,7 @@ def verdict(statuses, context, trust) -> dict:
     for status in statuses:
         if status["context"] != context:
             continue
-        trusted = trust(status["creator"])
+        trusted = trust(status["creator"], context)
         if trusted:
             return {**found, "state": status["state"], "creator": status["creator"],
                     "description": status["description"]}

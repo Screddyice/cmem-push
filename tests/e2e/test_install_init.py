@@ -10,8 +10,8 @@ def test_init_through_the_real_cli_then_again(run_cli, git_repo):
     code, out, err = run_cli("init", *tool, cwd=git_repo.path)
     assert code == 0, err
     assert "wrote .cmem-push.json" in out and "two branches" in out
-    assert json.loads((git_repo.path / ".cmem-push.json").read_text()) == {"production": "main",
-                                                                          "commands": {"test": "make test"}}
+    assert json.loads((git_repo.path / ".cmem-push.json").read_text()) == {
+        "production": "main", "commands": {"test": "make test"}, "stage": {"ci_account": "github-actions[bot]"}}
     workflow = (git_repo.path / ".github" / "workflows" / "to-staging.yml").read_text()
     assert "repository: acme/cmem-push" in workflow and "python -P -m cmem_push stage" in workflow
     before = git_repo.git("status", "--porcelain", "--untracked-files=all")

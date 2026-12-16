@@ -268,7 +268,7 @@ def run(args) -> int:
     args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
     if not dry:  # stage exists to change the base branch: without the right to, nothing is read either
         modes.require_full(args.slug, config.actor(), "stage")
-    trust = staging.Trust(args.slug, cfg.review.trusted_reviewers)
+    trust = staging.Trust(args.slug, cfg.review.trusted_reviewers, cfg.stage.ci_account)
     tip = staged.tip(args.repo, cfg.base)
     if dry:
         still, closed = incidents.listed(args.slug), []

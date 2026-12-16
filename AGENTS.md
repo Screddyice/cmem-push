@@ -100,6 +100,14 @@ post a status, so the creator is checked, not just the context name. Known limit
 private repo there is no branch protection, so a collaborator can still push straight to a
 branch. The gates here govern what the pipeline merges, not what people push by hand.
 
+`stage.ci_account` (default `""`: nobody) is the account CI sets statuses as; `init` writes
+`"github-actions[bot]"` when it writes the workflows. A status whose creator login, as GitHub reports
+it, is that account is trusted for `cmem-push/staging`, `cmem-push/preflight` and `cmem-push/size`
+only, and never for `cmem-push/review` or `cmem-push/integration`, whatever else is true of the
+account (`staging.Trust`). That lets the hourly `stage` and the daily `promote` run unattended. The
+trade: anyone who can run a workflow can set those three statuses, no more than a collaborator can do
+by pushing to a branch on a repo without branch protection.
+
 Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
 `outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
 

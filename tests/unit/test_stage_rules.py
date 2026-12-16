@@ -117,6 +117,6 @@ def test_look_reads_the_preflight_status_with_the_same_trust_as_the_review(fake_
     fake_gh.rule(rf"commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
     listed = {"number": 7, "title": "t", "isDraft": False, "labels": [], "baseRefName": "main", "headRefName": "f",
               "headRefOid": sha, "mergeable": "MERGEABLE"}
-    facts = staging.look(SLUG, listed, lambda login: login == "boss")
+    facts = staging.look(SLUG, listed, lambda login, context: login == "boss")
     assert facts["preflight"]["state"] == "success" and facts["preflight"]["creator"] == "boss"
-    assert staging.look(SLUG, listed, lambda login: False)["preflight"]["ignored"] == ["boss"]
+    assert staging.look(SLUG, listed, lambda login, context: False)["preflight"]["ignored"] == ["boss"]
