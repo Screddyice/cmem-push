@@ -32,6 +32,10 @@ from cmem_push import CmemError, paths
     ("a/b", "a[!x]b", False),                         # nor is "anything but x"
     ("a[1].txt", "a[1].txt", False),
     ("a[.txt", "a[.txt", True),                       # a [ that never closes is itself
+    ("a[b/c]d", "a[b/c]d", True),                     # a slash ends the name, so this [ never closes
+    ("ab/c]d", "a[b/c]d", False),
+    ("a/d", "a[b/c]d", False),                        # and no class can ever hold a slash
+    ("a/b", "a[/]b", False),
     ("a+b(1).txt", "a+b(1).txt", True),               # regex characters are plain text
     ("ab.txt", "a+b(1).txt", False),
     ("src/x.py", "./src/x.py", True),
@@ -104,7 +108,8 @@ def test_groups_with_no_rules_are_all_empty():
     assert paths.groups(NAMES) == {"generated": [], "forbidden": [], "protected": [], "flagged": []}
 
 
-@pytest.mark.parametrize("entry", [{"why": "no glob"}, 5, {"glob": ""}, {"glob": "a", "owners": "ada"}])
+@pytest.mark.parametrize("entry", [{"why": "no glob"}, 5, {"glob": ""}, {"glob": "a", "owners": "ada"},
+                                   {"glob": "a", "owners": [""]}, {"glob": "a", "owners": ["ada", " "]}])
 def test_a_broken_group_entry_is_a_config_error(entry):
     with pytest.raises(CmemError) as caught:
         paths.groups(NAMES, protected=[entry])
@@ -146,4 +151,13 @@ def test_protected_gate_lets_an_owner_or_an_approved_pr_through():
     assert len(failures) == 1
     for word in ("paths.protected", "onboarding/intro.md", "bob", "Ada", "owner's voice"):
         assert word in failures[0]
-    assert paths.protected_gate(NAMES, rules, author=None, approved=False)  # an unknown author owns nothing
+
+
+@pytest.mark.parametrize("author", [None, ""])
+def test_protected_gate_an_author_with_no_login_owns_nothing(author):
+    rules = [{"glob": "onboarding/**", "owners": ["Ada"]}, {"glob": "src/cloud/**", "owners": ["ada", "bob"]}]
+    failures = paths.protected_gate(NAMES, rules, author=author, approved=False)
+    assert len(failures) == 2  # one per protected file, each naming its own owners
+    assert "onboarding/intro.md" in failures[0] and "An unknown author is not an owner (owners: Ada)" in failures[0]
+    assert "src/cloud/sync.py" in failures[1] and "(owners: ada, bob)" in failures[1]
+    assert paths.protected_gate(NAMES, rules, author=author, approved=True) == []
