@@ -7,8 +7,8 @@ A model other than the one that raised the finding is asked, through the router,
 fails because of it. The test runs in a clean work tree of the head with the repo's own test command
 and a time limit:
 
-    confirmed   the new test fails and the head's tests pass without it. The test is kept under
-                CMEM_PUSH_HOME/proofs and item.test says where.
+    confirmed   the new test fails (by name, when commands.failures is set) and the head's tests pass
+                without it. The test is kept under CMEM_PUSH_HOME/proofs and item.test says where.
     disputed    the test passes, or the model wrote none. The finding does not block.
     unproven    the proof could not be made: no test command, no router, a timeout, a setup command that
                 failed. The finding blocks as it would have without a proof.
@@ -18,6 +18,10 @@ name it, it is not one that fails without it, and it fails twice. Anything less 
 
 With commands.proof set, only the files the model added run, in place of {files}. A failure then confirms
 without asking whether the head was red already: no older test was in the run.
+
+A failing run alone does not show the new test ran: a file that cannot be loaded, or a runner that stops
+before any test, fails it too. With commands.failures set, a test has to fail by name, or the finding is
+unproven. Without it a failure still confirms, and the reason says only that the command failed.
 
 Nothing the model changes in an existing file is used, whether left in the tree, staged or committed:
 only the files it added are run.
@@ -112,15 +116,32 @@ class Prover:
         if only and done.code in (126, 127):  # the shell could not start it, so the new test never ran
             return UNPROVEN, (f"the proof command (commands.proof) could not be started, exit {done.code}, so the "
                               f"test {model} wrote was not run"), ""
-        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
         if only:  # only the new files ran, so no older failing test can be in this run
-            return (CONFIRMED, f"a test written by {model} fails on this head when the proof command runs it: "
-                    f"{(said or ['no output'])[-1][:200]}", self._keep(tree, added))
+            return self._failed("proof", tree, added, model, done)
         if self.red is None:  # asked once: would the command fail on this head anyway?
             self._without(tree, added, command)
         if self.red:
             return self._beside(tree, added, command, model, done)
-        return (CONFIRMED, f"a test written by {model} fails on this head: {(said or ['no output'])[-1][:200]}",
+        return self._failed("test", tree, added, model, done)
+
+    def _failed(self, kind, tree, added, model, done) -> tuple:
+        """The command failed with the new test, on a head that passes without it. A failure alone does not show
+        the new test ran: a file that cannot be loaded, or a runner that stops first, fails the run too. With
+        commands.failures set, a test has to fail by name. Without it, the evidence says only what was seen."""
+        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
+        last = (said or ["no output"])[-1][:200]
+        if not self.cfg.commands.failures:
+            return (CONFIRMED, f"the {kind} command fails on this head with the test {model} wrote; commands.failures "
+                    f"is not set, so no failing test is named: {last}", self._keep(tree, added))
+        new = self._names(done) - self.known
+        if not new:
+            return UNPROVEN, (f"the {kind} command failed with the test {model} wrote, but no test failed by name "
+                              f"(commands.failures), so it cannot be told whether that test ran: {last}"), ""
+        names = ", ".join(sorted(new))[:200]
+        if kind == "proof":  # only the added files ran, so the test that failed is one of them
+            return CONFIRMED, f"a test written by {model} fails on this head: {names}", self._keep(tree, added)
+        # the whole test command ran: a name may be an older test the added file broke, so say what was seen
+        return (CONFIRMED, f"with the test {model} wrote, these fail on this head and pass without it: {names}",
                 self._keep(tree, added))
 
     def _beside(self, tree, added, command, model, done) -> tuple:
