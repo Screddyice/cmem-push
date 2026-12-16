@@ -18,8 +18,13 @@ permissions:
   actions: read  # list runs that wait for a maintainer
 
 concurrency:
-  group: to-staging
-  cancel-in-progress: false  # a run that is merging is never cut off
+  # One group for both scheduled workflows, named for the ledger they share. Each run restores the
+  # newest ledger and saves its own copy last, so two runs at once would lose the rows of whichever
+  # saved first (an open incident or an unfinished deploy among them). The second run waits instead.
+  # GitHub keeps at most one waiting run per group; that is enough for an hourly and a daily job that
+  # each stop within 30 minutes. A run started by hand while another waits takes the waiting one's place.
+  group: cmem-push-ledger
+  cancel-in-progress: false  # a run that is merging or promoting is never cut off halfway
 
 jobs:
   stage:

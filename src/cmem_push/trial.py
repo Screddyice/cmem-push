@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import time
 
-from . import gitio, landing, proc, records
+from . import baseline, gitio, landing, proc, records
 
 BLOCKED = "could not be checked on a trial merge"
 TIMEOUT = 1800  # seconds one command may take: a hung test is a check that did not run
@@ -90,7 +90,11 @@ def check(repo, slug, cfg, facts: dict, base: str) -> list[str]:
             if ran.ok:
                 continue
             detail = ((ran.out + ran.err).strip().splitlines() or [f"exit {ran.code}"])[-1].strip()
-            if name == "test" and cfg.commands.baseline:
+            stops = baseline.failfast(command) if name == "test" and cfg.commands.baseline else ""
+            if stops:  # the run stopped at its first failure: the tests after it never ran
+                detail += (f"; the baseline cannot clear it: {stops} stops the run at the first failure, "
+                           "and the baseline needs the whole suite to run")
+            elif name == "test" and cfg.commands.baseline:
                 known = on_base(repo, slug, cfg, tip)
                 if known is None:
                     return [f"{BLOCKED}: the tests that already fail on {base} ({tip[:8]}) could not be told"]

@@ -320,6 +320,11 @@ Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions 
 `if: always()`. A restore that misses (the first run, an evicted cache) never fails the run; the run
 warns that the ledger started empty. A restore that errors stops the job before the command runs, and
 that run saves nothing, so an empty ledger never replaces the good one.
+Both workflows use one concurrency group, `cmem-push-ledger`, with `cancel-in-progress: false`, so
+they never run at once and neither saves over the other's rows; the second waits. A configured sqlite
+production database is backed up under `CMEM_PUSH_HOME` before a promotion migrates it (`backup.py`),
+and in CI that folder is the cached one, so the backup lives in the Actions cache and can be evicted
+with it: keep a copy elsewhere if the backup matters.
 
 CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
 and `promote`, which only read statuses that a person's machine set.
@@ -422,8 +427,9 @@ failure is run again on its own before it counts. `commands.failures` is the reg
 failing test names out of the output; baseline on without it is a config error (exit 2). Storing
 a baseline again for the same repo, SHA and command replaces the old one. A test command that stops
 at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
-as a whole word) is never cleared: a failure already on the base would hide every test after it, so
-the step fails and says the baseline needs the whole suite to run, naming the flag.
+as a whole word) is never cleared, in `pr`, `stage`'s trial merge or `resolve`'s checks: a failure
+already on the base would hide every test after it, so the step fails and says the baseline needs
+the whole suite to run, naming the flag.
 `commands.typecheck` is never detected: it runs only when the repo sets it. `commands.proof` (empty
 by default) runs only some test files instead of the whole suite: the changed tests in the red-first
 proof, and the files a model added to prove a blocking finding. `{files}` marks where they go, each
@@ -840,7 +846,8 @@ reports how often the verdict's `next` matches what happened.
 - per step (`detail_json.steps`): how often it ran, how often it failed something, seconds per
   failure caught;
 - review: rounds per PR, how often a later round found a new blocking finding or changed the
-  decision, reviewer timeouts, JEV cost, findings later fixed versus dismissed;
+  decision, reviewer timeouts, JEV cost (each dollar once; reviewer CLI cost is reported as not
+  measured, since the CLIs report none), findings later fixed versus dismissed;
 - flow: PR opened to staged, staged to promoted, and the share of scheduled runs with nothing to do;
 - escapes: merged PRs later reverted, or followed within `bench.escape_days` (7) by a fix that
   touches the same files. This is a heuristic and is labelled as one.
@@ -893,7 +900,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
 `args.detail` and the run row points at them.
 
 - `reviews`: run_id, repo, pr, sha, round, reviewer, model, routed_by, seconds, verdict, blocking,
-  minor, score, cost, error, created_at.
+  minor, score, cost (the round's share of the run's JEV spend, not a reviewer's), error, created_at.
 - `findings`: review_id, severity (`blocking`, `minor`), text, outcome (`open`, `fixed`,
   `dismissed`), note.
 - `pr_actions`: run_id, repo, pr, sha, action (`triaged`, `landed`, `closed`, `blocked`, `held`,

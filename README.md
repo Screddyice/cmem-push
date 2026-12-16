@@ -251,7 +251,9 @@ How each part works:
   (`pytest -x`, also among other short flags as in `pytest -xvs`, `--exitfirst`, `--maxfail=N`, `--bail`,
   `--fail-fast`, `go test -failfast`), a failure
   already on the base would hide every test after it, so a failing run is never cleared: the step
-  fails and names the flag. Take the flag out of `commands.test` to use the baseline.
+  fails and names the flag. `stage`'s trial merge and `resolve`'s checks follow the same rule. The
+  review's proof of a finding has no such check, but a finding it cannot prove stays unproven and
+  still blocks. Take the flag out of `commands.test` to use the baseline.
 
 ### review
 
@@ -697,7 +699,9 @@ and `commands.test` on what the merge would leave. A failure is a skip that name
 what it said. Nothing is run when the head already holds the base tip, or when the merge leaves
 exactly the head's own files: the checks saw that already. With `commands.baseline` on, a test that
 already fails on the base tip does not count; those failures are found once per base commit and
-kept in the ledger. A command that could not run (not found, or over 30 minutes) is never a pass:
+kept in the ledger. A test command that stops at its first failure (`pytest -x`, `--maxfail=N` and
+the like) gets no such pass: a failing trial run is a skip that names the flag, because the run
+stopped before the tests after that failure ran. A command that could not run (not found, or over 30 minutes) is never a pass:
 that pull request is skipped, the rest of the queue goes on, and the run ends with exit 3. The
 whole test command is run, because there is no general way to run only a pull request's own tests.
 A dry run tries no merge.
@@ -1201,7 +1205,8 @@ the model router (`route-model`, or `CMEM_PUSH_ROUTER`; `resolve.host` picks the
    it, and no unnamed file is new; `paths.forbidden`, `paths.generated` and `paths.protected`
    hold; then the configured `lint`, `typecheck` and `test` commands pass. With
    `commands.baseline` on, a test that also fails on the base (run once per base commit and kept)
-   does not count against the PR.
+   does not count against the PR, unless the command stops at its first failure: then a failing
+   run fails the attempt and names the flag, as `pr` does.
 
 A failed attempt starts again from a clean state with the failure attached and the router told to
 escalate, up to `resolve.max_attempts` (2). Each attempt is one `resolutions` row: kind (`merge`
@@ -1430,8 +1435,15 @@ review (pass mark 0.80)
   up to 10,000 bytes: 0 of 11 asks timed out (9 review runs)
   up to 35,000 bytes: 7 of 12 asks timed out (6 review runs)
   findings: 14 fixed, 3 dismissed, 2 open
-  cost: JEV $0.0310 in 44 calls; reviewers $0.0000
+  cost: JEV $0.0310 in 44 calls; reviewers not measured (their CLIs report no cost)
 ```
+
+- Cost counts each dollar once. The JEV figure is what the review runs recorded. A `reviews` row's
+  `cost` is that round's share of the same JEV spend, so it is not added again. It is counted from
+  the row only when no run that recorded a cost holds that row, which is what a killed run leaves
+  behind; the line then says how much came from rows (`jev_cost_from_rows`). The reviewer CLIs
+  report no cost, so the JSON gives `reviewer_cost: null` and `reviewer_cost_measured: false`
+  instead of a dollar figure.
 
 - A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
   finding, and its last round scored at or over `review.threshold`. "Heads to pass" counts the commits
@@ -1755,8 +1767,17 @@ GitHub evicted after 7 days unused) the run goes on and warns that the ledger st
 log and its summary, so nobody reads its result as "no earlier failures". When the restore step
 itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
 earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
-every later run restores. Run the workflow again. Two runs that overlap each save their own copy and
-the newer one wins.
+every later run restores. Run the workflow again.
+
+The two workflows share one concurrency group, `cmem-push-ledger`, so they never run at the same
+time in one repo. Without it, both could restore the same ledger, and whichever saved last would drop
+the other's rows, an open incident or an unfinished deploy among them. A run that starts while the
+other is going waits for it and is never cancelled. GitHub keeps at most one waiting run per group,
+which is enough for an hourly and a daily job that each stop within 30 minutes; a run started by hand
+while another waits takes the waiting one's place. When a promote run in CI has the variable named by
+`database.production_url_env` set, the backup it makes goes under `CMEM_PUSH_HOME`, which in CI is the
+cached folder, so the backup lives in the Actions cache and can be evicted with it: keep a copy
+elsewhere if the backup matters.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
