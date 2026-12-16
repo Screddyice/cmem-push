@@ -31,6 +31,10 @@ def walk(looked: list[dict], args, act=None) -> list[dict]:
 
     With act (a real run) a ready PR is moved to the base when it has to be and landed before whatever
     is stacked on it is judged. Without it nothing is changed, and retarget says the move would come first.
+
+    A PR opened against production is judged as it will be once it is moved: by what it changes against the
+    base, and by whether it conflicts there. What holds it only against production does not count. After any
+    move what depends on the base is read again.
     """
     cfg, repo = args.config, args.slug
     decided, order, asked = {}, stacks.order(looked), []
@@ -40,21 +44,29 @@ def walk(looked: list[dict], args, act=None) -> list[dict]:
             facts["parked"] = staging.parked_why(repo, facts["number"])
         entry["retarget"] = not entry["loop"] and (stacked or (
             cfg.stage.retarget and cfg.base != cfg.production and facts["base"] == cfg.production))
-        # judged against the branch it targets now when it is moved to the base first; a loop never lands
-        asked.append((facts, facts["base"] if stacked or entry["retarget"] else cfg.base))
-    for entry, reasons in zip(order, staging.judge(asked)):
+        # GitHub's word on a conflict is about production, so it is left out here and settled below
+        as_moved = {"base": cfg.base, "mergeable": "MERGEABLE"} if entry["retarget"] and not stacked else {}
+        # a stacked one is judged against the branch under it, which lands first; a loop never lands
+        asked.append(({**facts, **as_moved}, facts["base"] if stacked else cfg.base))
+    for entry, (judged, _), reasons in zip(order, asked, staging.judge(asked)):
         facts, parent, retarget = entry["facts"], entry["parent"], entry["retarget"]
+        facts.update({key: judged[key] for key in ("checks", "review", "preflight")})
         if entry["loop"]:
             reasons = [f"is stacked in a loop with #{parent}, so it can never reach {cfg.base}"]
         elif parent is not None and decided[parent]["reasons"]:
             reasons.append(f"is stacked on #{parent}, which would not land ({decided[parent]['reasons'][0]})")
+        # When GitHub can merge it into production, a real run leaves a conflict with the base to GitHub's
+        # answer after the move: resolve works on the base the PR has, so it only sees the conflict there.
+        if retarget and parent is None and not reasons and not (act and facts["mergeable"] == "MERGEABLE"):
+            reasons = rules.conflict(args.repo, judged)
         if not entry["loop"] and not reasons:
-            reasons = rules.check(args.repo, args.slug, cfg, facts)
+            reasons = rules.check(args.repo, args.slug, cfg, judged)
         if act and retarget and not reasons:
             facts, reasons = act.retarget(facts)
             if not reasons:  # it was read again, so it is judged again
                 (held,) = staging.judge([(facts, cfg.base)])
                 reasons = act.restack(facts, decided[parent]["facts"]) if parent is not None else []
+                held = held or ([] if reasons else rules.check(args.repo, args.slug, cfg, facts))
                 reasons = reasons or ([f"was retargeted to {cfg.base}"] + held if held else [])
         landed = False
         if act and not reasons:
