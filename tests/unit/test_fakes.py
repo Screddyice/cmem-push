@@ -76,6 +76,13 @@ def test_pr_world_knows_the_commits_of_its_repo_and_no_others(pr_world):  # noqa
     assert gh.check_runs(SLUG, later) == [], "a commit GitHub has, with no checks yet"
 
 
+def test_a_refused_call_does_not_use_up_a_rule_that_answers_once(git_repo, fake_gh):
+    fake_gh.rule(r"/check-runs", {"total_count": 0, "check_runs": []}, times=1, commits=git_repo.path)
+    with pytest.raises(gh.GhError, match=UNKNOWN):
+        gh.check_runs(SLUG, NOWHERE)
+    assert gh.check_runs(SLUG, git_repo.git("rev-parse", "HEAD")) == []
+
+
 def test_the_hub_refuses_a_commit_a_repo_and_an_issue_it_does_not_have(hub):  # noqa: F811
     sha = hub.open(1, closes=[11])
     for ask in (lambda: gh.check_runs(SLUG, NOWHERE), lambda: gh.api(f"repos/{SLUG}/commits/{NOWHERE}/pulls"),

@@ -47,14 +47,15 @@ def main() -> int:
                 continue
             if re.search(candidate["match"], joined):
                 hit, rule = index, candidate
-                candidate["used"] = candidate.get("used", 0) + 1
+                refused = unknown_commit(joined, rule["commits"]) if rule.get("commits") else ""
+                if refused:  # not an answer of this rule, so it does not count as one of its "times"
+                    rule = {"stderr": refused, "code": 1}
+                else:
+                    candidate["used"] = candidate.get("used", 0) + 1
                 break
         fh.seek(0)
         json.dump(state, fh, indent=1)
         fh.truncate()
-        refused = unknown_commit(joined, rule["commits"]) if rule.get("commits") else ""
-        if refused:
-            rule = {"stderr": refused, "code": 1}
         code = rule.get("code", 0) if hit is not None else 1
         log_path = os.environ.get("CMEM_PUSH_FAKE_GH_LOG") or state_path + ".log"
         with open(log_path, "a", encoding="utf-8") as log:
