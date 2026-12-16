@@ -37,6 +37,12 @@ from cmem_push import CmemError, paths
     ("src/x.py", "./src/x.py", True),
     ("src/x.py", "/src/x.py", True),
     ("./src/x.py", "src/x.py", True),
+    ("/src/x.py", "src/x.py", True),                  # a path may carry the same root markers as a glob
+    ("/src/x.py", "/src/x.py", True),
+    ("src//x.py", "src/x.py", True),
+    ("././src/./x.py", "src/x.py", True),
+    ("/dist/a.js", "dist/", True),
+    ("/distant/a.js", "dist/", False),
     ("src/x.PY", "src/x.py", False),                  # case counts
     ("a/b/c", "a/**b/c", True),                       # ** inside a name is a plain *
     ("a/x/b/c", "a/**b/c", False),
@@ -81,6 +87,19 @@ def test_groups_keep_why_and_owners_per_entry():
         ("src/app.py", "core"), ("src/cloud/sync.py", "hosted boundary"), ("src/cloud/sync.py", "core")]
 
 
+def test_a_path_written_with_a_leading_slash_still_hits_its_rule():
+    found = paths.groups(["/LICENSE", "./dist/app.js", "/src/cloud/sync.py"], generated=["dist/"],
+                         forbidden=["LICENSE"], protected=[{"glob": "src/cloud/**", "owners": ["ada"]}],
+                         flagged=[{"glob": "src/**", "why": "core"}])
+    assert [hit["path"] for hit in found["forbidden"]] == ["/LICENSE"]  # the name comes back as it was given
+    assert [hit["path"] for hit in found["generated"]] == ["./dist/app.js"]
+    assert [hit["path"] for hit in found["protected"]] == ["/src/cloud/sync.py"]
+    assert [hit["path"] for hit in found["flagged"]] == ["/src/cloud/sync.py"]
+    assert len(paths.forbidden_gate(["/LICENSE"], forbidden=["LICENSE"])) == 1
+    assert len(paths.protected_gate(["/src/cloud/sync.py"], [{"glob": "src/cloud/**", "owners": ["ada"]}],
+                                    author="bob", approved=False)) == 1
+
+
 def test_groups_with_no_rules_are_all_empty():
     assert paths.groups(NAMES) == {"generated": [], "forbidden": [], "protected": [], "flagged": []}
 
@@ -95,6 +114,8 @@ def test_a_broken_group_entry_is_a_config_error(entry):
 def test_readme_gate():
     assert paths.readme_gate(["src/a.py", "README.md"]) == []
     assert paths.readme_gate(["src/a.py", "Readme.md"]) == []
+    assert paths.readme_gate(["src/a.py", "/README.md"]) == []
+    assert paths.readme_gate(["src/a.py", "./readme.md"]) == []
     assert paths.readme_gate(["src/a.py"], required=False) == []
     assert paths.readme_gate([]) == []  # nothing changed, nothing to describe
     failures = paths.readme_gate(["src/a.py", "docs/README.md"])
@@ -108,6 +129,12 @@ def test_forbidden_gate_names_the_rule_the_file_and_the_reason():
     assert "paths.forbidden" in failures[0] and "LICENSE" in failures[0] and "legal text" in failures[0]
     assert "paths.generated" in failures[1] and "dist/app.js" in failures[1]
     assert paths.forbidden_gate(["src/app.py"], forbidden=[{"glob": "LICENSE", "why": "x"}]) == []
+
+
+def test_forbidden_gate_gives_the_reason_for_a_generated_file_too():
+    failures = paths.forbidden_gate(NAMES, generated=[{"glob": "dist/", "why": "built by make bundle"}])
+    assert len(failures) == 1 and "paths.generated" in failures[0] and "built by make bundle" in failures[0]
+    assert "()" not in paths.forbidden_gate(NAMES, generated=["dist/"])[0]  # no reason, no empty brackets
 
 
 def test_protected_gate_lets_an_owner_or_an_approved_pr_through():

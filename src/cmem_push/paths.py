@@ -69,7 +69,8 @@ def _globs(globs, where: str) -> list:
 
 
 def _clean(path: str) -> str:
-    return path[2:] if path.startswith("./") else path
+    """A path without its root markers, read the way a glob is: /a, ./a and a//b are a and a/b."""
+    return "/".join(name for name in path.split("/") if name not in ("", "."))
 
 
 def matches(path: str, globs, where: str = "globs") -> bool:
@@ -123,8 +124,9 @@ def forbidden_gate(names, forbidden=(), generated=()) -> list[str]:
     found = groups(names, generated=generated, forbidden=forbidden)
     return [*(f"forbidden path (paths.forbidden): {hit['path']} matches {hit['glob']}"
               + (f": {hit['why']}" if hit["why"] else "") for hit in found["forbidden"]),
-            *(f"generated file (paths.generated): {hit['path']} matches {hit['glob']}. Built output does "
-              "not land from a pull request; change its source instead." for hit in found["generated"])]
+            *(f"generated file (paths.generated): {hit['path']} matches {hit['glob']}"
+              + (f" ({hit['why']})" if hit["why"] else "") + ". Built output does not land from a pull "
+              "request; change its source instead." for hit in found["generated"])]
 
 
 def protected_gate(names, protected, author, approved: bool) -> list[str]:
