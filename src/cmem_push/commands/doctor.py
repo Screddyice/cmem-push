@@ -15,12 +15,13 @@ def register(subparsers):
 
 def _command(name: str, cmd: list[str]) -> dict:
     result = proc.run(cmd, timeout=TIMEOUT)
-    said = (result.out or result.err).strip().splitlines()
+    # a tool that failed says why on stderr; one that worked says its version on stdout
+    said = ((result.out or result.err) if result.ok else (result.err or result.out)).strip().splitlines()
     return {"name": name, "required": True, "ok": result.ok, "detail": said[0] if said else ""}
 
 
 def _file(name: str, path, executable: bool = True) -> dict:
-    ok = bool(path) and Path(path).is_file() and (not executable or os.access(path, os.X_OK))
+    ok = bool(path) and Path(path).is_file() and os.access(path, os.X_OK if executable else os.R_OK)
     return {"name": name, "required": False, "ok": ok, "detail": str(path or "not found")}
 
 
