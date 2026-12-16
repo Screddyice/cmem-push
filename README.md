@@ -97,6 +97,13 @@ These environment variables change where things live:
 | `CMEM_PUSH_JURY_PYTHON` | the `python` beside the jury's own `llmjury` | Interpreter for the jury module |
 | `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else your `gh` login | Who is running the command |
 
+Every command takes `--repo PATH` and `--json`, and exits 0 (done), 1 (a gate failed), 2 (usage or
+config error) or 3 (blocked: a tool or check could not run). A `--repo` path that does not exist
+is exit 2 for every command, `doctor` included. A run you stop with Ctrl-C exits 3 and is recorded
+as blocked. Each run of a command adds a row to the ledger at `$CMEM_PUSH_HOME/<channel>/ledger.db`.
+A usage error adds one too, under the command it named or `(usage)` when it named none, and never
+with what was typed after it; asking for `--help` adds none.
+
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
@@ -123,6 +130,10 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
 - `fake_gh`: a stand-in for `gh` driven by rules. `fake_gh.rule(r"^api user$", {"login": "octo"})`
   answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
   was run. The rules are data, so `tests/fakes/gh` itself never needs editing.
+- `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
+
+To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.
+The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger.
 
 The ledger schema changes only through a new numbered file in `src/cmem_push/migrations/`. A
 migration that already ran is never edited, and one that holds its own `COMMIT` is refused.
@@ -148,6 +159,14 @@ gate should never do by accident:
   flag, before `gh` runs.
 - `base` and `production` must be branch names as git defines them. A revision or a refspec
   (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
+- With `--json` a command prints exactly one object, when it ends, even if it gave no answer of its
+  own (then `command`, `ok` and `exit_code`). Asking for `--help` runs nothing, so it prints the
+  help and no object. If it fails after giving an
+  answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
+  `partial`, so a success never sits beside a failing exit code.
+- A command file that cannot be imported, fails while registering, or calls `exit` while loading
+  stays in the command list and exits 3 when asked for. The
+  other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
