@@ -194,11 +194,23 @@ def _verify(job, kind, gaps, out, start) -> list[str]:
         changed = set(gitio.diff_names(tree.path, start, "HEAD"))
         failures = ["the solver changed nothing"] if out.files and not changed else []
     failures += _markers(tree, sorted(changed))
+    if failures:
+        return failures
     names = gitio.diff_names(tree.path, tree.base, "HEAD")
     author = (job.pr.get("author") or {}).get("login", "")
-    failures += paths.forbidden_gate(names, cfg["paths"]["forbidden"], cfg["paths"]["generated"])
+    failures = paths.forbidden_gate(names, cfg["paths"]["forbidden"], cfg["paths"]["generated"])
     failures += paths.protected_gate(names, cfg["paths"]["protected"], author, job.approved)
     return failures or _commands(job, out)  # the commands run only on a tree that is sound
+
+
+def recheck(job) -> list[str]:
+    """The path gates and the commands again, on the worktree as it is now."""
+    tree, cfg, out = job.tree, job.cfg, Outcome("merge")
+    names = gitio.diff_names(tree.path, tree.base, "HEAD")
+    failures = paths.forbidden_gate(names, cfg["paths"]["forbidden"], cfg["paths"]["generated"])
+    failures += paths.protected_gate(names, cfg["paths"]["protected"], (job.pr.get("author") or {}).get("login", ""),
+                                     job.approved)
+    return failures or _commands(job, out)
 
 
 def work(job, kind, gaps) -> Outcome:

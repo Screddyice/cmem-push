@@ -945,10 +945,10 @@ nowhere and stays without a verdict until its author removes it.
 
 ### resolve
 
-`cmem-push resolve --pr N | --all` finishes a PR that cannot land as it is: its branch conflicts
-with the base, it carries generated files, triage gave it a `finish` verdict with a gap list, or
-review left open blocking findings (those are the gap list). The result stays in a worktree and
-the report says what would be pushed. Nothing is pushed or posted.
+`cmem-push resolve --pr N | --all [--push]` finishes a PR that cannot land as it is: its branch
+conflicts with the base, it carries generated files, triage gave it a `finish` verdict with a gap
+list, or review left open blocking findings (those are the gap list). Without `--push` the result
+stays in a worktree and the report says what would be pushed; nothing is pushed or posted.
 
 ```
 #7 finished in 1 attempt(s); would push 3f2a9c1 to fix/login (2 new commit(s), kept in ~/.cmem-push/dev/resolve/1a2b3c4d/pr-7)
@@ -965,6 +965,39 @@ the report says what would be pushed. Nothing is pushed or posted.
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
   Exit 3 when no router or no model could be used (the remaining PRs are then not tried) or a
   PR could not be read. Exit 2 without `--pr` or `--all`, or for a PR that is not open.
+
+`--push` delivers a result that passed every check. It needs write permission on the repo; without
+it the command exits 3 before any model is asked.
+
+- New commits go on top of the author's, on the PR's own branch (in this repo, or in the fork when
+  maintainers may edit it). It is a plain push: never a force-push, never a rebase, never the base
+  or production branch. The PR gets one comment of one to three bullets saying what was changed
+  and why, and a `finished` record. The new head needs CI and a new review like any other commit.
+- If the author pushed meanwhile, their commits are merged in and the gates and commands run
+  again before the push. If their push already does the work, ours is dropped and nothing is posted.
+- If maintainers may not edit the branch, the result goes to `cmem-push/pr-<n>` in this repo, which
+  carries the author's commits unchanged. One comment says exactly what was changed and where,
+  and the PR is recorded `blocked` until its author takes the branch or allows edits.
+- A PR that could not be finished gets the diagnosis and the failed checks in one comment and a
+  `blocked` record, and `--all` leaves it alone until it has a new commit.
+
+`cmem-push resolve --instructions [--open-pr]` handles agent instruction files that contradict
+each other or the repo, such as two files naming two test commands.
+
+- It reads `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CONTRIBUTING.md`, `.cursorrules`,
+  `copilot-instructions.md` (at any depth) and `review.context_files` from the base branch.
+- A model lists the contradictions, each as two files and two quoted rules. It writes the list to
+  a file in a scratch worktree, because the router passes back only the start of a reply. A rule
+  that is not an exact quote from its file is dropped and named in the report.
+- Each claim is then checked without a model where it can be: `npm`, `pnpm`, `yarn` or `bun`
+  scripts against `package.json`, `make` targets against the `Makefile`, and paths against the
+  base branch. Nothing from an instruction file is ever run. The report says which side the repo
+  supports, or that no check could settle it.
+- `--open-pr` (write permission needed) rewrites the losing rule with the supported command or
+  path, pushes `cmem-push/instructions-<base sha>` and opens one PR into the base branch. What no
+  check could settle is listed in the PR and left alone.
+- Each run is one `resolutions` row of kind `instructions`. Exit 3 when no model could be used or
+  the model wrote no list.
 
 **The worktree** (`cmem_push.resolve_tree`). The work happens in a clean worktree of the PR head
 under `CMEM_PUSH_HOME`, on a detached HEAD. Your own checkout and every branch stay as they are.
