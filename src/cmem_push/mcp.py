@@ -38,7 +38,7 @@ def answer(out: str, ident: int) -> dict | None:
     for line in out.split("\n"):
         try:
             message = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested too deep to read
             continue
         if isinstance(message, dict) and message.get("id") == ident and "method" not in message:
             return message

@@ -93,8 +93,12 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None, reply=None) -> Result
     With reply the command is talked to: input is sent first, and each time there is more output
     reply(all output so far) gives the text to send next, "" to go on waiting, or None when it has what
     it needs. Only then is the command's input closed, and it has GRACE seconds to end before it is stopped.
+    Without input the command speaks first. An error raised in reply is the caller's: the command is
+    stopped and the error is passed on.
     """
     shell = isinstance(cmd, str)
+    if reply is not None and input is None:
+        input = ""  # it is talked to, so it needs a pipe even with nothing to send yet
     # Output goes to files, not pipes: a pipe stays open while any process the command started holds it,
     # so a script that leaves a server running would never be seen to finish.
     with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:

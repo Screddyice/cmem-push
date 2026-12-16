@@ -225,3 +225,26 @@ def test_a_halt_stops_a_command_that_is_being_talked_to():
         assert done and not done[0].ok and not done[0].timed_out
     finally:
         proc.resume()
+
+
+def test_with_reply_and_no_input_a_command_that_speaks_first_is_answered():
+    result = proc.run(py("print('hello', flush=True); print('got', input(), flush=True)"), timeout=10,
+                      reply=lambda out: None if "got" in out else "question\n")
+    assert result.ok and result.out == "hello\ngot question\n"
+
+
+def test_with_reply_and_no_timeout_the_command_still_comes_back_as_a_result():
+    assert proc.run(py(ECHO), input="first\n", reply=one_question).out.endswith("got question\n")
+    assert proc.run(py("raise SystemExit(3)"), reply=lambda out: "").code == 3
+
+
+def test_an_error_in_reply_is_the_callers_and_the_command_is_stopped_first(tmp_path):
+    late = tmp_path / "late"
+
+    def reply(out):
+        raise ValueError("a bug in the caller")
+
+    with pytest.raises(ValueError, match="a bug in the caller"):
+        proc.run(f"echo hello; sleep 1; touch '{late}'", reply=reply, timeout=10)
+    time.sleep(1.5)
+    assert not late.exists(), "the command outlived the error"
