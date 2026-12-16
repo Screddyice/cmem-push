@@ -773,7 +773,8 @@ empty entries. Keys `cmem-push` does not know are kept as they are, except a nam
 dictionary already uses (`items`, `keys`, `get` and the like), which is refused. A config or build
 file that is a link pointing nowhere is an error, not a missing file.
 
-These environment variables change where things live:
+Every environment setting the tool reads is named in `.env.example` (names only), and a test keeps
+that file complete. These environment variables change where things live:
 
 | Variable | Default | Purpose |
 |---|---|---|
