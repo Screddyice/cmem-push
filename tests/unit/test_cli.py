@@ -242,3 +242,11 @@ def test_a_command_file_that_exits_while_loading_cannot_end_the_run_as_a_success
     assert cli.main(["quitter", "--json"]) == 3
     assert json.loads(capsys.readouterr().out)["ok"] is False
     assert ledger.last("quitter")["outcome"] == "blocked"
+
+
+def test_help_prints_the_help_and_no_json_even_when_json_is_asked_for(hello, capsys):
+    """Help is not a run of the command: nothing ran, so there is no answer to print."""
+    hello()
+    assert cli.main(["hello", "--help", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "usage:" in out and "--code" in out and "{" not in out

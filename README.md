@@ -65,7 +65,8 @@ there, and every key is optional:
 What is left out is detected:
 
 - `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
-  (the repo's default branch), otherwise `production`. This reads what the last `git fetch` left in
+  (the repo's default branch), otherwise the production branch (the `production` setting, `main`
+  unless you change it). This reads what the last `git fetch` left in
   the checkout and does not ask GitHub. A checkout that never fetched `staging` (a single-branch
   clone, or the default CI checkout) falls through to the default branch, so set `base` in the file
   where that matters.
@@ -79,7 +80,9 @@ and the key. `base` and `production` must be branch names. A value that would sw
 refused the same way:
 `review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
 `limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
-empty entries. Keys `cmem-push` does not know are kept as they are.
+empty entries. Keys `cmem-push` does not know are kept as they are, except a name a Python
+dictionary already uses (`items`, `keys`, `get` and the like), which is refused. A config or build
+file that is a link pointing nowhere is an error, not a missing file.
 
 These environment variables change where things live:
 
@@ -101,8 +104,9 @@ as blocked. Each run of a command adds a row to the ledger at `$CMEM_PUSH_HOME/<
 A usage error adds one too, under the command it named or `(usage)` when it named none, and never
 with what was typed after it; asking for `--help` adds none.
 
-`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is
-not signed in. Each tool it asks gets 30 seconds; one that hangs is reported as a failed call.
+`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing, `gh` is
+not signed in, or a command file cannot load. Each tool it asks gets 30 seconds; one that hangs is
+reported as a failed call.
 
 `cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
 `pr` runs that ended ok count), and the last `stage` and `promote`.
@@ -110,7 +114,8 @@ not signed in. Each tool it asks gets 30 seconds; one that hangs is reported as 
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
-stopped.
+stopped. A command is done when it exits: a process it leaves running in the background, such as a
+server started by a deploy script, is not waited for.
 
 ## JEV decisions
 
@@ -178,8 +183,8 @@ gate should never do by accident:
 
 - A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
   `--output=x`, and git or `gh` would read it as an option.
-- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`) or forces
-  one (`+source:branch`). With `lease="branch:sha"` it pushes only if the remote branch is still at
+- `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`), forces
+  one (`+source:branch`), or whose target is not one branch name. With `lease="branch:sha"` it pushes only if the remote branch is still at
   `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git
   checks a lease on that branch alone.
 - `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
@@ -195,7 +200,8 @@ gate should never do by accident:
 - `base` and `production` must be branch names as git defines them. A revision or a refspec
   (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
 - With `--json` a command prints exactly one object, when it ends, even if it gave no answer of its
-  own (then `command`, `ok` and `exit_code`). If it fails after giving an
+  own (then `command`, `ok` and `exit_code`). Asking for `--help` runs nothing, so it prints the
+  help and no object. If it fails after giving an
   answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
   `partial`, so a success never sits beside a failing exit code.
 - A command file that cannot be imported, fails while registering, or calls `exit` while loading
@@ -204,5 +210,8 @@ gate should never do by accident:
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
+
+Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
+requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.
 
 The contract for contributors and agents is in [AGENTS.md](AGENTS.md).
