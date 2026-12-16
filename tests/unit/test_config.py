@@ -196,3 +196,18 @@ def test_a_command_the_tool_does_not_know_must_still_be_text(git_repo, value):
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert "commands.typecheck" in str(caught.value)
+
+
+def test_a_name_the_pattern_allows_but_git_refuses_is_not_a_branch(git_repo):
+    """release.lock has only allowed characters; git check-ref-format still refuses it."""
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": "release.lock"}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert '"base" must be a branch name' in str(caught.value)
+
+
+def test_a_build_file_that_is_not_utf8_is_a_config_error_not_a_guess(git_repo):
+    (git_repo.path / "Makefile").write_bytes(b"test:\n\tpytest \xff\xfe\n")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "Makefile" in str(caught.value) and "UTF-8" in str(caught.value)
