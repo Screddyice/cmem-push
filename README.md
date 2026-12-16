@@ -39,7 +39,58 @@ runs out of tries is parked with a note on what is open, and the rest of the que
 
 ## Install
 
-_Not built yet._
+`cmem-push install` keeps one channel of the tool on your machine. A channel is a checkout of the
+tool's own repo in `~/.cmem-push/channels/<channel>`. `production` follows the production branch
+and `staging` follows the staging branch, as the tool's `.cmem-push.json` names them.
+
+```sh
+git clone <this repo> cmem-push && cd cmem-push
+PYTHONPATH=src python3 -m cmem_push install                     # production, the default
+PYTHONPATH=src python3 -m cmem_push install --channel staging
+PYTHONPATH=src python3 -m cmem_push install --dry-run           # say what would change, change nothing
+```
+
+- The first run clones the channel from where the code you ran came from (its `origin`), or from
+  `--source URL-or-path`. Later runs follow what the channel was cloned from.
+- An update is a fast-forward. A channel that holds commits or edits of its own is left as it is and
+  the run exits 3.
+- Each channel has its own ledger at `~/.cmem-push/<channel>/ledger.db`. `install` builds it and
+  applies the migrations that channel's code ships.
+- A folder already at the channel's path that is not a git checkout is never touched (exit 3). A
+  source that is not this tool is refused (exit 2) and its clone is removed.
+- `--dry-run` reads where the branch is at the source without fetching, and writes nothing.
+
+Every skill in the channel (`skills/<name>/SKILL.md`) is then linked as `skills/<name>` into each
+agent config folder that exists on the machine:
+
+- the folders named by `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and each folder in
+  `CMEM_PUSH_AGENT_DIRS` (separated like `PATH`);
+- `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`, `~/.agents` and `~/.config/opencode`.
+
+An agent that is not on the machine gets no folder. A folder that was linked once stays up to date
+on later runs, also from a shell that does not set its variable. The links follow the channel
+installed last, and a skill that leaves the channel loses its link.
+
+Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
+`CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
+Python that ran `install`. It follows the channel installed last. If the folder is not on your
+`PATH`, the run says so; it never edits a shell profile.
+
+`install` never replaces a file or link it did not make. `~/.cmem-push/install.json` lists the
+checkout it cloned, every link it made and the launcher it wrote. It changes a path only when the
+path is in that list and still is what `install` put there. A skill of your own with the same name
+stays, and the run reports it as kept. A `cmem-push` file someone else put in the launcher's place,
+or a launcher edited after install, stops the run with exit 3 before anything changes. So does a
+list that cannot be read.
+
+```sh
+cmem-push install --channel staging --uninstall
+```
+
+`--uninstall` removes the channel's launcher, links and checkout, and only the ones `install` made
+that are still as it left them. Anything changed since is kept and listed. A checkout that holds
+uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. The
+channel's ledger always stays. `--dry-run` works here too.
 
 ## Commands
 
