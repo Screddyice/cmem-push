@@ -936,7 +936,7 @@ never merges and never closes anything.
    case. It prints a ready-to-paste `review.calibration` from the rows where the share rises, each
    point capped by the share at any higher cut that holds an unsafe case (a higher cut whose cases
    were all safe caps nothing), and with
-   fewer than `policy.min_cases` safe cases, or fewer unsafe ones, it says so and recommends none.
+   fewer than `policy.min_cases` safe cases or fewer than that many unsafe ones it says so and recommends none.
 3. Extra rounds and solvers: whether rounds two and three pay for themselves, and which model's
    resolutions verify most often.
 
