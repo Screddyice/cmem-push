@@ -431,8 +431,8 @@ found.items, found.down, found.left_out, found.text()
   are taken out of it, and a title or path that matches the secret pattern is not sent at all.
 - A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
   out before a reviewer sees it, and `left_out` counts those.
-- A source that is not set up, cannot start, answers with an error or takes more than 20 seconds
-  is named in `down` with the reason. That never stops a review, and it is never reported as "no
+- A source that is not set up, cannot start, answers with an error or with no text to read, or takes
+  more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
   lessons found".
 
 **What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the
@@ -2200,7 +2200,9 @@ echo '{"op": "reviewers", "author": "claude"}' |
   listing. A fault inside the jury while one reviewer is asked is `no_answer` from that reviewer
   (exit 0), and nobody is asked when the outage list cannot be read. Every exit prints one JSON line.
 - A review counts only in the known shape: `approve` with no findings, or `changes_requested`
-  with findings that each say something. Anything else is `bad_answer`.
+  with findings that each say something. Anything else is `bad_answer`, and the next reviewer is
+  asked. `jury.py` checks the same shape again: a malformed review the bridge passed on as good is a
+  broken bridge, so the run stops (exit 3).
 
 Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
 `tests/fakes/model_fakes.py`.

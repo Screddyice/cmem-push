@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import CmemError, config, proc
+from . import CmemError, config, jury_bridge, proc
 from .secrets import has_secret
 
 ASK_SECONDS = 200        # one reviewer, one answer
@@ -167,6 +167,8 @@ def _ask(peer: str, instructions: str, content: str, author: str, timeout: float
     try:
         model, seconds = said["model"], float(said["seconds"])
         if said["ok"] is True:
+            if not jury_bridge.shaped(said):  # the bridge refuses a reviewer's malformed review, so this one is broken
+                raise ValueError("not a review")
             return Answer(peer, model, said["verdict"], said["summary"], list(said["findings"]), seconds)
         reason = str(said["reason"] or "") or "no usable reply, and the jury gave no reason"
         kind = SKIPPED if said["kind"] == "outage" else classify(reason)
