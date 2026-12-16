@@ -534,6 +534,9 @@ A failed run does not show the new test ran: a file that cannot be loaded, or a 
 first, fails it too. With `commands.failures` set, a test has to fail by name, or the finding is
 `unproven` and the report says no test failed by name. Without it a failure still confirms, and the
 reason says only that the command failed with the new test, with no failing test named.
+When the whole test command ran (no `commands.proof`), a failing name may be an older test the new
+file broke, so the reason lists what fails with the file and passes without it, and does not say whose
+test it is. Set `commands.proof` to have only the new test run.
 
 | Result | When | What it means |
 |---|---|---|

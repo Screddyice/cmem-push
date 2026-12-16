@@ -321,7 +321,9 @@ def test_with_commands_failures_set_a_failure_confirms_only_when_a_test_fails_by
     with prover(repo) as proof_run:
         proof_run.prove(named_failure)
     assert named_failure.state == "confirmed" and named_failure.test, named_failure.why
-    assert named_failure.why == "a test written by claude-opus-5-5 fails on this head: delete has no tenant filter"
+    assert named_failure.why == (
+        "a test written by claude-opus-5-5 fails on this head: delete has no tenant filter" if proof else
+        "with the test claude-opus-5-5 wrote, these fail on this head and pass without it: delete has no tenant filter")
     fake_router.set(entry=SERVED, files={"tests/tenant.sh": UNREADABLE})
     unread = finding()
     with prover(repo) as proof_run:
@@ -354,3 +356,36 @@ def test_without_commands_failures_a_failure_confirms_and_says_no_more_than_the_
     assert item.state == "confirmed" and item.blocks and item.test
     assert item.why == (f"the {kind} command fails on this head with the test claude-opus-5-5 wrote; commands.failures "
                         "is not set, so no failing test is named: FAILED: delete has no tenant filter")
+
+
+def test_in_a_whole_suite_run_the_evidence_does_not_say_whose_test_failed(repo, fake_router):
+    """The whole test command ran, so a new failure may be an older test the added file broke. The evidence
+    says what was seen: these fail with the file and pass without it."""
+    repo.sha = repo.commit("tests/guard.sh", "[ ! -e tests/tenant.sh ] || { echo 'FAILED: guard'; exit 1; }\n")
+    only_new(repo, test=TESTS, proof="", failures=NAMES)
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": "exit 0\n"})  # passes itself; its being there fails guard
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and item.blocks, item.why
+    assert item.why == ("with the test claude-opus-5-5 wrote, these fail on this head and pass without it: guard")
+
+
+def test_this_repos_own_pattern_tells_a_failed_test_from_a_file_pytest_could_not_load(repo, fake_router):
+    """The pattern .cmem-push.json ships, on the lines pytest prints, through the prover itself."""
+    shipped = json.loads((Path(__file__).resolve().parents[2] / ".cmem-push.json").read_text())["commands"]["failures"]
+    only_new(repo, test=TESTS, failures=shipped)
+    failed = "echo 'FAILED tests/unit/test_new.py::test_delete - AssertionError: no tenant'; echo '1 failed in 0.10s'; exit 1\n"
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": failed})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed", item.why
+    assert item.why == "a test written by claude-opus-5-5 fails on this head: tests/unit/test_new.py::test_delete"
+    unloaded = "echo 'ERROR tests/unit/test_new.py - SyntaxError: invalid syntax'; echo '1 error in 0.10s'; exit 2\n"
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": unloaded})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
+    assert item.why.endswith("so it cannot be told whether that test ran: 1 error in 0.10s")

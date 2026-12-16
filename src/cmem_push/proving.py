@@ -137,7 +137,11 @@ class Prover:
         if not new:
             return UNPROVEN, (f"the {kind} command failed with the test {model} wrote, but no test failed by name "
                               f"(commands.failures), so it cannot be told whether that test ran: {last}"), ""
-        return (CONFIRMED, f"a test written by {model} fails on this head: {', '.join(sorted(new))[:200]}",
+        names = ", ".join(sorted(new))[:200]
+        if kind == "proof":  # only the added files ran, so the test that failed is one of them
+            return CONFIRMED, f"a test written by {model} fails on this head: {names}", self._keep(tree, added)
+        # the whole test command ran: a name may be an older test the added file broke, so say what was seen
+        return (CONFIRMED, f"with the test {model} wrote, these fail on this head and pass without it: {names}",
                 self._keep(tree, added))
 
     def _beside(self, tree, added, command, model, done) -> tuple:
