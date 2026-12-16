@@ -214,7 +214,10 @@ def test_a_build_file_that_is_not_utf8_is_a_config_error_not_a_guess(git_repo):
 
 
 @pytest.mark.parametrize("data, named", [({"commands": {"items": "npm run items"}}, "commands.items"),
-                                         ({"keys": 1}, '"keys"')])
+                                         ({"keys": 1}, '"keys"'),
+                                         ({"review": {"get": "high"}}, "review.get"),
+                                         ({"review": {"reviewers": {"keys": "security"}}}, "review.reviewers.keys"),
+                                         ({"deploy": {"smoke": {"update": "x"}}}, "deploy.smoke.update")])
 def test_a_key_that_would_read_back_as_a_dictionary_method_is_refused(git_repo, data, named):
     """cfg.commands.items would hand back the dictionary's own items method, not the command."""
     (git_repo.path / ".cmem-push.json").write_text(json.dumps(data))
