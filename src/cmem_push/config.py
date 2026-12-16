@@ -66,13 +66,17 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
     return out
 
 
-def _no_method_names(data: dict, where: str, path: Path) -> None:
+def _no_method_names(value, where: str, path: Path) -> None:
     """Refuse a key, at any depth, that reads back as a dictionary method (cfg.commands.items)."""
-    for name, value in data.items():
-        if hasattr(dict, name):
-            raise ConfigError(f'{path}: "{where}{name}" cannot be used as a name here; pick another')
-        if isinstance(value, dict):
-            _no_method_names(value, f"{where}{name}.", path)
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            here = f"{where}.{name}" if where else name
+            if hasattr(dict, name):
+                raise ConfigError(f'{path}: "{here}" cannot be used as a name here; pick another')
+            _no_method_names(inner, here, path)
+    elif isinstance(value, list):
+        for at, inner in enumerate(value):
+            _no_method_names(inner, f"{where}[{at}]", path)
 
 
 def load(repo) -> Config:
@@ -131,7 +135,7 @@ def _detect_base(root: Path, production: str) -> str:
 
 def _is_branch(root: Path, name: str) -> bool:
     """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
-    if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"[A-Z_]*HEAD", name):
+    if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"(?:[A-Z]+_)*HEAD", name):
         return False  # HEAD, FETCH_HEAD, ORIG_HEAD...: git reads those from .git before any branch
     asked = gitio.run(root, "check-ref-format", f"refs/heads/{name}")  # .lock, a leading dot, a control char
     if asked.code not in (0, 1):  # git could not answer: that is a blocked run, not a bad name
