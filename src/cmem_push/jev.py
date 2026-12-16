@@ -147,16 +147,22 @@ def _short(value) -> str:
     return SECRET.sub("[redacted]", " ".join(text.split()))[:300]
 
 
+def _number(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"not a number: {value!r}")
+    return float(value)
+
+
 def settled(answer, threshold=0.80, gap=0.20) -> str | None:
     """The label of a choice answer, or None when JEV is unsure: confidence under the threshold, the top
     two probabilities closer than the gap, a choice that is not the likeliest label, the label
     needs_review, or an answer in another shape. Routing reads its answer here, so that a review needs no
     Node; triage has the same rule in decide/triage.mts, and a test holds the two to the same answers."""
     try:
-        odds = sorted((float(value) for value in answer["probabilities"].values()), reverse=True)
-        sure = float(answer["confidence"]) >= threshold and (len(odds) < 2 or round(odds[0] - odds[1], 6) >= gap)
+        odds = sorted((_number(value) for value in answer["probabilities"].values()), reverse=True)
+        sure = _number(answer["confidence"]) >= threshold and (len(odds) < 2 or round(odds[0] - odds[1], 6) >= gap)
         choice = answer["choice"]
-        sure = sure and float(answer["probabilities"][choice]) == odds[0]  # its own odds must back the choice
+        sure = sure and answer["probabilities"][choice] == odds[0]  # its own odds must back the choice
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
     return choice if sure and isinstance(choice, str) and choice != "needs_review" else None

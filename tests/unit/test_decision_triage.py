@@ -74,6 +74,7 @@ def test_triage_and_routing_agree_on_when_jev_is_sure():
     """routing reads JEV through jev.settled and triage through decide/triage.mts. One rule, so one answer."""
     answers = [jev(choice, sure, MERGE=one, HOLD=two) for choice in ("MERGE", "HOLD", "needs_review")
                for sure in (0, 0.79, 0.8, 0.81, 1) for one in (0.1, 0.3, 0.5, 0.6, 0.8, 1.0) for two in (0, 0.2, 0.3, 0.4, 0.6)]
+    answers += [answer for answer in (*SURE, *UNSURE, *ODD) if answer["choice"] != "GHOST"]  # each has its own list of names
     found = decision.ask([about(said("MERGE", answer)) for answer in answers])
     heard = [one["opinions"][0]["jev"] if one["opinions"][0]["sure"] else None for one in found]
     assert heard == [settled(answer, 0.8) for answer in answers] and {"MERGE", "HOLD", None} == set(heard)
