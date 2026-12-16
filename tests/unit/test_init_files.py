@@ -55,7 +55,9 @@ def test_the_schedules_are_only_mentioned_when_a_workflow_file_was_written(git_r
     said = capsys.readouterr().out
     assert "pull request" in said and "schedule" not in said, "no workflow file was written, so no schedule starts"
     assert cli.main(["init", "--repo", str(git_repo.path), *TOOL]) == 0
-    assert "The two schedules start once the workflow files reach main" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "The two schedules start once the workflow files reach main" in said
+    assert "set stage.ci_workflow" in said, "init does not guess which workflow is the repo's CI"
 
 
 def test_the_copied_workflows_fetch_the_tool_from_the_repo_and_ref_given(git_repo, capsys):

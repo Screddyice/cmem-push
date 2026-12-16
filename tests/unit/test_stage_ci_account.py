@@ -52,6 +52,14 @@ def test_a_review_status_from_the_ci_account_does_not_count_and_one_for_staging_
     assert staging.verdict(statuses, staging.STAGING, trust)["state"] == "success"
 
 
+@pytest.mark.parametrize("name", ("../ci.yml", "ci", ".github/workflows/ci.yml", "-f.yml", "to-staging.yml", " "))
+def test_stage_ci_workflow_must_be_the_file_name_of_a_workflow_that_is_not_our_own(git_repo, name):
+    assert config.load(git_repo.path).stage.ci_workflow == ""
+    (git_repo.path / config.FILE).write_text(json.dumps({"stage": {"ci_workflow": name}}))
+    with pytest.raises(config.ConfigError, match='"stage.ci_workflow" must be'):
+        config.load(git_repo.path)
+
+
 def test_stage_ci_account_defaults_to_nobody_and_must_be_a_string(git_repo):
     assert config.load(git_repo.path).stage.ci_account == ""
     (git_repo.path / config.FILE).write_text(json.dumps({"stage": {"ci_account": ["bot"]}}))

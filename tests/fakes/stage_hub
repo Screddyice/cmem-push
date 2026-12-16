@@ -120,6 +120,12 @@ def api(state, argv, stdin):
     if found:
         runs = state.get("actions_runs", {}).get(found[1], [])
         return {"total_count": len(runs), "workflow_runs": runs}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/actions/workflows/([^/]+)/dispatches", path)
+    if found and method == "POST":  # like GitHub: a run on the branch's tip, and no text in the answer
+        sha = git(state["origin"], "rev-parse", f"refs/heads/{fields['ref']}")
+        runs = state.setdefault("actions_runs", {}).setdefault(sha, [])
+        runs.append({"id": 9000 + len(runs), "path": f".github/workflows/{found[1]}", "event": "workflow_dispatch"})
+        return ""
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/statuses\?per_page=100", path)
     if found:
         return [{**status, "creator": {"login": status["creator"]}} for status in state["statuses"].get(found[1], [])]

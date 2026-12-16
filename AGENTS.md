@@ -88,7 +88,7 @@ src/cmem_push/
   jury.py           reviewers through the LLM Jury module (no jury on the machine is exit 3). The jury
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
                     over stdin and stdout; it never imports the jury in-process
-  workflows.py      GitHub Actions runs on a commit: leaves out our own scheduled jobs
+  workflows.py      GitHub Actions runs on a commit: leaves out our own scheduled jobs, starts CI
   migrations/       NNNN_name.sql for the ledger
   commands/         one module per subcommand
 skills/<name>/SKILL.md   one skill per command, plus the umbrella /cmem-push
@@ -228,7 +228,9 @@ left a draft only because the part under it had not landed (`staging.split_draft
 ready for review right before it lands it, bottom of a stack first, and `review --all` reviews it. A
 fork's draft, a draft with `hold`, a part 1 and a draft a person opened stay drafts. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
-and why each skipped PR was skipped. CI runs this hourly. A merge GitHub refuses
+and why each skipped PR was skipped. CI runs this hourly. When the base tip has no run of
+`stage.ci_workflow` (a merge with a workflow's own token starts none), `stage` starts one; a start
+that fails is exit 3, and with the key empty it says so and guesses nothing. A merge GitHub refuses
 because the token may not change workflow files is a skip that names it. `--close-incident N --why "..."`
 is the way out of an incident whose cause will not go away: an admin closes it, the reason goes in the ledger,
 and nothing else is done.
@@ -331,7 +333,7 @@ the repo. `--dry-run` reports without changing anything.
 
 ## CI
 
-- `ci.yml`: tests on every pull request and on pushes to `staging` and `main`.
+- `ci.yml`: tests on every pull request, on pushes to `staging` and `main`, and when `stage` starts it.
 - `to-staging.yml`: hourly, and on demand. Runs `stage`.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 
@@ -975,7 +977,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
-  "stage": {"retarget": true, "ci_account": ""},
+  "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7}

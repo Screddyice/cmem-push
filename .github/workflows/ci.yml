@@ -4,12 +4,13 @@ on:
   pull_request:
   push:
     branches: [staging, main]
+  workflow_dispatch:  # stage starts it on what it lands: a merge with the workflow token starts no CI
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}  # a started run never cancels a push's own
   cancel-in-progress: true
 
 jobs:

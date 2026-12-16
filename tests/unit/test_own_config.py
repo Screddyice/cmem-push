@@ -15,6 +15,14 @@ def test_ci_is_trusted_for_its_own_statuses_so_the_daily_promotion_can_run():
     assert OWN["stage"]["ci_account"] == "github-actions[bot]"
 
 
+def test_stage_can_start_this_repos_ci_on_what_it_lands():
+    name = OWN["stage"]["ci_workflow"]
+    text = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    assert "\n  workflow_dispatch:" in text and "pytest" in text
+    group = text.split("\nconcurrency:\n", 1)[1].splitlines()[0]
+    assert "github.event_name" in group, "a run started beside a push's own would cancel it, and cancelled reads as red"
+
+
 def test_the_pass_mark_compares_a_measured_probability():
     points = OWN["review"]["calibration"]
     assert points and calibration.check(points) is None

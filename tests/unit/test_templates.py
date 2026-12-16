@@ -61,6 +61,7 @@ def test_it_writes_only_what_its_command_needs_and_never_calls_a_model(path):
         assert granted == {"contents": "read", "pull-requests": "read", "statuses": "write"}
     else:
         assert granted["contents"] == granted["statuses"] == "write"
+        assert granted["actions"] == ("write" if path.name == "to-staging.yml" else "read"), "only stage starts CI"
     assert "GH_TOKEN:" in text and not re.search(r"(ghp|github_pat)_\w+", text)
     assert "cancel-in-progress: false" in text or path.name == "pr-check.yml", "a run that merges is never cut off"
 
@@ -228,7 +229,7 @@ def test_an_empty_start_stops_when_a_saved_ledger_was_missed_or_nobody_can_tell(
 def test_the_question_about_saved_ledgers_is_asked_with_a_token_that_may_ask_it(path):
     """The workflow's own token, with actions: read. A CMEM_PUSH_TOKEN need not have that permission."""
     text = path.read_text(encoding="utf-8")
-    assert re.search(r"^  actions: read\b", text.split("\npermissions:\n")[1].split("\n\n")[0], re.M)
+    assert re.search(r"^  actions: (read|write)\b", text.split("\npermissions:\n")[1].split("\n\n")[0], re.M)
     assert "GH_TOKEN: ${{ github.token }}" in _step(text, EMPTY)
 
 

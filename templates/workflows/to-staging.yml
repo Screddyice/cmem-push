@@ -15,7 +15,7 @@ permissions:
   pull-requests: write  # merge, retarget and comment
   statuses: write  # set cmem-push/staging
   checks: read  # read the checks on each head
-  actions: read  # list workflow runs, runs that wait for a maintainer, and the saved ledgers
+  actions: write  # list runs and the saved ledgers, and start CI on what landed (stage.ci_workflow)
 
 concurrency:
   # One group for both scheduled workflows, named for the ledger they share. Each run restores the
