@@ -12,7 +12,7 @@ import sys
 import threading
 from datetime import datetime, timezone
 
-_ONE_AT_A_TIME = threading.Lock()  # eval asks reviewers from several threads
+_ONE_AT_A_TIME = threading.RLock()  # eval asks reviewers from several threads; a stream may call say() itself
 
 
 def stamped(line) -> str:

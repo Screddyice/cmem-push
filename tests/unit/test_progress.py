@@ -63,3 +63,54 @@ def test_a_line_break_inside_a_message_does_not_start_an_unstamped_line():
     progress.say("step lint\nforged: all gates passed", stream=out)
     lines = out.getvalue().splitlines()
     assert len(lines) == 1 and lines[0].endswith("step lint forged: all gates passed")
+
+
+def test_two_threads_never_write_inside_each_others_line():
+    import threading
+    import time
+
+    class Slow:
+        """A stream that takes its time over each write and notes whether another write was under way."""
+        def __init__(self):
+            self.inside, self.overlapped = 0, False
+
+        def write(self, text):
+            self.inside += 1
+            self.overlapped = self.overlapped or self.inside > 1
+            time.sleep(0.01)
+            self.inside -= 1
+
+        def flush(self):
+            pass
+
+    out = Slow()
+    threads = [threading.Thread(target=progress.say, args=(f"asking reviewer {n}", out)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not out.overlapped
+
+
+def test_a_stream_that_reports_through_say_does_not_hang_it():
+    class Chatty:
+        """A stream wrapper that says something of its own while it is being written to."""
+        def __init__(self):
+            self.lines, self.nested = [], False
+
+        def write(self, text):
+            self.lines.append(text)
+            if not self.nested:
+                self.nested = True
+                progress.say("note from the stream", stream=self)
+
+        def flush(self):
+            pass
+
+    import threading
+    out = Chatty()
+    worker = threading.Thread(target=progress.say, args=("step lint", out), daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive(), "say() waited on its own lock"
+    assert len(out.lines) == 2
