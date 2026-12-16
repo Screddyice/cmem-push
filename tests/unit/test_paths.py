@@ -357,20 +357,26 @@ def test_measure_counts_what_a_reviewer_reads_and_says_what_it_left_out(change):
 
 @pytest.fixture
 def hunks(git_repo):
-    """One file changed in three places: two near enough to share a hunk, one far enough for its own."""
+    """A file changed in three places (two near enough to share a hunk) and a block added to another."""
     lines = [f"line {n}\n" if n % 7 else "\n" for n in range(60)]
+    blocks = [f"/**\n * what {n} does\n */\nrun{n}()\n" for n in range(6)]
+    git_repo.commit("src/blocks.js", "".join(blocks))  # a new block here can be shown two ways
     base = git_repo.commit("src/long.py", "".join(lines))
     for at in (5, 10, 40):
         lines[at] = f"changed {at}\n"
+    git_repo.commit("src/blocks.js", "".join([*blocks[:3], "/**\n * a new one\n */\nfresh()\n", *blocks[3:]]))
     return git_repo, base, git_repo.commit("src/long.py", "".join(lines))
 
 
 def test_measure_of_a_file_with_several_hunks_is_the_plain_unified_3_diff(hunks):
     repo, base, head = hunks
     text = paths.diff(repo.path, base, head)
-    assert len(paths.split_diff(text)[0].hunks) == 2  # the pinned flags fuse and split hunks as plain git does
+    long = paths.split_diff(text)[1]
+    assert long.path == "src/long.py" and len(long.hunks) == 2  # hunks fuse and split as in plain git
     assert paths.measure(repo.path, base, head).bytes == _wc(repo.path, base, head) == len(text.encode())
-    assert [number for _, number, _ in paths.added_lines(text)] == [6, 11, 41]
+    assert [number for path, number, _ in paths.added_lines(text) if path == long.path] == [6, 11, 41]
+    assert [line for path, _, line in paths.added_lines(text) if path == "src/blocks.js"] == [
+        "/**", " * a new one", " */", "fresh()"]  # the block as it was written, not shifted by a line
 
 
 def test_the_diff_is_the_same_whatever_the_persons_git_config_says(hunks, change, sandbox):
@@ -380,7 +386,13 @@ def test_the_diff_is_the_same_whatever_the_persons_git_config_says(hunks, change
         config.write("[diff]\n\tinterHunkContext = 9\n\tcontext = 1\n\tnoprefix = true\n\talgorithm = patience\n"
                      "\trenames = false\n\tmnemonicPrefix = true\n\tsuppressBlankEmpty = true\n"
                      "\texternal = /usr/bin/false\n\trelative = true\n\tindentHeuristic = false\n"
-                     "[color]\n\tui = always\n\tdiff = always\n[core]\n\tquotePath = false\n")
+                     f"\torderFile = {sandbox / 'order'}\n\trenameLimit = 1\n\tsubmodule = log\n"
+                     f"[color]\n\tui = always\n\tdiff = always\n[core]\n\tquotePath = false\n"
+                     f"\tattributesFile = {sandbox / 'attributes'}\n")
+    (sandbox / "order").write_text("web/*\ntests/*\nsrc/long.py\n")  # last files first
+    (sandbox / "attributes").write_text("*.py binary linguist-generated\n*.txt -diff\n")
+    (sandbox / ".config" / "git").mkdir(parents=True)
+    (sandbox / ".config" / "git" / "attributes").write_text("*.js binary linguist-generated\n")
     assert [paths.diff(repo.path, base, head) for repo, base, head in (hunks, change)] == before
     assert [paths.measure(repo.path, base, head) for repo, base, head in (hunks, change)] == sizes
 
@@ -398,8 +410,51 @@ def test_a_pr_cannot_mark_its_own_files_generated(git_repo):
     assert "big.py" in size.sizes and size.left_out == {}  # the base's attributes decide, not the PR's
 
 
+def test_a_pr_cannot_mark_its_own_files_binary(git_repo):
+    base = git_repo.git("rev-parse", "HEAD")
+    git_repo.commit(".gitattributes", "*.py binary\n*.md -diff\n")
+    git_repo.commit("notes.md", "words\n" * 40)
+    head = git_repo.commit("big.py", 'model = "claude-3-opus-20240229"\n' * 100)  # head is checked out here
+    size = paths.measure(git_repo.path, base, head)
+    assert sorted(size.sizes) == [".gitattributes", "big.py", "notes.md"] and size.left_out == {}
+    assert size.sizes["big.py"] > 3000
+    text = paths.diff(git_repo.path, base, head)
+    assert len(paths.pattern_hits(text, [{"name": "dated", "pattern": r"claude-[a-z0-9-]+-\d{8}"}])) == 100
+
+
+def test_the_base_can_mark_a_file_binary(git_repo):
+    git_repo.commit(".gitattributes", "*.dat binary\n")
+    base = git_repo.commit("table.dat", "1,2,3\n")
+    head = git_repo.commit("table.dat", "1,2,3\n4,5,6\n")
+    assert paths.measure(git_repo.path, base, head).left_out == {"table.dat": "binary"}
+
+
+def test_a_git_too_old_to_read_attributes_from_the_base_says_so(git_repo, monkeypatch):
+    def old_git(argv, **_):
+        return subprocess.CompletedProcess(argv, 129, b"", b"unknown option: --attr-source=main\nusage: git ...")
+
+    monkeypatch.setattr(paths.subprocess, "run", old_git)
+    with pytest.raises(gitio.GitError) as caught:
+        paths.measure(git_repo.path, "main", "HEAD")
+    assert "git 2.41 or newer is needed" in str(caught.value) and caught.value.exit_code == 3
+
+
+def test_size_gate_says_what_is_wrong_with_a_size_it_cannot_read():
+    for broken in ({"bytes": 10}, {"files": 1}, {}, {"bytes": "10", "files": 1}, {"bytes": 1, "files": None}):
+        with pytest.raises(CmemError) as caught:
+            paths.size_gate(broken, 35000, 50)
+        assert "bytes" in str(caught.value) and "files" in str(caught.value)
+
+
+def test_added_lines_of_a_crlf_file_come_without_the_line_end():
+    text = "diff --git a/w.txt b/w.txt\n--- a/w.txt\n+++ b/w.txt\n@@ -1 +1,2 @@\n one\r\n+two\r\n"
+    assert paths.added_lines(text) == [("w.txt", 2, "two")]  # so a rule ending in $ reads a Windows file too
+
+
 def test_measure_fails_loudly_on_a_ref_that_does_not_exist_or_looks_like_an_option(git_repo):
     with pytest.raises(gitio.GitError):
         paths.measure(git_repo.path, "no-such-ref", "HEAD")
     with pytest.raises(gitio.GitError):
         paths.measure(git_repo.path, "--output=/tmp/x", "HEAD")
+    with pytest.raises(gitio.GitError):
+        paths.measure(git_repo.path, "HEAD", "main\0x")

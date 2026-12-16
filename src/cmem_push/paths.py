@@ -8,6 +8,7 @@ one character, `**` as a whole name is any number of folders (none included), an
 Paths are the names git prints for changed files: from the repo root, with no `..` in them.
 """
 import functools
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
@@ -26,8 +27,12 @@ _LINES = re.compile(r"[^\n]*\n|[^\n]+")  # str.splitlines would also cut at \r, 
 _HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
 # The same diff for everyone, whatever the person's git config says, and no program the repo names is run.
-_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-M", "--unified=3",
-         "--inter-hunk-context=0", "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/")
+_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-M", "-l1000", "--unified=3",
+         "--inter-hunk-context=0", "--diff-algorithm=myers", "--indent-heuristic", "--submodule=short",
+         f"-O{os.devnull}", "--src-prefix=a/", "--dst-prefix=b/")
+# Settings with no flag of their own, and the person's own attributes file, which could hide any file.
+_PINNED = ("-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false",
+           "-c", f"core.attributesFile={os.devnull}")
 
 
 def _config(message: str) -> CmemError:
@@ -260,28 +265,36 @@ class Size:
         return asdict(self)
 
 
-def _git(repo, *args, input: bytes = b"") -> bytes:
-    """git with bytes out, so a diff is measured as it is: no newline or encoding changes."""
+def _git(repo, base: str, *args, input: bytes = b"") -> bytes:
+    """git with bytes out, so a diff is measured as it is: no newline or encoding changes.
+
+    Attributes (binary, -diff, linguist-generated, a diff driver) are read from base's .gitattributes,
+    not from the files checked out, so a change cannot hide its own files by marking them.
+    """
     try:
-        done = subprocess.run(["git", "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", *args],
-                              cwd=repo, input=input, capture_output=True)
-    except OSError as exc:
+        done = subprocess.run(["git", *_PINNED, f"--attr-source={base}", *args], cwd=repo, input=input,
+                              capture_output=True, env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"})
+    except (OSError, ValueError) as exc:  # no git, or a ref with a NUL in it
         raise gitio.GitError(f"cannot run git: {exc}") from None
     if done.returncode:
-        raise gitio.GitError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+        said = done.stderr.decode(errors="replace").strip()
+        old = "unknown option" in said and "attr-source" in said
+        raise gitio.GitError(f"git {args[0]} failed: " + ("git 2.41 or newer is needed. " if old else "") + said)
     return done.stdout
 
 
 def diff(repo, base: str, head: str) -> str:
-    """The unified=3 diff of base to head, byte for byte and the same on every machine.
+    """The unified=3 diff of base to head, byte for byte, whatever the person's git settings say.
 
     Use this text for split_diff, added_lines, pattern_hits and pieces.cut. Encode it with
     ("utf-8", "surrogateescape") to get git's bytes back. Names that are not plain ASCII are quoted.
+    Which files are binary is decided by their content and by base's .gitattributes. The repo's own
+    .git/info/attributes still counts: it belongs to whoever runs this, and no change can write it.
     """
     for ref in (base, head):
         if not isinstance(ref, str) or not ref or ref.startswith("-"):
             raise gitio.GitError(f"refusing {ref!r}: it is not a ref git would read as a name")
-    return _git(repo, *_DIFF, base, head, "--").decode("utf-8", "surrogateescape")
+    return _git(repo, base, *_DIFF, base, head, "--").decode("utf-8", "surrogateescape")
 
 
 def measure(repo, base: str, head: str, exclude=()) -> Size:
@@ -289,15 +302,15 @@ def measure(repo, base: str, head: str, exclude=()) -> Size:
 
     Left out, each with its reason in left_out: lockfiles (LOCKFILES, by file name), files matching an
     exclude glob, files the base's .gitattributes mark linguist-generated, and files git shows as binary.
-    The base decides what is generated, so a change cannot shrink itself by marking its own files. Pass
-    the merge base as base to measure a branch the way a pull request shows it.
+    The base decides what is generated or binary, so a change cannot shrink itself by marking its own
+    files. Pass the merge base as base to measure a branch the way a pull request shows it.
     """
     excluded = list(zip(exclude, _globs(exclude, "limits.exclude")))
     files = split_diff(diff(repo, base, head))
     generated = set()
     if files:
         asked = "".join(item.path + "\0" for item in files).encode("utf-8", "surrogateescape")
-        told = _git(repo, "check-attr", f"--source={base}", "-z", "--stdin", "linguist-generated", input=asked)
+        told = _git(repo, base, "check-attr", "-z", "--stdin", "linguist-generated", input=asked)
         parts = told.decode("utf-8", "surrogateescape").split("\0")
         generated = {path for path, value in zip(parts[::3], parts[2::3]) if value in ("set", "true")}
     sizes, left_out = {}, {}
@@ -355,7 +368,9 @@ def protected_gate(names, protected, author, approved: bool) -> list[str]:
 
 def size_gate(size, diff_bytes: int, files: int) -> list[str]:
     """limits.diff_bytes and limits.files. size is a Size, or a dict with "bytes" and "files"."""
-    got = size if isinstance(size, dict) else {"bytes": size.bytes, "files": size.files}
+    got = size.to_dict() if isinstance(size, Size) else size if isinstance(size, dict) else {}
+    if not all(type(got.get(key)) is int for key in ("bytes", "files")):
+        raise CmemError(f'the size gate needs whole numbers for "bytes" and "files", got {size!r}')
     failures = []
     if got["bytes"] > diff_bytes:
         failures.append(f"size limit (limits.diff_bytes): the diff is {got['bytes']:,} bytes, over the limit "
