@@ -2339,6 +2339,12 @@ The contract for contributors and agents is in [AGENTS.md](AGENTS.md).
 
 ## Evals and benchmarks
 
+[`docs/process-review.md`](docs/process-review.md) is the end to end review of this pipeline: what
+review caught on real merged changes, what can still slip through, what it does not look at, where
+it repeats work, and the decisions left to the owner. The real-history cases and answers behind it
+are in [`evals/real-history`](evals/real-history), and `tests/unit/test_real_history.py` recomputes
+the numbers it quotes.
+
 `evals/review/cases` holds small pull requests with known answers: some have a real defect, and the
 rest are correct changes that only look risky. They will measure how often each reviewer catches a
 defect, how often it raises a false alarm, and whether the merge score keeps safe and unsafe changes
