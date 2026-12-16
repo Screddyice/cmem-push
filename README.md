@@ -1197,6 +1197,9 @@ gets `triage.protected_verdict`. A PR whose diff or description matches a secret
 nowhere and stays without a verdict until its author removes it. All of both is checked, also the
 part past what a reviewer is shown.
 
+`triage` needs Node to settle a verdict (see [Development](#development)). Without one no model is asked,
+nothing is recorded and the run exits 3. A pull request that asks no model needs none.
+
 ### resolve
 
 `cmem-push resolve --pr N | --all [--push]` finishes a PR that cannot land as it is: its branch
@@ -2200,7 +2203,7 @@ A usage error adds one too, under the command it named or `(usage)` when it name
 with what was typed after it; asking for `--help` adds none.
 
 `cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing, `gh` is
-not signed in, or a command file cannot load. `node` is listed too: `stage` and `promote` need it (22.18 or
+not signed in, or a command file cannot load. `node` is listed too: `stage`, `promote` and `triage` need it (22.18 or
 newer in the 22 line, or 23.6 and later) and the other commands do not. Each tool it asks gets 30 seconds; one that hangs is
 reported as a failed call.
 
@@ -2438,13 +2441,15 @@ raise its own limit.
 Python 3.11 or newer, with no packages at runtime. To develop, install `pytest`, the pinned `typescript`
 and Node.
 
-The decision whether a commit or pull request may move on is written in TypeScript
-(`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
+The decision whether a commit or pull request may move on, and whether a triage opinion settles the
+verdict, is written in TypeScript (`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
 types can make such a state impossible to write: a refusal without a reason does not compile, and neither
-does a status that counts without a check of who set it. `tests/types/wrong.mts` holds one such line for
+does a status that counts without a check of who set it, or a verdict that lands a pull request and lists what
+must change first. `tests/types/wrong.mts` holds one such line for
 each rule. Node runs the files as they are, which takes 22.18 or newer in the 22 line, or 23.6 and later.
 Python still reads GitHub, git and the ledger. It sends the facts of all open pull requests to one Node
-process. A start takes 0.1 to 0.2 seconds, and a `stage` run needs two to four. No Node, an old one, or an answer in another shape is exit 3, never a yes.
+process. A start takes 0.1 to 0.2 seconds, and a `stage` run needs two to four. `triage` starts one for each pull
+request it asks models about, and keeps it open for all its reviewers. No Node, an old one, or an answer in another shape is exit 3, never a yes.
 
 ```sh
 python3 -m pip install pytest

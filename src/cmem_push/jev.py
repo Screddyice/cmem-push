@@ -150,7 +150,8 @@ def _short(value) -> str:
 def settled(answer, threshold=0.80, gap=0.20) -> str | None:
     """The label of a choice answer, or None when JEV is unsure: confidence under the threshold, the top
     two probabilities closer than the gap, a choice that is not the likeliest label, the label
-    needs_review, or an answer in another shape."""
+    needs_review, or an answer in another shape. Routing reads its answer here, so that a review needs no
+    Node; triage has the same rule in decide/triage.mts, and a test holds the two to the same answers."""
     try:
         odds = sorted((float(value) for value in answer["probabilities"].values()), reverse=True)
         sure = float(answer["confidence"]) >= threshold and (len(odds) < 2 or round(odds[0] - odds[1], 6) >= gap)

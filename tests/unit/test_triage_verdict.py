@@ -1,10 +1,11 @@
 """The triage verdict: one reviewer's opinion, checked by JEV, with a second model when they differ."""
 import dataclasses
 import json
+import shutil
 
 import pytest
 
-from cmem_push import config, jev, jury, reviewing, triage_verdict as tv
+from cmem_push import config, decision, jev, jury, reviewing, triage_verdict as tv
 from fakes.model_fakes import fake_jev, fake_jury  # noqa: F401
 
 SHA = "a" * 40
@@ -148,17 +149,34 @@ def test_text_is_checked_for_a_secret_before_it_can_be_clipped():
         tv._clip("a" * 50 + " " + SECRET, 10)
 
 
-def test_a_landing_verdict_with_gaps_cannot_be_built():
-    with pytest.raises(tv.Contradiction, match="1 thing"):
-        tv.Verdict("MERGE", "land", 0.9, "fine.", gaps=["the token is logged"])
-    with pytest.raises(tv.Contradiction):
-        dataclasses.replace(tv.Verdict("REWORK", "finish", 0.9, "no test.", gaps=["add a test"]), next="land")
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        tv.Verdict("MERGE", "land", 0.9, "fine.").gaps = ["the token is logged"]
+def test_no_gap_can_be_added_to_a_verdict_that_was_built():
     given = []
-    built = tv.Verdict("MERGE", "land", 0.9, "fine.", gaps=given)
+    built = tv.Verdict("REWORK", "finish", 0.9, "no test.", gaps=given)
     given.append("the token is logged")
-    assert built.gaps == (), "a list changed afterwards does not reach a verdict that was built"
+    assert built.gaps == ()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        built.gaps = ["the token is logged"]
+
+
+def test_without_node_no_model_is_asked(cfg, fake_jury, fake_jev, monkeypatch):
+    fake_jury.set(chain=["codex"], peers={"codex": opinion("MERGE: fine.")})
+    monkeypatch.setenv("CMEM_PUSH_NODE", "/nowhere/node")
+    with pytest.raises(decision.DecisionError, match="Node was not found") as stopped:
+        judge(cfg)
+    assert stopped.value.exit_code == 3 and fake_jury.calls("ask_peer") == [] and fake_jev.calls() == []
+
+
+def test_node_starts_once_for_a_pull_request_however_many_reviewers_look(cfg, fake_jury, fake_jev, monkeypatch, tmp_path):
+    log, node = tmp_path / "starts", tmp_path / "node"
+    node.write_text(f'#!/bin/sh\necho start >> "{log}"\nexec "{shutil.which("node")}" "$@"\n')
+    node.chmod(0o755)
+    monkeypatch.setenv("CMEM_PUSH_NODE", str(node))
+    judge(cfg, facts(protected=["a rule"]))
+    assert not log.exists(), "a rule needs no decision"
+    fake_jury.set(chain=["a", "b", "c"], peers={name: opinion("MERGE: fine.") for name in "abc"})
+    fake_jev.set(answers=choice("HOLD"))
+    found, _ = judge(cfg, peers=["a", "b", "c"])
+    assert len(found.opinions) == 3 and log.read_text().splitlines() == ["start"]
 
 
 @pytest.mark.parametrize("finding", ["[blocking] the token is logged", "the token is logged"],
@@ -188,6 +206,19 @@ def test_a_minor_finding_does_not_hold_back_a_landing_verdict_and_is_not_lost(cf
     found, run = judge(cfg)
     assert (found.name, found.next, found.gaps) == ("MERGE", "land", ())
     assert any("#7" in note and "a typo in a comment" in note for note in run.notes)
+
+
+def test_what_an_opinion_came_to_is_kept_and_noted_once_when_others_do_not_settle_it(cfg, fake_jury, fake_jev):
+    """One opinion with a gap and a minor finding, then a reviewer that names no verdict, then one that is down."""
+    fake_jury.set(chain=["a", "b", "c"], peers={"a": opinion("MERGE: fine.", ["[blocking] the token is logged", "[minor] a typo"]),
+                                                "b": opinion("no idea")})
+    fake_jev.set(answers=choice("MERGE"))
+    told, but = "a said MERGE and JEV said MERGE", "MERGE lands it, with 1 thing that must change first"
+    found, run = judge(cfg, peers=["a", "b", "c"])
+    assert found.reason == f"{told} ({but}); no other reviewer answered" and not found.settled
+    assert (found.opinions[0]["but"], found.opinions[0]["sure"]) == (but, True)
+    assert [note for note in run.notes if "typo" in note] == ["#7: a said MERGE with minor findings: a typo"]
+    assert judge(cfg, peers=["a", "b"])[0].reason == f"{told} ({but}); no other reviewer to ask"
 
 
 def test_nobody_answering_the_first_round_is_blocked_not_a_verdict(cfg, fake_jury, fake_jev):

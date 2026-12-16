@@ -5,10 +5,9 @@
     found.name, found.next, found.confidence, found.settled, found.reason, found.gaps, found.overlaps
 
 A reviewer reads the facts, the repo rules and the diff and names one verdict from triage.verdicts.
-JEV then answers one choice over the same verdicts from the facts and that evidence. JEV agreeing
-with confidence at or above review.threshold settles it. Otherwise the next reviewer looks, up to
-review.max_rounds. Still unsettled: no verdict, and both opinions are kept for the record.
-A Verdict that says land and lists gaps cannot be built, so a reviewer that says both settles nothing.
+JEV then answers one choice over the same verdicts from the facts and that evidence. Whether that settles
+it, the next reviewer is asked or it ends without a verdict is decided in decide/triage.mts, where a
+verdict that lands the PR has no field for a gap. This module asks the reviewers and JEV.
 
 The jury takes a review in one shape (verdict, summary, findings), so the triage verdict travels in
 it: the summary starts with the verdict name and a colon, and the findings are the gap list.
@@ -16,7 +15,7 @@ it: the summary starts with the verdict name and a colon, and the findings are t
 import re
 from dataclasses import dataclass, field
 
-from . import gitio, jev, reviewing, secrets
+from . import decision, gitio, jev, reviewing, secrets
 
 DIFF_CHARS = 40_000  # of the diff shown to a reviewer; the facts carry the full size
 BODY_CHARS = 4_000
@@ -41,10 +40,6 @@ _OVERLAPS = re.compile(r"overlaps\s+#(\d+)", re.I)
 _NUMBERED = re.compile(r"^\d+\.\s*")
 
 
-class Contradiction(ValueError):
-    """A verdict that says the PR can land and also lists what must change before it can."""
-
-
 class HoldsSecret(Exception):
     """Text meant for a model matches the secret pattern, so none of it may be sent."""
 
@@ -62,9 +57,6 @@ class Verdict:
 
     def __post_init__(self):
         object.__setattr__(self, "gaps", tuple(self.gaps))  # no gap can be added to a verdict that was built
-        if self.next == "land" and self.gaps:
-            count = len(self.gaps)
-            raise Contradiction(f"{self.name} lands it, with {count} thing{'s' if count > 1 else ''} that must change first")
 
     @property
     def settled(self) -> bool:
@@ -130,14 +122,6 @@ def _named(summary, verdicts) -> tuple[str | None, str]:
     return (name, rest.strip()) if name and colon else (None, "")
 
 
-def _disagreement(opinions) -> str:
-    said = []
-    for o in opinions:
-        sure = f"JEV said {o['jev']}" if o["sure"] else f"JEV was unsure ({o['jev']} at {o['confidence']:.2f})"
-        said.append(f"{o['reviewer']} said {o['verdict']} and {sure}" + (f" ({o['but']})" if o.get("but") else ""))
-    return "; ".join(said)
-
-
 def note(verdict: Verdict) -> str:
     """What the ledger keeps with a verdict: the reason, then the numbered gap list resolve works from."""
     return verdict.reason + "".join(["\nGaps:"] + [f"\n{at}. {' '.join(gap.split())}"
@@ -181,51 +165,45 @@ def judge(run, cfg, facts, body, diff, rules, reviewers, author) -> Verdict:
     instructions = INSTRUCTIONS.format(verdicts="\n".join(f"- {name}: {spec['means']}" for name, spec in verdicts.items()))
     criteria = {name: spec["means"] for name, spec in verdicts.items()}
     criteria.setdefault("needs_review", "The facts and the evidence do not settle which verdict fits.")
-    remaining, opinions, out = list(reviewers() if callable(reviewers) else reviewers), [], ""
-    while len(opinions) < cfg["review"]["max_rounds"]:
-        if not remaining:
-            out = "; no other reviewer to ask"
-            break
-        earlier = "".join(f"\n\n## An earlier opinion that did not settle it\n{o['reviewer']} said {o['verdict']}: "
-                          f"{o['reason']} JEV answered {o['jev']}." + "".join(f"\n- {gap}" for gap in o["gaps"])
-                          for o in opinions)
-        try:
-            review = reviewing.ask_review(run, remaining, instructions, content + earlier, author)
-        except reviewing.ReviewBlocked:
-            if not opinions:
-                raise
-            out = "; no other reviewer answered"
-            break
-        remaining = remaining[remaining.index(review.reviewer) + 1:]
-        name, reason = _named(review.summary, verdicts)
-        if name is None:
-            run.notes.append(f"{review.reviewer} named no verdict from the list, so its answer was not used")
-            continue
-        gaps = [finding.text for finding in review.findings]
-        evidence = f"## Facts\n{known}\n\n## Reviewer {review.reviewer} says {name}\n{reason}" + "".join(
-            f"\n{at}. {gap}" for at, gap in enumerate(gaps, 1))
-        asked = jev.must_decide(evidence, {"verdict": {"type": "choice", "criteria": criteria, "instructions": QUESTION}})
-        run.count_jev(asked["cost"])
-        answer = asked["answers"]["verdict"]
-        label = jev.settled(answer, threshold)
-        try:
-            confidence = float(answer.get("confidence"))
-        except (TypeError, ValueError):
-            confidence = 0.0
-        opinions.append({"reviewer": review.reviewer, "model": review.model, "verdict": name, "reason": reason,
-                         "jev": str(answer.get("choice")), "confidence": confidence, "sure": label is not None,
-                         "gaps": gaps})
-        if label != name:
-            continue
-        # Only a finding the reviewer itself labelled [minor] can wait until after the PR lands.
-        small = [finding for finding in review.findings if finding.severity == "minor" and not finding.flagged]
-        if verdicts[name]["next"] == "land" and small:
-            gaps = [finding.text for finding in review.findings if finding not in small]
-            run.notes.append(f"#{facts['number']}: {review.reviewer} said {name} with minor findings: "
-                             + "; ".join(finding.text for finding in small))
-        try:
-            return Verdict(name, verdicts[name]["next"], confidence, reason, gaps=gaps,
-                           overlaps=reason_from(reason)[1], opinions=opinions)
-        except Contradiction as exc:
-            opinions[-1]["but"] = str(exc)
-    return Verdict(None, "block", None, _disagreement(opinions) + out, opinions=opinions)
+    remaining, asked, opinions, left = list(reviewers() if callable(reviewers) else reviewers), [], [], "left"
+    with decision.conversation() as ask:
+        while True:  # the first question has no opinion yet: without Node it stops here, before a model is asked
+            if left == "left" and not remaining:
+                left = "none left"
+            (found,) = ask([decision.about_triage(verdicts, threshold, cfg["review"]["max_rounds"], asked, left)])
+            if opinions:
+                opinion, heard = opinions[-1], found["opinions"][-1]
+                if "jev" not in opinion and heard["minor"]:  # said once, when the opinion is new
+                    run.notes.append(f"#{facts['number']}: {opinion['reviewer']} said {opinion['verdict']} with minor "
+                                     "findings: " + "; ".join(heard["minor"]))
+                opinion.update({key: heard[key] for key in ("jev", "confidence", "sure")},
+                               **({"but": heard["but"]} if heard["but"] else {}))
+            if found["do"] == "settle":
+                return Verdict(**found["verdict"], overlaps=reason_from(found["verdict"]["reason"])[1], opinions=opinions)
+            if found["do"] == "block":
+                return Verdict(None, "block", None, found["reason"], opinions=opinions)
+            earlier = "".join(f"\n\n## An earlier opinion that did not settle it\n{o['reviewer']} said {o['verdict']}: "
+                              f"{o['reason']} JEV answered {o['jev']}." + "".join(f"\n- {gap}" for gap in o["gaps"])
+                              for o in opinions)
+            try:
+                review = reviewing.ask_review(run, remaining, instructions, content + earlier, author)
+            except reviewing.ReviewBlocked:
+                if not opinions:
+                    raise
+                left = "none answered"
+                continue
+            remaining = remaining[remaining.index(review.reviewer) + 1:]
+            name, reason = _named(review.summary, verdicts)
+            if name is None:
+                run.notes.append(f"{review.reviewer} named no verdict from the list, so its answer was not used")
+                continue
+            gaps = [finding.text for finding in review.findings]
+            evidence = f"## Facts\n{known}\n\n## Reviewer {review.reviewer} says {name}\n{reason}" + "".join(
+                f"\n{at}. {gap}" for at, gap in enumerate(gaps, 1))
+            answered = jev.must_decide(evidence, {"verdict": {"type": "choice", "criteria": criteria,
+                                                              "instructions": QUESTION}})
+            run.count_jev(answered["cost"])
+            asked.append({"reviewer": review.reviewer, "verdict": name, "reason": reason, "findings": review.findings,
+                          "answer": answered["answers"]["verdict"]})
+            opinions.append({"reviewer": review.reviewer, "model": review.model, "verdict": name, "reason": reason,
+                             "gaps": gaps})

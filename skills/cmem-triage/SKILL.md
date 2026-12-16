@@ -33,6 +33,6 @@ and never deletes a branch.
 - 1: not used by this command.
 - 2: a wrong flag, a bad `.cmem-push.json`, or a PR number that is not open. Correct it and run
   again.
-- 3: blocked. A reviewer, JEV or GitHub did not answer for at least one PR, or `--apply` ran
+- 3: blocked. A reviewer, JEV, GitHub or Node did not answer for at least one PR, or `--apply` ran
   without write access. The verdicts that were reached are recorded. `cmem-push doctor` shows
   which tool is down. Go on with the PRs that have a verdict and run triage again later.

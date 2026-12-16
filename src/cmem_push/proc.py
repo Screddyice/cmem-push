@@ -81,6 +81,26 @@ def _talk(child, text, reply, out_file, deadline) -> None:
         time.sleep(PAUSE)
 
 
+def _start(cmd, out_file, err_file, stdin, cwd=None, env=None):
+    """The started child, or the Result that says why there is none."""
+    shell = isinstance(cmd, str)
+    try:
+        with _LIVE_LOCK:  # a halt cannot fall between the check and the start
+            if _HALTED.is_set():
+                return Result(130, "", "stopped: the run was interrupted, so this command was not started")
+            child = subprocess.Popen(cmd, cwd=cwd, shell=shell,  # bytes: text mode would rewrite \r\n as \n
+                                     stdin=stdin, stdout=out_file, stderr=err_file, start_new_session=True,
+                                     env={**os.environ, **env} if env else None)
+            _LIVE.add(child)
+            return child
+    except OSError as exc:
+        if cwd is not None and not os.path.isdir(cwd):  # the folder is gone, not the binary
+            return Result(126, "", f"cannot run in {cwd}: no such directory")
+        if not isinstance(exc, FileNotFoundError):  # it is there, but it may not be run: not "missing"
+            return Result(126, "", f"cannot run {cmd if shell else cmd[0]}: {exc.strerror or exc}")
+        return Result(127, "", str(exc), missing=True)
+
+
 def run(cmd, cwd=None, input=None, timeout=None, env=None, reply=None) -> Result:
     """Run cmd: a list of arguments, or a string for the shell. env is merged over the environment.
 
@@ -106,21 +126,9 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None, reply=None) -> Result
             out_file.seek(0), err_file.seek(0)
             return _text(out_file.read()), _text(err_file.read())
 
-        try:
-            with _LIVE_LOCK:  # a halt cannot fall between the check and the start
-                if _HALTED.is_set():
-                    return Result(130, "", "stopped: the run was interrupted, so this command was not started")
-                child = subprocess.Popen(cmd, cwd=cwd, shell=shell,  # bytes: text mode would rewrite \r\n as \n
-                                         stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
-                                         stdout=out_file, stderr=err_file, start_new_session=True,
-                                         env={**os.environ, **env} if env else None)
-                _LIVE.add(child)
-        except OSError as exc:
-            if cwd is not None and not os.path.isdir(cwd):  # the folder is gone, not the binary
-                return Result(126, "", f"cannot run in {cwd}: no such directory")
-            if not isinstance(exc, FileNotFoundError):  # it is there, but it may not be run: not "missing"
-                return Result(126, "", f"cannot run {cmd if shell else cmd[0]}: {exc.strerror or exc}")
-            return Result(127, "", str(exc), missing=True)
+        child = _start(cmd, out_file, err_file, subprocess.DEVNULL if input is None else subprocess.PIPE, cwd, env)
+        if isinstance(child, Result):
+            return child
         deadline = None if timeout is None else time.monotonic() + timeout
         with child:
             try:
@@ -147,3 +155,47 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None, reply=None) -> Result
                     _LIVE.discard(child)
         out, err = said()
     return Result(child.returncode, out, err, missing=shell and child.returncode == 127 and "not found" in err.lower())  # the shell says so
+
+
+class Talk:
+    """One command kept open for a whole with block and asked one line at a time; it answers each with one line.
+
+    It starts at the first ask() and is stopped at the end of the block, however that ends. ask() never raises:
+    the Result holds the answer line, or says why there is none, as run() does. timeout is for one answer."""
+
+    def __init__(self, cmd, timeout):
+        self.cmd, self.timeout, self.child, self.lines = cmd, timeout, None, 0
+
+    def __enter__(self):
+        self.out, self.err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        return self
+
+    def __exit__(self, *_):
+        if self.child:
+            _stop(self.child)
+            self.child.wait()
+            self.child.stdin.close()
+            with _LIVE_LOCK:
+                _LIVE.discard(self.child)
+        self.out.close(), self.err.close()
+
+    def _said(self, file) -> str:
+        return _text(os.pread(file.fileno(), os.fstat(file.fileno()).st_size, 0))  # the child writes at the shared offset
+
+    def ask(self, line: str) -> Result:
+        if self.child is None:
+            child = _start(self.cmd, self.out, self.err, subprocess.PIPE)
+            if isinstance(child, Result):
+                return child
+            self.child = child
+        at, self.lines = self.lines, self.lines + 1
+        try:
+            _talk(self.child, line + "\n", lambda out: None if out.count("\n") > at else "", self.out,
+                  time.monotonic() + self.timeout)
+        except subprocess.TimeoutExpired:
+            _stop(self.child)
+            return Result(124, "", f"{self._said(self.err)}\ntimed out after {self.timeout}s".strip(), timed_out=True)
+        said = self._said(self.out).split("\n")
+        if len(said) > at + 1:
+            return Result(0, said[at], self._said(self.err))
+        return Result(self.child.wait() or 1, "", self._said(self.err))  # it ended without an answer, so not ok

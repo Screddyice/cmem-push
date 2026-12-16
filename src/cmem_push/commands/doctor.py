@@ -26,10 +26,10 @@ def _file(name: str, path, executable: bool = True) -> dict:
 
 
 def _node() -> dict:
-    """stage and promote decide with it; the other commands run without it."""
+    """stage, promote and triage decide with it; the other commands run without it."""
     found = {**_command("node", [decision.node(), "--version"]), "required": False}
     if found["ok"] and not decision.usable(found["detail"]):
-        found.update(ok=False, detail=f"{found['detail']} is too old: stage and promote need {decision.NEEDS}")
+        found.update(ok=False, detail=f"{found['detail']} is too old: stage, promote and triage need {decision.NEEDS}")
     return found
 
 

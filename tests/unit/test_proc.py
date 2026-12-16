@@ -248,3 +248,33 @@ def test_an_error_in_reply_is_the_callers_and_the_command_is_stopped_first(tmp_p
         proc.run(f"echo hello; sleep 1; touch '{late}'", reply=reply, timeout=10)
     time.sleep(1.5)
     assert not late.exists(), "the command outlived the error"
+
+
+def test_a_talk_is_one_process_for_every_question_and_is_stopped_at_the_end():
+    with proc.Talk(py("import os, sys\nfor line in sys.stdin:\n    print(line.strip(), os.getpid(), flush=True)"), 10) as talk:
+        assert talk.child is None, "nothing starts before the first question"
+        said = [talk.ask(word) for word in ("one", "two", "x" * 200_000)]
+        child = talk.child
+    assert [result.out.split()[0] for result in said] == ["one", "two", "x" * 200_000] and all(result.ok for result in said)
+    assert len({result.out.split()[1] for result in said}) == 1
+    assert child.returncode is not None and child not in proc._LIVE
+
+
+def test_a_talk_that_gets_no_answer_says_why_and_is_never_ok():
+    with proc.Talk(["/nonexistent/bin/tool"], 1) as talk:
+        assert talk.ask("a").missing and talk.ask("b").missing
+    with proc.Talk(py("import sys, time\nsys.stderr.write('slow')\nsys.stderr.flush()\ntime.sleep(30)"), 0.5) as talk:
+        hung = talk.ask("a")
+        assert hung.timed_out and not hung.ok and "slow" in hung.err and "timed out" in hung.err
+        assert not talk.ask("b").ok, "it was stopped, so it answers nothing more"
+    with proc.Talk(py("print(input()); raise SystemExit(0)"), 10) as talk:
+        assert talk.ask("a").out == "a"
+        assert not talk.ask("b").ok, "it ended with exit 0, and that is still no answer"
+
+
+def test_a_talk_is_stopped_when_the_block_fails():
+    with pytest.raises(KeyError):
+        with proc.Talk(py("while True: print(input()[::-1], flush=True)"), 10) as talk:
+            assert talk.ask("abc").out == "cba"
+            raise KeyError("the caller's own")
+    assert talk.child.returncode is not None
