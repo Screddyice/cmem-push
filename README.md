@@ -2032,6 +2032,21 @@ SSH agent or a credential helper). When one runs out of time, it and everything 
 stopped. A command is done when it exits: a process it leaves running in the background, such as a
 server started by a deploy script, is not waited for.
 
+### This repo's own settings
+
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Two of its settings are not
+defaults:
+
+- `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
+  hourly workflow sets. It is trusted for CI's own statuses only, never for a review.
+- `review.calibration` is `[[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]]`. It comes from 80 reviewer
+  answers on 42 changes merged into another project, by the rule `policy` uses: of the 40 answers
+  that scored 0.05 or more, 36 were safe to merge (clean, or a minor defect), and the points are
+  capped by the higher cuts that held an unsafe case. The numbers are in the note on pull request
+  #2. With it, a raw score of 0.05 or more is compared as a probability of 0.80 or more and passes
+  the 0.80 mark; a lower one gets another review. A blocking finding that was reproduced still
+  fails the review at any score.
+
 ## JEV decisions
 
 `src/cmem_push/jev.py` is how a command asks JEV a bounded question, such as which reviewer fits a
