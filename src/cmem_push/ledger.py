@@ -46,7 +46,7 @@ def _migrate(conn, folder: Path) -> list[str]:
             found, name = _NAME.match(file.name), file.stem
             if not found:
                 raise LedgerError(f"bad migration file name: {file.name} (want NNNN_name.sql)")
-            version, sql = int(found[1]), file.read_text()
+            version, sql = int(found[1]), file.read_text(encoding="utf-8")
             checksum = hashlib.sha256(sql.encode()).hexdigest()
             was = _applied(conn).get(version)
             if was is not None and was != checksum:

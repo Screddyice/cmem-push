@@ -115,14 +115,23 @@ def _pr(ref) -> str:
     return ref
 
 
+def _branch(name, what) -> str:
+    """A branch name as one gh argument: nothing gh could read as a flag, no spaces or control characters."""
+    name = "" if name is None else str(name)
+    if not name or name.startswith("-") or any(c.isspace() or ord(c) < 32 for c in name):
+        raise GhError(f"refusing {what} {name!r}: not a branch name gh can be given safely")
+    return name
+
+
 def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
     """One PR by number, branch or URL."""
-    return _json(run(["pr", "view", _pr(ref), "--repo", slug, "--json", fields]))
+    return _json(run(["pr", "view", _pr(ref), "--repo", _repo(slug), "--json", fields]))
 
 
 def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
-    args = ["pr", "list", "--repo", slug, "--state", state]
-    args += (["--base", base] if base else []) + (["--head", head] if head else [])
+    args = ["pr", "list", "--repo", _repo(slug), "--state", state]
+    args += ["--base", _branch(base, "the base branch")] if base else []
+    args += ["--head", _branch(head, "the head branch")] if head else []
     found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
     if not isinstance(found, list):
         raise GhError(f"gh gave an unexpected answer for the PR list: {type(found).__name__}, not a list")
@@ -133,15 +142,16 @@ def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[
 
 def pr_create(slug, base, head, title, body, draft=False) -> str:
     """Open a PR and return its URL."""
-    args = ["pr", "create", "--repo", slug, "--base", base, "--head", head, "--title", title, "--body-file", "-"]
+    args = ["pr", "create", "--repo", _repo(slug), "--base", _branch(base, "the base branch"),
+            "--head", _branch(head, "the head branch"), "--title", title, "--body-file", "-"]
     url = run(args + (["--draft"] if draft else []), input=body).strip()
-    if not url.startswith("http"):  # gh exits 0 and prints the URL: nothing printed is not a PR
+    if not url.lower().startswith("http"):  # gh exits 0 and prints the URL: nothing printed is not a PR
         raise GhError("gh printed no URL after opening the PR, so no PR is known to exist")
     return url
 
 
 def pr_edit(slug, number, title=None, body=None) -> None:
-    args = ["pr", "edit", _pr(number), "--repo", slug] + (["--title", title] if title is not None else [])
+    args = ["pr", "edit", _pr(number), "--repo", _repo(slug)] + (["--title", title] if title is not None else [])
     run(args + (["--body-file", "-"] if body is not None else []), input=body)
 
 
@@ -151,15 +161,15 @@ def pr_merge(slug, number, sha, method="squash") -> None:
         raise ValueError(f"merge method must be one of {MERGE_METHODS}")
     if not sha:
         raise ValueError("pr_merge needs the head sha that was checked")
-    run(["pr", "merge", _pr(number), "--repo", slug, f"--{method}", "--match-head-commit", sha])
+    run(["pr", "merge", _pr(number), "--repo", _repo(slug), f"--{method}", "--match-head-commit", sha])
 
 
 def pr_comment(slug, number, body) -> None:
-    run(["pr", "comment", _pr(number), "--repo", slug, "--body-file", "-"], input=body)
+    run(["pr", "comment", _pr(number), "--repo", _repo(slug), "--body-file", "-"], input=body)
 
 
 def pr_comments(slug, number) -> list[dict]:
-    comments = api(f"repos/{_repo(slug)}/issues/{_seg(number, 'the PR number')}/comments", paginate=True) or []
+    comments = api(f"repos/{_repo(slug)}/issues/{_seg(number, 'the PR number')}/comments", paginate=True)
     if not isinstance(comments, list):
         raise GhError(f"gh gave an unexpected answer for the comments: {type(comments).__name__}, not a list")
     with _shape("the comments"):

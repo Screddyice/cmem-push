@@ -287,3 +287,36 @@ def test_every_reader_turns_an_unexpected_shape_into_a_gh_error(fake_gh):
         with pytest.raises(gh.GhError) as caught:
             call()
         assert "unexpected" in str(caught.value)
+
+
+@pytest.mark.parametrize("slug", ["--help", "-Rother/repo", "acme", "acme/widget/extra", "acme/../other", ""])
+def test_every_pr_call_refuses_a_repo_that_is_not_owner_slash_name(fake_gh, slug):
+    calls = (lambda: gh.pr_view(slug, 7), lambda: gh.pr_list(slug), lambda: gh.pr_edit(slug, 7, title="t"),
+             lambda: gh.pr_create(slug, "staging", "feat/x", "t", "b"), lambda: gh.pr_comment(slug, 7, "b"),
+             lambda: gh.pr_merge(slug, 7, "a" * 40))
+    for call in calls:
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("branch", ["--output=x", "-b", "two words", "line\nbreak"])
+def test_a_base_or_head_gh_could_read_as_a_flag_is_refused(fake_gh, branch):
+    for call in (lambda: gh.pr_list(SLUG, base=branch), lambda: gh.pr_list(SLUG, head=branch),
+                 lambda: gh.pr_create(SLUG, branch, "feat/x", "t", "b"),
+                 lambda: gh.pr_create(SLUG, "staging", branch, "t", "b")):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+def test_a_null_comment_list_is_an_error_not_no_comments(fake_gh):
+    fake_gh.rule(r"/comments", "null")
+    with pytest.raises(gh.GhError) as caught:
+        gh.pr_comments(SLUG, 9)
+    assert "unexpected" in str(caught.value)
+
+
+def test_a_pr_url_in_capitals_is_still_a_url(fake_gh):
+    fake_gh.rule(r"^pr create", "HTTPS://github.com/acme/widget/pull/3\n")
+    assert gh.pr_create(SLUG, "staging", "feat/x", "t", "b").endswith("/pull/3")

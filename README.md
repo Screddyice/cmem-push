@@ -176,7 +176,9 @@ should never do by accident:
   as "no PRs" or "no statuses". The same goes for JSON in a shape the call does not expect, and for
   opening a PR that prints no URL.
 - An owner, repo, commit, login or PR number with a slash, dots or a query in it is refused before
-  it reaches a GitHub API path, so a value cannot point a call at another endpoint.
+  it reaches a GitHub API path, so a value cannot point a call at another endpoint. Every PR call
+  also refuses a repo that is not `owner/name` and a base or head branch that `gh` could read as a
+  flag, before `gh` runs.
 - `base` and `production` must be branch names as git defines them. A revision or a refspec
   (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
 - With `--json` a command prints exactly one object, when it ends, even if it gave no answer of its
