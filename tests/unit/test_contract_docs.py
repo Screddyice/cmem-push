@@ -58,14 +58,47 @@ def fenced(text: str, language: str) -> str:
     return "".join(found)
 
 
+def listed(layout: str) -> set[str]:
+    """The modules a layout has entries for, as paths under src/cmem_push. An entry names them in its left
+    column ("jev.py, jury.py   ..."), or that column is a folder or a group ("engines/", "review:") and the
+    modules are whole items of the list beside it. A name inside a description is a mention, not an entry."""
+    entries = []
+    for line in filter(str.strip, layout.splitlines()):
+        if line.startswith("   ") and entries:  # deeper than any entry: the description goes on
+            entries[-1][1] += " " + line.strip()
+        else:
+            entries.append([*re.split(r"\s{2,}", line.strip(), maxsplit=1), ""][:2])
+    names = set()
+    for left, right in entries:
+        folder = left if left.endswith("/") else ""
+        if folder or left.endswith(":"):
+            while right != (right := re.sub(r"\([^()]*\)", "", right)):  # what an item does, in brackets
+                pass
+            left = right
+        names |= {folder + item.strip() for item in left.split(",") if re.fullmatch(r"[\w/]+\.py", item.strip())}
+    return names
+
+
 def test_every_module_is_in_the_contracts_layout():
     """commands/ is named as "one module per subcommand", so its modules are left out."""
     layout = fenced((ROOT / "AGENTS.md").read_text(encoding="utf-8"), "")
     src = ROOT / "src" / "cmem_push"
     modules = [path for path in src.rglob("*.py") if not path.name.startswith("__") and path.parent.name != "commands"]
     assert modules, "no module was found, so this test is checking nothing"
-    missing = sorted(str(path.relative_to(src)) for path in modules if not re.search(rf"\b{path.name}\b", layout))
-    assert not missing, f"name in AGENTS.md's layout: {missing}"
+    missing = sorted({path.relative_to(src).as_posix() for path in modules} - listed(layout))
+    assert not missing, f"give each an entry of its own in AGENTS.md's layout: {missing}"
+
+
+def test_a_module_counts_as_listed_by_an_entry_never_by_a_mention_in_a_description():
+    layout = ("src/cmem_push/\n"
+              "  main.py, side.py  starts the run, then helper.py\n"
+              "                    and later.py, under its own name\n"
+              "  engines/one.py    the first engine\n"
+              "  engines/          two.py (through three.py, or not), four.py, made by five.py\n"
+              "  review:           first.py (one PR,\n"
+              "                    start to finish), second.py\n")
+    assert listed(layout) == {"main.py", "side.py", "engines/one.py", "engines/two.py", "engines/four.py",
+                              "first.py", "second.py"}
 
 
 def test_fenced_keeps_only_the_blocks_of_one_language():

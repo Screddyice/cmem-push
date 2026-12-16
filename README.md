@@ -2510,6 +2510,8 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
 
 To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.
 The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger.
+Any other new module needs its own entry in the layout in `AGENTS.md`. A test checks that, and a mention
+in another module's description does not count.
 
 The ledger schema changes only through a new numbered file in `src/cmem_push/migrations/`. A
 migration that already ran is never edited, and one that holds its own `COMMIT` is refused.
