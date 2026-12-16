@@ -108,9 +108,13 @@ def ask(jury, author, peer, instructions, content):
     answer = {"ok": False, "peer": peer, "model": None, "seconds": 0.0}
     started = time.time()
     try:  # a fault anywhere inside the jury costs this reviewer, not the whole run
-        answer["model"] = _model(jury, peer, author)
-        if peer in _outages(jury):  # an outage list that cannot be read asks nobody
+        if peer in _outages(jury):  # checked first: an outage list that cannot be read asks nobody
+            try:
+                answer["model"] = _model(jury, peer, author)
+            except Exception:
+                pass  # it is out either way, and the caller skips it by name
             return dict(answer, kind="outage", reason="the jury lists it as in an outage")
+        answer["model"] = _model(jury, peer, author)
         note = getattr(jury, "FAILURE", None)
         if isinstance(note, dict):
             note.clear()  # only a reason written by this call counts

@@ -96,6 +96,14 @@ def test_a_reviewer_in_an_outage_is_not_asked(fake_jury):
     assert fake_jury.calls("ask_peer") == []
 
 
+@pytest.mark.parametrize("state", [{"raises": {"model_for": "boom"}}, {"models": {"devin": 7}}])
+def test_an_outage_is_an_outage_even_when_the_model_cannot_be_read(fake_jury, state):
+    fake_jury.set(peers={"devin": APPROVE}, outages={"devin": 4102444800}, **state)
+    code, answer, _ = bridge(ASK)
+    assert code == 0 and answer["ok"] is False and answer["kind"] == "outage" and answer["model"] is None
+    assert fake_jury.calls("ask_peer") == []
+
+
 def test_no_answer_carries_the_jurys_reason(fake_jury):
     fake_jury.set(peers={"devin": {"fail": "usage limit, resets 5pm"}})
     code, answer, _ = bridge(ASK)
