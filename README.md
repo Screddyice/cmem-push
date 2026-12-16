@@ -568,14 +568,24 @@ test it is. Set `commands.proof` to have only the new test run.
 |---|---|---|
 | `confirmed` | The new test fails (by name, when `commands.failures` is set), and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
-| `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+| `unproven` | No test command, no router, a timeout, a setup command that failed, a head whose tests already fail, or a test at an ignored path that cannot be told apart or shown to have run (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
 A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
 test has to fail under a name that is not among the failures without it, twice in a row. Anything less
 is `unproven`, so a blocking finding there is never dropped on a guess. A run that does not finish in
 the time limit is neither a pass nor a failure: the finding is `unproven` and the report says which run
-did not finish. `commands.setup`, when the repo sets it, runs in the work tree first. A link the model
-adds is not followed.
+did not finish. `commands.setup`, when the repo sets it, runs in the work tree before each model is
+asked. A link the model adds is not followed.
+
+The model is told to use a path git does not ignore. A test it leaves at an ignored path is still found:
+the one ignored file it names in its answer, or that has a test's name or folder and the file ending of a
+test on the head, outside `paths.generated`. What the setup command made never counts. With several
+possible tests, or one beside a test git does see, nothing tells which is the test and the finding is
+`unproven`. So is one whose ignored test was in a whole `commands.test` run that passed, because runners
+skip ignored places, and one where the only new file has a test's name or folder but another ending. Caches
+(a folder with a `CACHEDIR.TAG`), binary and empty files do not count. If test runs here leave text files
+such as logs among the tests, list them in `paths.generated`. An ignored file elsewhere that the answer does
+not name is taken for what a run left.
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
