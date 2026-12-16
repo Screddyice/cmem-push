@@ -108,3 +108,66 @@ def hub(sandbox, git_repo, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_GH", str(HUB))
     monkeypatch.setenv("CMEM_PUSH_HUB_STATE", str(path))
     return Hub(path, git_repo)
+
+
+STUB = '''"""Stands in for cmem_push.preflight, which another part of the build owns. Python loads this at
+start-up (it is a sitecustomize on the test's PYTHONPATH), so the real CLI imports this one."""
+import json
+import os
+import subprocess
+import sys
+import types
+
+plan_path = os.environ["CMEM_PUSH_TEST_PREFLIGHT"]
+
+
+def run_preflight(config, from_ref, to_ref, **more):
+    from cmem_push.report import Report
+    with open(plan_path, encoding="utf-8") as fh:
+        plan = json.load(fh)
+    with open(plan_path + ".log", "a", encoding="utf-8") as log:
+        log.write(json.dumps({"from": from_ref, "to": to_ref, "repo": str(config.repo)}) + "\\n")
+    if plan.get("meanwhile"):  # something that happens on the remote while preflight runs
+        subprocess.run(plan["meanwhile"], shell=True, check=True, cwd=str(config.repo))
+    return Report(ok=plan.get("ok", True), blocking=plan.get("blocking", []), warnings=plan.get("warnings", []),
+                  sections=plan.get("sections", {}))
+
+
+with open(plan_path, encoding="utf-8") as fh:
+    missing = json.load(fh).get("missing")
+if missing:
+    sys.modules["cmem_push.preflight"] = None  # importing it now fails, as it does before preflight is built
+else:
+    stub = types.ModuleType("cmem_push.preflight")
+    stub.run_preflight = run_preflight
+    sys.modules["cmem_push.preflight"] = stub
+'''
+
+
+class Preflight:
+    """What the stub preflight answers, and what it was asked."""
+
+    def __init__(self, plan: Path):
+        self.plan = plan
+        self.answer()
+
+    def answer(self, **plan) -> None:
+        """ok, blocking, warnings, sections: the Report. meanwhile: a shell command run in the repo while
+        preflight runs. missing=True: the module cannot be imported."""
+        self.plan.write_text(json.dumps(plan))
+
+    def asked(self) -> list[dict]:
+        log = Path(str(self.plan) + ".log")
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@pytest.fixture
+def preflight(sandbox, monkeypatch):
+    """Puts the stub preflight in front of the real CLI. Use it in every promote test: without it a
+    test would run whatever cmem_push.preflight is in the tree, or fail to import it."""
+    folder = sandbox / "preflight-stub"
+    folder.mkdir()
+    (folder / "sitecustomize.py").write_text(STUB)
+    monkeypatch.setenv("CMEM_PUSH_TEST_PREFLIGHT", str(folder / "plan.json"))
+    monkeypatch.setenv("PYTHONPATH", str(folder))
+    return Preflight(folder / "plan.json")

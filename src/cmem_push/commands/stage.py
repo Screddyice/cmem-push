@@ -233,6 +233,7 @@ def run(args) -> int:
     if args.close_incident is not None:
         return _close(args)
     cfg, dry = args.config, args.dry_run
+    args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
     if not dry:  # stage exists to change the base branch: without the right to, nothing is read either
         modes.require_full(args.slug, config.actor(), "stage")
     trust = staging.Trust(args.slug, cfg.review.trusted_reviewers)
@@ -250,7 +251,8 @@ def run(args) -> int:
     after = staged.finish(args, found, trust) if go else 0
     args.detail.update({key: [pr["number"] for pr in found[key]] for key in ("ready", "landed", "skipped")})
     args.detail["incidents"] = [entry["number"] for entry in still] + ([found["incident"]["number"]] if found["incident"] else [])
-    args.detail.update(staging=found["staging"], red=red)
+    args.detail.update(staging=found["staging"], red=red, nothing_to_do=not (still or red or any(found[key] for key in (
+        "ready", "landed", "retargeted", "restacked", "closed_incidents", "could_not_check", "staging"))))
     cli.emit(args, found, render(found))
     if found["incident"] or after == 1 or ((still or red) and not dry):
         return 1

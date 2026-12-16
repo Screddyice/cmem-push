@@ -1,4 +1,5 @@
 """What stage reads about an open pull request, and the reasons it may not land yet."""
+import os
 import time
 
 from . import gh, records
@@ -9,6 +10,11 @@ HOLD, PARKED = "hold", "parked"
 PR_FIELDS = "number,title,url,isDraft,author,baseRefName,headRefName,headRefOid,mergeable,labels,isCrossRepository"
 GREEN = ("success", "neutral", "skipped")  # check-run conclusions that are not a failure
 ASKS, WAIT = 3, 3.0  # how often an unknown "mergeable" is asked again, and the seconds between two asks
+
+
+def scheduled() -> bool:
+    """Whether the repo's schedule started this run. GitHub says so; anything else was started by someone."""
+    return os.environ.get("GITHUB_EVENT_NAME") == "schedule"
 
 
 class Trust:
@@ -79,6 +85,16 @@ def verdict(statuses, context, trust) -> dict:
     return found
 
 
+def pr_of(slug, sha: str) -> int | None:
+    """The merged pull request this commit came from, or None. GitHub also lists open pull requests whose
+    branch happens to hold the commit; those did not bring it."""
+    found = gh.api(f"repos/{gh._repo(slug)}/commits/{gh._seg(sha, 'the commit')}/pulls")
+    with gh._shape("the pull requests of a commit"):
+        merged = [pr for pr in found if pr["merged_at"]]
+        exact = [pr for pr in merged if pr.get("merge_commit_sha") == sha]
+        return (exact or merged)[0]["number"] if merged else None
+
+
 def look(slug, pr, trust, sleep=time.sleep) -> dict:
     """One open PR (an entry of gh.pr_list with PR_FIELDS) with what stage needs to decide about it.
     A draft is not asked about any further: checks and review stay None."""
@@ -136,11 +152,14 @@ def why_not(facts: dict, base: str) -> list[str]:
         reasons.append(f"conflicts with {base}: left for resolve")
     elif facts["mergeable"] != "MERGEABLE":
         reasons.append(f"GitHub has not said whether it can be merged (asked {ASKS} more times)")
-    found = facts["checks"]
-    if not any(found.values()):
-        reasons.append(f"has no checks on {sha}")
+    return reasons + check_reasons(facts["checks"], sha) + _status_reasons(facts["review"], REVIEW, sha)
+
+
+def check_reasons(found: dict, sha: str) -> list[str]:
+    """Why the checks on a commit are not all green: none at all, failing, still running, or waiting."""
+    reasons = [] if any(found.values()) else [f"has no checks on {sha}"]
     for kind, said in (("failing", "checks failing"), ("running", "checks still running"),
                        ("waiting", "checks waiting for a maintainer's approval")):
         if found[kind]:
             reasons.append(f"{said}: {', '.join(found[kind])}")
-    return reasons + _status_reasons(facts["review"], REVIEW, sha)
+    return reasons

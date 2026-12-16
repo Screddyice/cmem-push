@@ -38,27 +38,26 @@ def red(repo, slug, sha: str):
             break
         began = older
     try:
-        prs = gh.api(f"repos/{gh._repo(slug)}/commits/{began}/pulls")
-        number = prs[0]["number"] if prs else None
-    except (gh.GhError, KeyError, TypeError, IndexError) as failed:
-        if getattr(failed, "missing", False):
+        number = staging.pr_of(slug, began)
+    except gh.GhError as failed:
+        if failed.missing:
             raise
         number = None
     return {"tip": sha, "checks": failing, "commit": began, "pr": number,
             "subject": gitio.git(repo, "log", "-1", "--format=%s", began)}
 
 
-def _run(args, sha: str, todo, landed: str) -> tuple[str, str, list[str]]:
-    """Run the commands in a clean work tree of sha, stopping at the first that fails.
-    Returns (state, description, the names that ran)."""
-    ran = []
+def sequence(args, sha: str, todo) -> tuple[str, str, dict]:
+    """Run the commands in a clean work tree of sha, stopping at the first that fails. Returns the state
+    (success, failure or error), what went wrong, and what each command that ran printed, by its name."""
+    ran = {}
     if not todo:
-        return "success", f"{landed}; no staging deploy, smoke or end-of-run check is set", ran
+        return "success", "", ran
     with trial.worktree(args.repo, sha) as work:
         for name, command in todo:
-            ran.append(name)
             with steps.step(args, name) as step:
                 done = proc.run(command, cwd=work, timeout=trial.TIMEOUT)
+                ran[name] = done.out
                 if trial.could_not(name, done):
                     step.block(trial.could_not(name, done))
                     return "error", f"{name} could not run: {trial.could_not(name, done)}", ran
@@ -66,7 +65,7 @@ def _run(args, sha: str, todo, landed: str) -> tuple[str, str, list[str]]:
                     said = ((done.out + done.err).strip().splitlines() or [f"exit {done.code}"])[-1].strip()
                     step.fail(said)
                     return "failure", f"{name} failed: {said}", ran
-    return "success", f"{landed}; {_listed(ran)} passed", ran
+    return "success", "", ran
 
 
 def finish(args, found: dict, trust) -> int:
@@ -87,7 +86,9 @@ def finish(args, found: dict, trust) -> int:
                 "admin nor a trusted reviewer, so the staging commands ran again. If that account is your CI, list "
                 "it in review.trusted_reviewers.")
         landed = f"{len(found['landed'])} landed" if found["landed"] else "nothing landed"
-        state, description, ran = _run(args, sha, commands(cfg), landed)
+        state, wrong, ran = sequence(args, sha, commands(cfg))
+        description = wrong or (f"{landed}; {_listed(list(ran))} passed" if ran else
+                                f"{landed}; no staging deploy, smoke or end-of-run check is set")
     gh.set_status(slug, sha, staging.STAGING, state, description)
-    found["staging"] = {"sha": sha, "state": state, "description": description, "ran": ran}
+    found["staging"] = {"sha": sha, "state": state, "description": description, "ran": list(ran)}
     return EXIT[state]
