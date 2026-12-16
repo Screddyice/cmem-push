@@ -71,7 +71,8 @@ def run(args) -> int:
         with steps.step(args, "ask and score"):
             stopped = _ask_all(models, eval_run, todo, author, into, results, unscored, args.jobs)
     finally:  # whatever ended the run, what it cost and who was out are kept with it
-        records.finish_eval_run(eval_run, (earlier["jev_cost"] if earlier else 0.0) + models.jev_cost)
+        # A sitting that was killed never closed its run, so that run has no cost on record yet.
+        records.finish_eval_run(eval_run, ((earlier["jev_cost"] or 0.0) if earlier else 0.0) + models.jev_cost)
         args.detail.update(results=len(results), unscored=len(unscored), skipped=models.skipped,
                            timed_out=models.timed_out, notes=models.notes, jev_cost=models.jev_cost,
                            jev_calls=models.jev_calls)

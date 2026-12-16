@@ -1338,7 +1338,8 @@ the reviewers that were skipped last time. A pair that already has a result is n
 when that result is a timeout, because the timeout is part of the measurement. The reviewers are the
 ones the run started with unless `--reviewers` names others. Pass the same `--cases` and `--limit` as
 the first time; a different number of cases, or a selection that leaves out a case the run already has
-a result for, is refused with exit 2. The cost of every sitting is added up on the run.
+a result for, is refused with exit 2. The cost of every sitting is added up on the run; a sitting
+that was killed before it could record its cost counts as none.
 
 `eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet:
 it replays the `triage` command, so it comes after that command.
