@@ -69,8 +69,10 @@ def test_an_answer_without_a_number_leaves_the_finding_open_and_jev_out_of_reach
     repo, old, new = heads
     one, = seed(old, "[blocking] a")
     fake_jev.set(answers={f"f{one}": {"noul": "yes"}})
-    history.earlier(reviewing.Run(), repo, REPO, 7, new, "diff")
+    asked = reviewing.Run()
+    history.earlier(asked, repo, REPO, 7, new, "diff")
     assert outcomes() == {one: ("open", "")}
+    assert asked.jev_calls == 1 and "1 earlier finding stays open" in asked.notes[0]  # it was asked, and says so
     fake_jev.set(mode="silent")
     run = reviewing.Run()
     with pytest.raises(jev.JevError):

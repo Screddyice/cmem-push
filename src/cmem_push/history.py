@@ -39,7 +39,7 @@ def earlier(run, repo, slug, number, sha, diff) -> list[str]:
             answers = _decide(run, text, {f"f{f['id']}": {"type": "noul", "criteria": ADDRESSED,
                                                           "instructions": ASK + f["text"]} for f in batch})
             for finding in batch:
-                sure = jev.probability(answers[f"f{finding['id']}"])
+                sure = jev.probability(answers.get(f"f{finding['id']}"))
                 if sure is not None and sure >= FIXED_AT:
                     records.set_finding_outcome(finding["id"], "fixed", f"addressed by {sha[:12]} (JEV {sure:.2f})")
     lines = []
@@ -56,6 +56,10 @@ def _decide(run, text, questions) -> dict:
     try:
         result = jev.must_decide(text, questions)
     except jev.JevError as exc:  # refused means nothing was sent; any other failure may still have been billed
+        if exc.answered:  # JEV replied, but not with a number for every finding: none of these is called fixed
+            run.count_jev(exc.cost)
+            run.notes.append(f"{len(questions)} earlier finding{' stays' if len(questions) == 1 else 's stay'} open: {exc}")
+            return {}
         run.jev_calls += 0 if exc.refused else 1
         raise
     run.count_jev(result["cost"])
