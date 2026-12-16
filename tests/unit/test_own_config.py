@@ -19,6 +19,10 @@ def test_the_pass_mark_compares_a_measured_probability():
     assert not calibration.passes(marks, 0.03), "a score like a blocked change's gets another review"
 
 
+def test_six_pieces_of_a_big_diff_are_reviewed_at_the_same_time():
+    assert OWN["review"]["lanes"] == 6
+
+
 def test_a_proof_runs_only_the_test_files_it_added():
     assert OWN["commands"]["proof"] == "python3 -m pytest -q {files}"
 

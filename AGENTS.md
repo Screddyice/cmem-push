@@ -497,7 +497,7 @@ branch is not ours to restack. It happens when the diff is over `limits.diff_byt
 reviewer answered on the whole diff: a reviewer that times out is followed by the next one in the
 order, and the diff is cut only when none of them answered (a timeout is not a skip: the model is
 there, the input may be too big). The diff is cut into pieces of at most `limits.piece_bytes`, a
-source file with its tests, and each piece is reviewed and scored on its own, one at a time. When
+source file with its tests, and each piece is reviewed and scored on its own. When
 nobody answers on a piece either, the pieces are cut once more, to half that size. Every piece is sent with
 the full list of changed files and a line on what each one holds, because a reviewer that sees one
 piece otherwise reports as missing what lives in another. That scope note leads what the reviewer
@@ -510,6 +510,15 @@ blocking finding about a file outside
 its piece is asked again once against that file's piece before it counts. The PR's score is its
 lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
 reviewed in pieces and how many.
+
+Up to `review.lanes` pieces are in flight at once (`judging._pieces`, also for `preflight --review`).
+A piece's review, second looks, proofs and score stay in its lane and the parts come back in piece
+order, so the same answers give the same outcome with any number of lanes. A reviewer that gave no
+answer in any lane is asked last by pieces that start after that. No reviewer or no score in one lane
+is still exit 3 with no status: no new piece starts, the lanes in flight finish, and the error of the
+lowest-numbered failed piece is raised. Changes to the shared `jury.Run` hold `jury.BOOKS`; the shared
+`proving.Prover` gives each proof its own work tree. Ctrl-C calls `proc.halt()`, which stops every
+command a lane runs and starts none until the lanes have ended.
 
 `bench` reports reviewer timeouts by diff size, and `policy` recommends the limit: the largest
 size at which reviewers still answered at least nine times in ten.
@@ -945,7 +954,8 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
+             "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
@@ -986,7 +996,8 @@ src/cmem_push/
   pieces.py         units, import order, parts and review pieces
   records.py        the version 2 ledger tables
   steps.py          step timings in args.detail["steps"]; steps may nest, so a total is not their sum
-  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp
+  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp.
+                    about(label) puts what a lane's lines are about in front of them
   modes.py          full or advisory, from the actor's permission
   jev.py, jury.py, jury_bridge.py, reviewing.py   scoring, reviewers, skipped models, the scorer's evidence
   secrets.py        the one secret pattern

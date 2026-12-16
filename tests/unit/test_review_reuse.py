@@ -16,7 +16,8 @@ DIFF = "".join(file_diff(name) for name in NAMES)
 
 @pytest.fixture
 def cfg(git_repo):
-    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}}')
+    (git_repo.path / ".cmem-push.json").write_text(  # one lane: the scores are handed out in piece order
+        '{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}, "review": {"lanes": 1}}')
     return config.load(git_repo.path)
 
 
@@ -82,7 +83,8 @@ def test_two_pieces_with_the_same_change_are_remembered_only_when_both_passed(gi
     hunk = "".join(f"+repeated {'x' * 60}\n" for _ in range(20))
     diff = ("diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n--- a/app.py\n+++ b/app.py\n"
             f"@@ -1,0 +2,20 @@\n{hunk}@@ -90,0 +111,20 @@\n{hunk}")
-    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 2000, "piece_bytes": 1700}}')
+    (git_repo.path / ".cmem-push.json").write_text(
+        '{"limits": {"diff_bytes": 2000, "piece_bytes": 1700}, "review": {"lanes": 1}}')
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
     scores(0.9, 0.4)
     outcome = judging.judge(reviewing.Run(), config.load(git_repo.path), ["codex"],
