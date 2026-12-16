@@ -265,6 +265,16 @@ def test_an_old_failure_the_run_without_the_changed_tests_did_not_name_proves_no
     assert "--no-tests-reason" in found.why and "Set commands.failures" not in found.why, "it is set already"
 
 
+@pytest.mark.parametrize("changed, status, failures", [
+    (WANTS_TWO, "proved", ["tests/test_value.sh"]), (PASSES, "blocked", [])], ids=["new-test-fails", "new-test-passes"])
+def test_beside_a_failure_nothing_explains_only_the_new_test_file_decides(args, git_repo, branch, changed, status, failures):
+    crash = "[ -e tests/test_value.sh ] || { echo crashed; exit 2; }; sh run-tests.sh"
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": changed}, seed=OLD, test=crash,
+                                         failures=NAMED))
+    assert "FAILED tests/test_old.sh" in found.ran.output, "the old failure is there in both cases"
+    assert (found.status, found.failures) == (status, failures), "and it is never credited"
+
+
 @pytest.mark.parametrize("name, status", [
     ("tests/test_value.sh", "proved"), ("./tests/test_value.sh::one", "proved"), ("tests/test_old.sh", "blocked"),
     ("tests/test_old.sh[tests/test_value.sh]", "blocked"), ("tests/test_value.sh.old", "blocked"),
