@@ -60,7 +60,9 @@ PYTHONPATH=src python3 -m cmem_push install --dry-run           # say what would
   the run exits 3.
 - Each channel has its own ledger at `~/.cmem-push/<channel>/ledger.db`. `install` builds it and
   applies the migrations that channel's code ships.
-- A folder already at the channel's path that is not a git checkout is never touched (exit 3). A
+- A folder at the channel's path is updated only when it still is the clone `install` made: it
+  carries the mark `install` left in its `.git` and follows the same origin. Any other folder there,
+  your own clone included, is never touched (exit 3): move it away and run `install` again. A
   source that is not this tool is refused (exit 2) and its clone is removed. The channel's own
   branch has to hold the tool as well: a `staging` branch without it is refused the same way, and
   an update that would take the tool away leaves the checkout where it was.
@@ -98,7 +100,8 @@ cmem-push install --channel staging --uninstall
 ```
 
 `--uninstall` removes the channel's launcher, links and checkout, and only the ones `install` made
-that are still as it left them. Anything changed since is kept and listed. A checkout that holds
+that are still as it left them. Anything changed since is kept and listed, and so is a folder at
+the channel's path that is not the clone `install` made. A checkout that holds
 uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. A
 checkout whose `.git` folder is gone is kept too, because nothing shows what it holds: the run
 exits 3 and still lists what it removed and what it kept. The channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the

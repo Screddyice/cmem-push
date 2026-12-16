@@ -7,13 +7,15 @@ there, so nothing a person made is ever touched.
 import hashlib
 import json
 import os
+import secrets
 import shlex
 import sys
 from pathlib import Path
 
-from . import CmemError, config
+from . import CmemError, config, gitio
 
 FILE = "install.json"
+MARK = "cmem-push-install"  # a file in the .git of a checkout install cloned: the id its entry in FILE holds
 NAMED = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")  # an agent's own variable for a config folder somewhere else
 MORE = "CMEM_PUSH_AGENT_DIRS"  # further config folders, separated like PATH
 BIN = "CMEM_PUSH_BIN"  # the folder the cmem-push launcher goes in (default ~/.local/bin)
@@ -83,7 +85,8 @@ def digest(path: Path) -> str:
 
 class Made:
     """The list of what install created: path -> {"kind", "channel", "target"}. A launcher and a schedule
-    file also have "sha256"; the target of a schedule file is the repo it is for."""
+    file also have "sha256", and a checkout has "mark"; the target of a schedule file is the repo it is for, and
+    of a checkout the origin it was cloned from."""
 
     def __init__(self):
         self.path, self.entries = config.home() / FILE, {}
@@ -100,7 +103,9 @@ class Made:
 
     def ours(self, path: Path) -> bool:
         """True when install made this and it still is what install made: a link that points where it
-        was pointed, a launcher or schedule file with the text that was written, a checkout folder that was cloned."""
+        was pointed, a launcher or schedule file with the text that was written, a checkout that
+        still carries the mark left in its .git and follows the same origin. One recorded without a mark
+        cannot be told from someone's own clone, so it is not ours."""
         entry = self.entries.get(str(path)) or {}
         kind = entry.get("kind")
         if kind == "link":
@@ -109,7 +114,13 @@ class Made:
             return False
         if kind in ("launcher", "schedule"):
             return path.is_file() and digest(path) == entry.get("sha256")
-        return kind == "checkout" and path.is_dir()
+        if kind != "checkout" or not entry.get("mark"):
+            return False
+        try:
+            mark = (path / ".git" / MARK).read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            return False
+        return mark == entry["mark"] and gitio.origin_url(path) == entry.get("target")
 
     def of(self, channel: str, *kinds) -> list[Path]:
         return [Path(path) for path, entry in self.entries.items()
@@ -120,6 +131,12 @@ class Made:
 
     def add(self, path: Path, kind: str, channel: str, target, **more) -> None:
         self.entries[str(path)] = {"kind": kind, "channel": channel, "target": str(target), **more}
+
+    def add_clone(self, checkout: Path, channel: str) -> None:
+        """Record a checkout install has just cloned, with a mark in its .git that no other folder carries."""
+        mark = secrets.token_hex(16)
+        (checkout / ".git" / MARK).write_text(mark + "\n", encoding="utf-8")
+        self.add(checkout, "checkout", channel, gitio.origin_url(checkout), mark=mark)
 
     def drop(self, path: Path) -> None:
         self.entries.pop(str(path), None)
