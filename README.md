@@ -1136,6 +1136,85 @@ raised and none of them names the defect: the change would have been stopped for
 `policy` needs that to tell which defects would have merged. When JEV gives no usable answer the
 result is not stored and the run is blocked (exit 3).
 
+### bench
+
+```sh
+cmem-push bench                # this repo's runs in the last 30 days
+cmem-push bench --since 2w     # a number and h, d or w
+```
+
+`bench` reads the ledger and changes nothing. For each command it prints the runs, how they ended, and
+the median and 90th-percentile seconds. For each step, named `command/step`, it prints how often the
+step ran, how often it failed something, and the seconds it cost per failure it caught.
+
+```text
+acme/widget: 24 runs in the last 30d
+
+commands
+  pr          21 runs  ok 20  failed 1  blocked 0  median 69.0s  p90 77.0s
+steps
+  pr/e2e                  ran 20  failed 0  blocked 0  skipped 0  median 45.0s  caught nothing
+  pr/test                 ran 21  failed 1  blocked 0  skipped 0  median 12.0s  258.0s per failure caught
+
+flags
+  never fires: pr/e2e ran 20 times, failed nothing, median 45.0s
+not enough data: stage: 2 of 20 runs
+```
+
+The review section comes from the `reviews` and `findings` tables and the ledger rows of `review`:
+
+```text
+review (pass mark 0.80)
+  9 PRs reviewed; rounds per PR: median 2, most 5
+  heads to pass: 7 PRs passed, median 1, most 3; 2 not passed
+  later rounds: 6 on 5 heads, 412.0s; raised a first blocking finding 1 time, changed the decision 2 times
+  devin: answered 13, timed out 7 of 20 asks (35%), other errors 0, median 61.0s
+  up to 10,000 bytes: 0 of 11 asks timed out (9 review runs)
+  up to 35,000 bytes: 7 of 12 asks timed out (6 review runs)
+  findings: 14 fixed, 3 dismissed, 2 open
+  cost: JEV $0.0310 in 44 calls; reviewers $0.0000
+```
+
+- A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
+  finding, and its last round scored at or over `review.threshold`. "Heads to pass" counts the commits
+  a PR needed before one passed.
+- "Later rounds" are rounds two and up on one head: how often one raised the head's first blocking
+  finding, and how often the head's result after them differs from its result after round one.
+- A reviewer's timeouts are its review rows whose error says so, or its entries in the `timed_out`
+  list of the review runs, whichever count is larger.
+- Timeouts by diff size need the size in the review run's ledger detail (`diff_bytes`, or `bytes`
+  under `size`). Runs without it are counted on their own line. A run's answers are its review rows.
+  When none is linked to the run, a run that reached a verdict counts one answer, which can only
+  undercount the answers.
+
+The flow section says how long a change takes to move:
+
+```text
+flow
+  opened to staged: 12 PRs, median 4.0h, p90 22.5h
+    PR opening times from GitHub
+  staged to promoted: 9 PRs, median 15.0h, p90 23.0h; 3 staged and not promoted
+  stage: 21 scheduled runs, 20 with nothing to do (95%); 1 run with no trigger recorded
+```
+
+- A PR is staged when the ledger has a `landed` record for it. It is promoted by the first `promote`
+  run after that which ended ok, was not a dry run and did not say it had nothing to promote.
+- The opening time comes from GitHub (`gh pr list`). When GitHub does not answer, or the repo has no
+  GitHub origin, `bench` uses the ledger's first record of the PR and prints why. GitHub is not asked
+  at all when no PR landed in the window.
+- A run says how it was started in its ledger detail: `scheduled` is true for a run a schedule started,
+  and `nothing_to_do` is true when it found no work. Runs without `scheduled` are counted as "no
+  trigger recorded" and are left out of the share.
+
+A flag is raised by rule and carries its numbers. "runs too often" is a command with 20 or more
+scheduled runs of which more than 80 percent had nothing to do. "never fires" is a step with 20 or
+more runs, no failures and a median over 30 seconds. "drop from the order" is a reviewer asked 20 times or more
+that timed out more than 30 percent of the time. "duplicate work" is a round answered more than once
+on one unchanged commit, with the seconds the repeats took. A command or step with fewer than 20 runs is listed under "not
+enough data" with the count it has, and no flag is raised on it. Too little data is never printed as a
+clean result. A step record that cannot be read is counted and named in the output. A ledger that
+cannot be read is exit 3, and a `--since` value that is not a span is exit 2.
+
 ## Records
 
 The ledger keeps what each command needs to know the next time it runs. Migration `0002_records.sql`
