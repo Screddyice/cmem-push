@@ -143,9 +143,15 @@ def _title(title) -> str:
     return title
 
 
+def _fields(fields) -> str:
+    if not isinstance(fields, str) or not re.fullmatch(r"[A-Za-z]+(,[A-Za-z]+)*", fields):
+        raise GhError(f"refusing the field list {fields!r}: want names joined by commas")
+    return fields
+
+
 def pr_view(slug, ref, fields=PR_FIELDS) -> dict:
     """One PR by number, branch or URL."""
-    return _json(run(["pr", "view", _pr(ref), "--repo", _repo(slug), "--json", fields]))
+    return _json(run(["pr", "view", _pr(ref), "--repo", _repo(slug), "--json", _fields(fields)]))
 
 
 def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[dict]:
@@ -154,7 +160,7 @@ def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[
     args = ["pr", "list", "--repo", _repo(slug), "--state", state]
     args += ["--base", _branch(base, "the base branch")] if base is not None else []
     args += ["--head", _branch(head, "the head branch")] if head is not None else []
-    found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
+    found = _json(run(args + ["--json", _fields(fields), "--limit", PR_LIMIT]))
     if not isinstance(found, list):
         raise GhError(f"gh gave an unexpected answer for the PR list: {type(found).__name__}, not a list")
     if len(found) >= PR_LIMIT:
@@ -222,6 +228,10 @@ def check_runs(slug, sha) -> list[dict]:
         raise GhError("gh gave an unexpected answer for check runs: not an object with a check_runs list")
     with _shape("check runs"):
         runs = [run for page in pages for run in page["check_runs"]]
+    counted = pages[0].get("total_count")
+    if isinstance(counted, int) and not isinstance(counted, bool) and len(runs) < counted:
+        raise GhError(f"gh returned {len(runs)} of {counted} check runs, so some may be missing")
+    with _shape("check runs"):
         return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
 
 
@@ -245,7 +255,7 @@ def set_status(slug, sha, context, state, description="") -> None:
 
 
 def permission(slug, login) -> str:
-    """admin, write, read or none."""
+    """One of PERMISSIONS. GitHub's older answer names only admin, write, read and none."""
     found = api(f"repos/{_repo(slug)}/collaborators/{_seg(login, 'the login')}/permission")
     with _shape("the permission"):
         level = found["permission"]

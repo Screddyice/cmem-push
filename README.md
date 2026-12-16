@@ -63,14 +63,17 @@ records.get_baseline("owner/repo", base_sha, "python3 -m pytest -q")["failures"]
 ```
 
 The tables are created the next time a command opens the ledger. An `add_` or `start_` write returns
-the new row's id (`add_findings`: a list of ids). A whole-number column takes a whole number and a
-number column a finite number: `1.5` rounds, `"fast"` seconds and `true` as an id are refused.
+the new row's id (`add_findings`: a list of ids). A whole-number column takes only a whole number
+and a number column only a finite number. Nothing is rounded or converted: `round=1.5`,
+`seconds="fast"`, `run_id=True` and `verified="no"` each raise `LedgerError`.
 When a review's findings are stored, with it or later through `add_findings`, its `blocking` and
 `minor` totals are their count. A review recorded with totals alone keeps the totals it was given.
 A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
 logins: an email address is taken out of notes before they are saved and refused in a name column
-(reviewer, model, routed_by, verdict, diagnoser, solver). A version pin such as `lodash@4.17.21` is
-not an address and stays as written.
+(reviewer, model, routed_by, verdict, diagnoser, solver) and in every other text column, such as the
+repo or an eval case id. A version pin such as `lodash@4.17.21` is not an address and stays as
+written. A baseline's command and test names are kept scrubbed too, so compare a fresh failing name
+through `records.scrub(name)`.
 
 ## Version 2 settings
 

@@ -255,6 +255,35 @@ def test_an_email_address_never_reaches_the_ledger(sandbox):
         ("pins lodash@4.17.21 and actions/checkout@v4, ask [email removed]",)]
 
 
+def test_no_column_of_any_table_takes_an_email_address(sandbox):
+    run, mail = records.start_eval_run("review", 1, ["devin"]), "dev@example.com"
+    for refused in (lambda: records.add_pr_action(f"{mail}/x", 7, "a1", "held"),
+                    lambda: records.add_review(REPO, 7, mail, "devin"),
+                    lambda: records.add_resolution(f"{mail}/x", 7, "a1", "merge"),
+                    lambda: records.add_eval_result(run, "c1", "defect", "devin", category=f"from {mail}"),
+                    lambda: records.add_eval_result(run, mail, "defect", "devin"),
+                    lambda: records.start_eval_run(f"suite of {mail}", 1, ["devin"]),
+                    lambda: records.put_baseline(f"{mail}/x", "a1", "t", [], 1),
+                    lambda: records.put_baseline(REPO, mail, "t", [], 1)):
+        with pytest.raises(LedgerError) as caught:
+            refused()
+        assert "email" in str(caught.value)
+    name = f"tests/t.py::test_login[{mail}]"  # a test id may carry one: it is stored and compared scrubbed
+    records.put_baseline(REPO, "a1", f"pytest -k {mail}", [name, "tests/t.py::test_other"], 1)
+    got = records.get_baseline(REPO, "a1", f"pytest -k {mail}")
+    assert got["failures"] == ["tests/t.py::test_login[[email removed]]", "tests/t.py::test_other"]
+    assert records.scrub(name) == got["failures"][0] and got["command"] == "pytest -k [email removed]"
+    stored = str([raw(f"SELECT * FROM {table}") for table in TABLES])
+    assert "@" not in stored and raw("SELECT count(*) FROM baselines") == [(1,)]
+
+
+@pytest.mark.parametrize("reviewers", [[], None, 7, [""], ["devin", 3], "devin,"])
+def test_an_eval_run_needs_named_reviewers(sandbox, reviewers):
+    with pytest.raises(LedgerError) as caught:
+        records.start_eval_run("review", 1, reviewers)
+    assert "reviewer" in str(caught.value) and records.eval_runs() == []
+
+
 def test_a_ledger_that_cannot_be_read_raises_and_is_never_an_empty_answer(tmp_path):
     broken = tmp_path / "ledger.db"
     broken.write_text("this is not a database, " * 200)
