@@ -3,8 +3,9 @@
 sandbox (autouse)
     Each test gets a temp HOME and CMEM_PUSH_HOME, a global git identity, CMEM_PUSH_GH pointed at
     the fake gh (tests/fakes/gh) with an empty rule list, and CMEM_PUSH_DEVIN pointed at a missing
-    file. Every other CMEM_PUSH_* variable, GITHUB_ACTOR and inherited GIT_* variables are cleared,
-    so no test can reach the real gh, Devin, JEV, jury or your own ledger. Returns the temp HOME.
+    file. Every other CMEM_PUSH_* variable, inherited GIT_* variables, GitHub logins and tokens, and
+    CLAUDE_CONFIG_DIR, CODEX_HOME and XDG_CONFIG_HOME are cleared, so no test can reach the real gh,
+    Devin, JEV, jury, your agent folders or your own ledger. Returns the temp HOME.
 fake_gh
     Controller for the fake gh. fake_gh.rule(match, stdout="", stderr="", code=0, times=None,
     first=False) adds a rule: `match` is a regex searched in the argv joined by spaces, stdout is
@@ -34,13 +35,15 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 SRC = TESTS.parent / "src"
 FAKE_GH = TESTS / "fakes" / "gh"
+# Who is signed in, and settings that point outside HOME: your own agent folders and logins.
+OUTSIDE = {"GITHUB_ACTOR", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"}
 
 
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("home")
     for name in list(os.environ):
-        if name.startswith(("CMEM_PUSH_", "GIT_")) or name == "GITHUB_ACTOR":
+        if name.startswith(("CMEM_PUSH_", "GIT_")) or name in OUTSIDE:
             monkeypatch.delenv(name)
     state = home / "fake-gh.json"
     state.write_text(json.dumps({"rules": []}))

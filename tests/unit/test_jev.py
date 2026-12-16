@@ -187,3 +187,18 @@ def test_a_reply_part_whose_text_is_not_text_is_blocked_not_a_crash(text):
     reply = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": text}]}})
     with pytest.raises(jev.JevError, match="not JSON"):
         jev._result(proc.Result(0, reply, ""))
+
+
+@pytest.mark.parametrize("answer", [{"noul": None}, {"noul": "0.9"}, {"noul": 1.4}, {"unexpected": 1}])
+def test_a_yes_no_answer_without_a_probability_is_no_answer(fake_jev, answer):
+    fake_jev.set(answers={"safe": answer})
+    fake_jev.set(answers={"safe": answer}, cost=0.0003)
+    with pytest.raises(jev.JevError, match="no usable answer.*safe") as stop:
+        jev.must_decide("text", NOUL)
+    assert stop.value.answered and stop.value.cost == 0.0003 and not stop.value.refused  # billed all the same
+    assert jev.decide("text", NOUL) is None
+
+
+def test_settled_refuses_a_choice_that_is_not_the_likeliest_label():
+    assert jev.settled({"choice": "devin", "confidence": 0.95, "probabilities": {"codex": 0.91, "devin": 0.09}}) is None
+    assert jev.settled({"choice": "ghost", "confidence": 0.95, "probabilities": {"codex": 0.91, "devin": 0.09}}) is None
