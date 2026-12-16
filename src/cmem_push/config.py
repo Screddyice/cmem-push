@@ -1,10 +1,12 @@
 """Settings: .cmem-push.json merged over detected defaults, and the environment overrides."""
 import copy
 import json
+import math
 import os
 import re
 import shutil
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 from . import CmemError, gh, gitio
@@ -17,14 +19,51 @@ _BRANCH = re.compile(r"^(?!-)(?!.*(?:\.\.|@\{|//))[^\s~^:?*\[\\]+(?<![./])$")
 DEFAULTS = {
     "base": "",
     "production": "main",
-    "commands": {"lint": "", "test": "", "e2e": ""},
-    "limits": {"diff_bytes": 35000, "files": 50},
+    "commands": {"lint": "", "test": "", "e2e": "", "typecheck": "", "baseline": False, "failures": ""},
+    "limits": {"diff_bytes": 35000, "files": 50, "exclude": [], "piece_bytes": 28000},
     "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
-               "reviewers": {}},  # reviewer name -> what it is good at; empty keeps the review command's own
+               "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
+               "context_files": [], "context_chars": 40000},
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
-                 "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
+                 "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL",
+                 "rehearse": {"setup": "", "open": "", "seed": ""}, "snapshot": "",
+                 "version": {"file": "", "pattern": ""}, "watch": []},
     "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}},
+    "merge": {"method": "merge", "subject": ""},
+    "split": {"pairs": []},
+    "gates": {"readme": True, "patterns": []},
+    "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
+    "gate": {"after_stage": ""},
+    "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
+    "resolve": {"host": "claude", "max_attempts": 2},
+    "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+    "stage": {"retarget": True},
+    "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
+               "max_clean_blocked": 0.25, "max_error_rate": 0.3},
+    "bench": {"escape_days": 7},
 }
+DETECTED = ("lint", "test", "e2e")  # the commands looked for in the repo when the file does not set them
+ENGINES = ("sqlite", "postgres", "app")
+NEXT = ("land", "finish", "close", "hold", "block")  # what a triage verdict leads to
+DEFAULT_VERDICTS = {  # used when the repo names no verdicts of its own; a recipe replaces the whole list
+    "MERGE": {"means": "Correct, tested and ready to land as it is.", "next": "land"},
+    "REWORK": {"means": "Partly right and worth finishing on its own branch.", "next": "finish"},
+    "SUPERSEDED": {"means": "Already on the base branch, or covered by another pull request.", "next": "close"},
+    "DECLINE": {"means": "Not a change this repo should take.", "next": "close"},
+    "HOLD": {"means": "Needs a decision from a person before anything else happens.", "next": "hold"},
+}
+# Lists whose items are objects: key -> (fields every item needs, fields it may leave out and their default).
+ITEMS = {
+    "paths.forbidden": ({"glob": str, "why": str}, {}),
+    "paths.protected": ({"glob": str, "why": str, "owners": list}, {}),
+    "paths.flagged": ({"glob": str, "why": str}, {}),
+    "gates.patterns": ({"name": str, "pattern": str}, {"paths": []}),
+    "split.pairs": ({"source": str, "tests": str}, {}),
+}
+_AT_LEAST_ONE = ("review.max_rounds", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
+                 "resolve.max_attempts", "policy.min_cases", "bench.escape_days")  # zero would switch each off
+_SHARES = ("policy.max_unsafe_pass", "policy.max_clean_blocked", "policy.max_error_rate")
+_WEIGHTS = ("policy.false_alarm_weight", "policy.seconds_weight")
 
 
 class ConfigError(CmemError):
@@ -33,7 +72,8 @@ class ConfigError(CmemError):
 
 
 class Config(dict):
-    """A dict whose keys also read as attributes (cfg.review.threshold). cfg.repo is the repo root."""
+    """A dict whose keys also read as attributes (cfg.review.threshold). cfg.repo is the repo root and
+    cfg.own_verdicts says whether the file names its own triage.verdicts (False: the defaults are in use)."""
 
     def __getattr__(self, name):
         try:
@@ -58,7 +98,7 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
         wanted, got = _kind(default), _kind(value)
         if key in base and got != wanted and not (isinstance(default, float) and got == "a whole number"):
             raise ConfigError(f'{where}: "{prefix}{key}" must be {wanted}')
-        if key in base and isinstance(default, list) and not all(isinstance(i, str) and i.strip() for i in value):
+        if key in base and isinstance(default, list) and f"{prefix}{key}" not in ITEMS and not _names(value):
             raise ConfigError(f'{where}: "{prefix}{key}" must be a list of names')
         if isinstance(value, dict):
             value = _merge(default if key in base else {}, over.get(key, {}), where, f"{prefix}{key}.")
@@ -86,13 +126,105 @@ def load(repo) -> Config:
             raise ConfigError(f'{path}: "{key}" must be a branch name')
     if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
         raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
-    for section, key in (("review", "max_rounds"), ("limits", "diff_bytes"), ("limits", "files")):
-        if cfg[section][key] < 1:  # zero or less would switch the gate off
-            raise ConfigError(f'{path}: "{section}.{key}" must be 1 or more')
+    _check(cfg, root, lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
+    cfg.own_verdicts = bool(cfg["triage"]["verdicts"])
+    _check_triage(cfg["triage"], lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
     cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
-    unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
+    unset = [name for name in DETECTED if name not in data.get("commands", {})]
     cfg["commands"].update(_detect_commands(root, unset))
     return cfg
+
+
+def _names(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value)
+
+
+def _regex(text: str, key: str, bad, empty_ok=False) -> re.Pattern:
+    try:
+        found = re.compile(text)
+    except re.error as exc:
+        raise bad(key, f"is not a regular expression ({exc})") from None
+    if not empty_ok and found.search(""):  # it would match every line there is
+        raise bad(key, "must not match an empty line")
+    return found
+
+
+def _check(cfg: Config, root: Path, bad) -> None:
+    """The rules a type alone cannot say. bad(key, rule) builds the error that names the file and the key."""
+    def value(key):
+        section, name = key.split(".")
+        return cfg[section][name]
+
+    for key in _AT_LEAST_ONE:
+        if value(key) < 1:
+            raise bad(key, "must be 1 or more")
+    for key in _SHARES:
+        if not 0 <= value(key) <= 1:  # also stops NaN and Infinity
+            raise bad(key, "must be between 0 and 1")
+    for key in _WEIGHTS + ("review.context_chars",):
+        if not (math.isfinite(value(key)) and value(key) >= 0):
+            raise bad(key, "must be 0 or more")
+    for key, allowed in (("merge.method", gh.MERGE_METHODS), ("database.engine", ENGINES)):
+        if value(key) not in allowed:
+            raise bad(key, f"must be one of {', '.join(allowed)}")
+    for key, (needed, optional) in ITEMS.items():
+        section, name = key.split(".")
+        cfg[section][name] = [_item(item, f"{key}[{at}]", needed, optional, bad) for at, item in enumerate(value(key))]
+    for at, entry in enumerate(cfg["gates"]["patterns"]):
+        _regex(entry["pattern"], f"gates.patterns[{at}].pattern", bad)
+    commands, database = cfg["commands"], cfg["database"]
+    if commands["failures"]:
+        _regex(commands["failures"], "commands.failures", bad)
+    elif commands["baseline"]:  # nothing could tell which tests failed on the base
+        raise bad("commands.failures", 'must be set when "commands.baseline" is true')
+    if database["engine"] == "app" and not database["rehearse"]["open"].strip():
+        raise bad("database.rehearse.open", 'must be set when "database.engine" is app')
+    version = database["version"]
+    if bool(version["file"]) != bool(version["pattern"]):
+        raise bad("database.version", 'needs both "file" and "pattern"')
+    if version["pattern"] and _regex(version["pattern"], "database.version.pattern", bad, empty_ok=True).groups != 1:
+        raise bad("database.version.pattern", "must have one group, around the number")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", cfg["resolve"]["host"]):  # it becomes a command argument
+        raise bad("resolve.host", "must be a plain name")
+    tag = cfg["promote"]["tag"]
+    if tag:  # empty means no tag; anything else becomes a git argument
+        try:
+            made = datetime(2026, 1, 2, 3, 4, 5).strftime(tag)
+        except ValueError:
+            made = ""
+        if not _is_branch(root, made) or not gitio.run(root, "check-ref-format", f"refs/tags/{made}").ok:
+            raise bad("promote.tag", "must give a tag name git accepts")
+
+
+def _item(item, where: str, needed: dict, optional: dict, bad) -> Config:
+    """One object in a list such as paths.forbidden: every needed field there, a string or a list of names."""
+    if not isinstance(item, dict):
+        raise bad(where, "must be an object")
+    item = Config({**copy.deepcopy(optional), **item})
+    for field, kind in [*needed.items(), *((name, type(default)) for name, default in optional.items())]:
+        if not isinstance(item.get(field), kind):
+            raise bad(f"{where}.{field}", f"must be {_kind(kind())}")
+        if kind is str and not item[field].strip():
+            raise bad(f"{where}.{field}", "must not be empty")
+        if kind is list and not _names(item[field]):
+            raise bad(f"{where}.{field}", "must be a list of names")
+    return item
+
+
+def _check_triage(triage: Config, bad) -> None:
+    """Every verdict says what it means and what comes next. With none named, the five defaults apply."""
+    if not triage["verdicts"]:
+        triage["verdicts"] = Config({name: Config(verdict) for name, verdict in DEFAULT_VERDICTS.items()})
+    for name, verdict in triage["verdicts"].items():
+        key = f"triage.verdicts.{name}"
+        if not isinstance(verdict, dict):
+            raise bad(key, 'must be an object with "means" and "next"')
+        if not isinstance(verdict.get("means"), str) or not verdict["means"].strip():
+            raise bad(f"{key}.means", "must be a string that says what the verdict means")
+        if verdict.get("next") not in NEXT:
+            raise bad(f"{key}.next", f"must be one of {', '.join(NEXT)}")
+    if triage["protected_verdict"] not in triage["verdicts"]:
+        raise bad("triage.protected_verdict", f"must be one of {', '.join(triage['verdicts'])}")
 
 
 def _detect_base(root: Path, production: str) -> str:

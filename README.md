@@ -66,6 +66,52 @@ The tables are created the next time a command opens the ledger. A write returns
 A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
 logins: an email address is taken out of notes before they are saved and refused as a reviewer name.
 
+## Version 2 settings
+
+`.cmem-push.json` takes the settings the version 2 commands read. Every key is optional, and these
+are the defaults:
+
+```json
+{
+  "merge": {"method": "merge", "subject": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": ""},
+  "limits": {"exclude": [], "piece_bytes": 28000},
+  "split": {"pairs": []},
+  "gates": {"readme": true, "patterns": []},
+  "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
+  "gate": {"after_stage": ""},
+  "review": {"context_files": [], "context_chars": 40000},
+  "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
+  "resolve": {"host": "claude", "max_attempts": 2},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "stage": {"retarget": true},
+  "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
+             "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
+  "bench": {"escape_days": 7},
+  "database": {"rehearse": {"setup": "", "open": "", "seed": ""}, "snapshot": "",
+               "version": {"file": "", "pattern": ""}, "watch": []}
+}
+```
+
+A value that cannot work stops the command with exit code 2 and names the key:
+
+- `merge.method` is `merge`, `squash` or `rebase`. `database.engine` is `sqlite`, `postgres` or `app`,
+  and `app` needs `database.rehearse.open`.
+- `paths.generated`, `limits.exclude` and `database.watch` are lists of globs. `paths.forbidden` and
+  `paths.flagged` hold `{"glob", "why"}`, `paths.protected` holds `{"glob", "why", "owners"}`, and
+  `split.pairs` holds `{"source", "tests"}`.
+- `gates.patterns` holds `{"name", "pattern", "paths"}`. `pattern` is a Python regular expression that
+  must not match an empty line. `paths` may be left out, which means every file.
+- `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
+- `triage.verdicts` maps a name to `{"means", "next"}`, with `next` one of `land`, `finish`, `close`,
+  `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
+  and `HOLD`. `triage.protected_verdict` must be one of the names.
+- `database.version` needs both `file` and `pattern`, and the pattern has one group around the number.
+- `promote.tag` must produce a tag name git accepts; `""` means no tag.
+- The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
+
+Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.
+
 ## Schedules
 
 _Not built yet._
