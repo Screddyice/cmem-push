@@ -121,7 +121,8 @@ def _result(done: proc.Result) -> dict:
         if "error" in reply or not isinstance(reply.get("result"), dict):
             raise JevError(f"JEV refused the call: {_short(reply.get('error') or 'no result')}")
         result = reply["result"]
-        said = "".join(part.get("text", "") for part in result.get("content") or [] if isinstance(part, dict))
+        texts = [part.get("text") for part in result.get("content") or [] if isinstance(part, dict)]
+        said = "".join(text for text in texts if isinstance(text, str))
         if result.get("isError"):
             raise JevError(f"JEV answered with an error: {_short(said)}")
         body = result.get("structuredContent")
