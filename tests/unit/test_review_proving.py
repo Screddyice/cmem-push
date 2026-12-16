@@ -71,6 +71,19 @@ def test_a_change_the_model_made_to_an_existing_file_is_undone_before_the_test_r
     assert item.state == "confirmed", "the model's own fix must not make its test pass"
 
 
+@pytest.mark.parametrize("staged", [
+    [["add", "app.txt"]],
+    [["add", "-A"]],
+    [["add", "-A"], ["-c", "user.name=m", "-c", "user.email=m@x", "commit", "-qm", "fix"]],
+])
+def test_a_fix_or_test_the_model_staged_or_committed_is_handled_like_one_it_left_in_the_tree(repo, fake_router, staged):
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING, "app.txt": "delete(id, tenant)\n"}, git=staged)
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed", "a fix in the index or a commit must not make the model's test pass"
+
+
 @pytest.mark.parametrize("setup, why", [
     ("no command", "no test command is set (commands.test), so no test could be run"),
     ("no router", "the model router was not found or cannot be run"),
