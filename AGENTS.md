@@ -140,7 +140,13 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
    `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
 4. Score: one JEV yes/no question, "is this safe to merge into staging?", answered from the PR text,
    check results and all findings so far. The probability of yes is the merge score.
-5. Decide: a confirmed blocking finding fails (see "Nothing waits"). A score of 0.80 or more passes. Under 0.80, run one more
+5. Decide: a confirmed blocking finding fails (see "Nothing waits"). A score of 0.80 or more passes. With
+   `review.calibration` set (`[raw score, probability]` points, raw scores strictly rising, probabilities
+   not falling, all from 0 to 1), the raw score is first turned into the probability of the highest point
+   at or under it (0 under the first point), and that is what is compared; the comment, the status
+   description and the ledger carry both numbers. `calibration.py` is the one place that turns a stored
+   raw score into the compared number, and every reader of a stored score against the threshold (a
+   remembered verdict, a kept piece, `bench`, `policy`) uses it. Unset, nothing changes. Under 0.80, run one more
    adversarial review with the next reviewer (a different model) and score again, up to
    `review.max_rounds` (default 3). Still under 0.80 fails, and the PR is parked ("Nothing waits").
 6. Publish: the `cmem-push/review` status, one PR comment listing reviewers, models, rounds, score
@@ -246,7 +252,8 @@ the repo. `--dry-run` reports without changing anything.
   "commands": {"lint": "", "test": "", "e2e": ""},
   "limits": {"diff_bytes": 35000, "files": 50},
   "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true,
-             "trusted_reviewers": [], "reviewers": {"devin": "<what this reviewer is good at>"}},
+             "trusted_reviewers": [], "reviewers": {"devin": "<what this reviewer is good at>"},
+             "calibration": []},
   "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
   "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}

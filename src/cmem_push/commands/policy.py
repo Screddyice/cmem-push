@@ -23,13 +23,14 @@ def run(args) -> int:
     ranked = sum(entry["status"] == policy.RANKED for entry in detail.values())
     reviewers = {"enough": ranking is not None, "order": ranking.order if ranking else None,
                  "basis": ranking.basis if ranking else None, "ranked": ranked, "needed": 2, "detail": detail}
+    points = settings["review"]["calibration"]
     marks = policymarks.thresholds(settings["policy"], evalstats.latest(records.eval_results(suite="review")),
-                                   settings["review"]["threshold"])
+                                   settings["review"]["threshold"], points)
     sizes = benchreview.by_size(records.reviews(repo), ledger.recent_runs(READ, command="review", repo=repo))
     limit = {**policymarks.size_limit(settings["policy"], sizes["sizes"]),
              "configured": {key: settings["limits"][key] for key in ("diff_bytes", "piece_bytes")}}
     mark = settings["review"]["threshold"]
-    later = policymarks.rounds(settings["policy"], benchreview.round_payoff(records.reviews(repo), mark))
+    later = policymarks.rounds(settings["policy"], benchreview.round_payoff(records.reviews(repo), mark, points))
     solvers = policymarks.solvers(settings["policy"], records.resolutions())
     data = {"repo": repo, "changes": "nothing", "reviewers": reviewers, "threshold": marks, "size_limit": limit,
             "rounds": later, "solvers": solvers}

@@ -457,6 +457,17 @@ It must be a whole number of 1 or more.
 - A blocking finding fails the head whatever the score. A score at or over `review.threshold`
   passes. Under it, the next round asks a different reviewer and shows it what was said so far,
   up to `review.max_rounds`. The outcome is `pass`, `fail` or `unsure`.
+- `review.calibration` (optional) makes the pass mark a measured probability. It is a list of
+  `[raw score, probability]` points, raw scores strictly rising and probabilities not falling, every
+  number from 0 to 1: `[[0.1, 0.4], [0.4, 0.85], [0.9, 0.97]]`. A raw JEV score takes the probability
+  of the highest point at or under it (0 under the first point), and that probability is what is
+  compared with `review.threshold`. The reason, the status description and the comment then say both
+  numbers ("a merge probability of 0.85 (raw score 0.43)"), the ledger's review rows keep the raw
+  score, and the run's entry for the PR adds `probability` and `"compared": "probability"`. A
+  remembered verdict, a piece kept from an earlier head, `bench` and `policy` read a stored raw score
+  through the same points, so none of them can disagree with `review` about whether a review passed.
+  `policy` recommends the points from eval results. Unset (the default), the raw score is compared and
+  nothing is said or stored differently.
 - A finding with no `[blocking]` or `[minor]` label is filed as minor and marked as unlabelled.
 - Nobody answered, or JEV gave no number: exit 3. Neither is ever a pass.
 
@@ -1927,7 +1938,8 @@ A config file that cannot be read, is not valid JSON, or gives a key the wrong t
 (`"threshold": "high"`, `"hosted": "false"`), stops the command with exit code 2 and names the file
 and the key. `base` and `production` must be branch names. A value that would switch a gate off is
 refused the same way:
-`review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
+`review.threshold` must be above 0 and at most 1, `review.calibration` must be `[raw score,
+probability]` pairs as described under Rounds, and `review.max_rounds`, `limits.diff_bytes` and
 `limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
 empty entries. Keys `cmem-push` does not know are kept as they are, except a name a Python
 dictionary already uses (`items`, `keys`, `get` and the like), which is refused. A config or build

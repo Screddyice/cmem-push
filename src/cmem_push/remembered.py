@@ -8,7 +8,7 @@ An entry is kept the moment the verdict is known, before anything is posted, so 
 post (GitHub down, a token that may not set a status) does not send the same head to a reviewer again.
 Only this tool writes these rows. A machine without them, a fresh CI runner, remembers nothing.
 """
-from . import ledger
+from . import calibration, ledger
 
 RUNS = 200  # review runs looked through, newest first
 
@@ -16,7 +16,8 @@ RUNS = 200  # review runs looked through, newest first
 def keep(args, result) -> dict:
     """Put what is kept of result in the run row. The entry comes back so "posted" can be set later."""
     entry = {"repo": args.slug, "pr": result.number, "sha": result.sha, "outcome": result.outcome,
-             "score": result.score, "reason": result.reason, "diff_hash": result.diff_hash,
+             "score": result.score, **calibration.extra(result.marks, result.score), "reason": result.reason,
+             "diff_hash": result.diff_hash,
              "blocking": any(item.blocks for item in result.items), "parked": result.parked, "posted": False,
              "already": result.already, "split": result.split, "carried_from": result.carried_from,
              "repeat_of": result.repeat_of, "reviewed": bool(result.rounds or result.again), "pieces": result.piece_passes, "records": result.records}

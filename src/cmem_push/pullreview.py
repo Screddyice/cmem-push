@@ -12,7 +12,7 @@ and never sets a status.
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, jury,
+from . import (CmemError, briefing, calibration, carrying, changes, context, gh, gitio, handoff, history, judging, jury,
                lessons, parking, paths, pieces, proving, records, remembered, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
@@ -39,7 +39,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
         try:
             number, sha, base, title = int(pr["number"]), pr["headRefOid"], pr["baseRefName"], str(pr["title"])
             result = verdicts.Result(number, str(pr.get("url") or ""), sha, title, threshold=cfg.review.threshold,
-                                     base=base, mode=opts.mode)
+                                     calibration=calibration.points(cfg.review), base=base, mode=opts.mode)
             state = pr["state"]
         except (KeyError, TypeError, ValueError) as exc:
             raise gh.GhError(f"gh gave an unexpected answer for the pull request: {type(exc).__name__} {exc}") from None
@@ -209,10 +209,11 @@ def _earlier(repo, slug, cfg, run, result, start, mine, labelled) -> tuple:
 
 
 def _stands(mine, cfg) -> bool:
-    """Is this remembered verdict on the head still the answer? A pass must meet today's threshold, and a
-    parked head is only reviewed again here because a person took its label off."""
+    """Is this remembered verdict on the head still the answer? A pass must meet today's pass mark, held
+    against the same number review compares (calibration.py), and a parked head is only reviewed again
+    here because a person took its label off."""
     if mine["outcome"] == "pass":
-        return mine["score"] is not None and mine["score"] >= cfg.review.threshold
+        return calibration.passes(cfg.review, mine["score"])
     return not (mine["parked"] and mine["posted"])
 
 

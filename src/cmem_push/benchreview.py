@@ -4,12 +4,14 @@ Every function takes review rows as records.reviews returns them (each with its 
 where it needs them, the ledger runs of the review command. Nothing here reads or writes.
 
 A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
-finding, and its last answered round scored at or over the threshold. Several rows in one round
+finding, and its last answered round scored at or over the threshold: with review.calibration given,
+the probability calibration.py makes of the raw score, as review compared it. Several rows in one round
 (a PR reviewed in pieces) count as one round with the lowest score.
 """
 import re
 from statistics import median
 
+from . import calibration
 from .benchstats import ENOUGH, flag
 
 TIMEOUT_SHARE = 0.30  # a reviewer that times out more often than this is flagged
@@ -35,10 +37,11 @@ def _round(rows):
             sum(row["seconds"] for row in answered))
 
 
-def _passed(rounds: list, threshold: float) -> bool:
-    """rounds: the answered rounds of one head, in order."""
+def _passed(rounds: list, threshold: float, points=()) -> bool:
+    """rounds: the answered rounds of one head, in order. points: review.calibration."""
     last = rounds[-1][1] if rounds else None
-    return last is not None and last >= threshold and not any(blocking for blocking, _, _ in rounds)
+    marks = {"threshold": threshold, "calibration": list(points)}
+    return calibration.passes(marks, last) and not any(blocking for blocking, _, _ in rounds)
 
 
 def _answered(by_round: dict) -> list:
@@ -49,20 +52,20 @@ def _spread(values) -> dict:
     return {"median": median(values) if values else None, "max": max(values) if values else None}
 
 
-def prs(rows, threshold: float) -> dict:
+def prs(rows, threshold: float, points=()) -> dict:
     """Rounds per PR, and how many heads a PR took to pass."""
     rounds, heads, passed_at = {}, {}, {}
     for (pr, _sha), by_round in _heads(rows).items():
         rounds[pr] = rounds.get(pr, 0) + len(by_round)
         heads[pr] = heads.get(pr, 0) + 1
-        if pr not in passed_at and _passed(_answered(by_round), threshold):
+        if pr not in passed_at and _passed(_answered(by_round), threshold, points):
             passed_at[pr] = heads[pr]
     return {"prs": len(rounds), "rounds_per_pr": _spread(list(rounds.values())),
             "heads_to_pass": {"passed": len(passed_at), **_spread(list(passed_at.values())),
                               "not_passed": len(rounds) - len(passed_at)}}
 
 
-def later_rounds(rows, threshold: float) -> dict:
+def later_rounds(rows, threshold: float, points=()) -> dict:
     """What rounds two and up did: how often one raised a head's first blocking finding, how often the
     head's decision after them differs from the decision after round one, and the seconds they took."""
     out = {"heads": 0, "rounds": 0, "new_blocking": 0, "changed_decision": 0, "seconds": 0.0}
@@ -74,12 +77,12 @@ def later_rounds(rows, threshold: float) -> dict:
         out["rounds"] += len(rounds) - 1
         out["seconds"] += sum(seconds for _, _, seconds in rounds[1:])
         out["new_blocking"] += not rounds[0][0] and any(blocking for blocking, _, _ in rounds[1:])
-        out["changed_decision"] += _passed(rounds[:1], threshold) != _passed(rounds, threshold)
+        out["changed_decision"] += _passed(rounds[:1], threshold, points) != _passed(rounds, threshold, points)
     out["seconds"] = round(out["seconds"], 3)
     return out
 
 
-def round_payoff(rows, threshold: float) -> dict[int, dict]:
+def round_payoff(rows, threshold: float, points=()) -> dict[int, dict]:
     """Per later round (2, 3, ...): the heads that reached it, how often it raised the head's first
     blocking finding, how often it changed the head's result, the heads where it did either, and its seconds."""
     out = {}
@@ -89,7 +92,7 @@ def round_payoff(rows, threshold: float) -> dict[int, dict]:
             got = out.setdefault(at + 1, {"heads": 0, "new_blocking": 0, "changed_decision": 0, "changed": 0,
                                           "seconds": 0.0})
             new = bool(rounds[at][0]) and not any(blocking for blocking, _, _ in rounds[:at])
-            flipped = _passed(rounds[:at], threshold) != _passed(rounds[:at + 1], threshold)
+            flipped = _passed(rounds[:at], threshold, points) != _passed(rounds[:at + 1], threshold, points)
             got["heads"] += 1
             got["new_blocking"] += new
             got["changed_decision"] += flipped

@@ -9,7 +9,7 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import CmemError, gh, gitio
+from . import CmemError, calibration, gh, gitio
 
 FILE = ".cmem-push.json"
 CHANNELS = ("dev", "staging", "production")
@@ -24,7 +24,8 @@ DEFAULTS = {
     "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
                "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
                "context_files": [], "context_chars": 40000,
-               "max_heads": 4},  # heads of one PR that get a review before the PR is parked
+               "max_heads": 4,  # heads of one PR that get a review before the PR is parked
+               "calibration": []},  # [raw score, probability] points; empty compares the raw score
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                  "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL",
                  "rehearse": {"setup": "", "open": "", "seed": ""}, "snapshot": "",
@@ -63,6 +64,7 @@ ITEMS = {
     "gates.patterns": ({"name": str, "pattern": str}, {"paths": []}),
     "split.pairs": ({"source": str, "tests": str}, {}),
 }
+_FREE_LISTS = ("review.calibration",)  # lists checked on their own in load(), not as names
 _PLAIN_GLOB = ("paths.generated", "paths.forbidden")  # an entry of these may also be a plain glob string
 _AT_LEAST_ONE = ("review.max_rounds", "review.max_heads", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
                  "resolve.max_attempts", "policy.min_cases", "bench.escape_days")  # zero would switch each off
@@ -102,7 +104,8 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
         wanted, got = _kind(default), _kind(value)
         if key in base and got != wanted and not (isinstance(default, float) and got == "a whole number"):
             raise ConfigError(f'{where}: "{prefix}{key}" must be {wanted}')
-        if key in base and isinstance(default, list) and f"{prefix}{key}" not in ITEMS and not _names(value):
+        if key in base and isinstance(default, list) and f"{prefix}{key}" not in ITEMS \
+                and f"{prefix}{key}" not in _FREE_LISTS and not _names(value):
             raise ConfigError(f'{where}: "{prefix}{key}" must be a list of names')
         if isinstance(value, dict):
             value = _merge(default if key in base else {}, over.get(key, {}), where, f"{prefix}{key}.")
@@ -149,6 +152,9 @@ def load(repo) -> Config:
             raise ConfigError(f'{path}: "review.reviewers" maps a reviewer name to a line of text about it')
     if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
         raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
+    wrong = calibration.check(cfg["review"]["calibration"])
+    if wrong:
+        raise ConfigError(f'{path}: "review.calibration" {wrong}')
     _check(cfg, root, lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
     cfg.own_verdicts = bool(cfg["triage"]["verdicts"])
     _check_triage(cfg["triage"], lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))

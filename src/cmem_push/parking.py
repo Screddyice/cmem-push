@@ -12,7 +12,7 @@ or pushing a new commit, puts the pull request back in the queue, and the count 
 """
 import re
 
-from . import gh, records
+from . import calibration, gh, records
 
 _OPEN = re.compile(r"\(open(?:: .*)?\)$", re.S)  # how history.listed ends the line of a finding that is still open
 LABEL = "parked"
@@ -78,7 +78,7 @@ def section(result) -> list[str]:
     rounds = len(result.rounds)
     tried = [f"- Heads reviewed: {', '.join(head[:7] for head in result.heads)}.",
              f"- This head: {rounds} round{'' if rounds == 1 else 's'} ({', '.join(names)})"
-             + (f", lowest score {min(scores):.2f}" if scores else "")
+             + (f", lowest score {calibration.told(result.marks, min(scores))}" if scores else "")
              + f". Proofs: {count['confirmed']} confirmed, {count['disputed']} disputed, {count['unproven']} not made."]
     if result.repeat_of:
         tried = [f"- Nobody was asked again: this same change was reviewed on head {result.repeat_of[:7]}."]
