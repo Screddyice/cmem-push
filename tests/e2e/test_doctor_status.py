@@ -173,3 +173,14 @@ def test_status_is_blocked_when_the_ledger_cannot_be_read(run_cli, git_repo, san
     assert code == 3 and json.loads(out)["ok"] is False
     assert "cannot open the ledger" in json.loads(out)["error"] and "Traceback" not in err
 
+
+
+def test_doctor_says_a_jury_module_it_may_not_read_is_missing(run_cli, fake_gh, sandbox):
+    locked = sandbox / "locked.py"
+    locked.write_text("x = 1\n")
+    locked.chmod(0)
+    if os.access(locked, os.R_OK):
+        pytest.skip("this user can read any file")
+    code, out, _ = run_cli("doctor", "--json", env={"CMEM_PUSH_JURY_MODULE": str(locked)})
+    found = {c["name"]: c for c in json.loads(out)["checks"]}
+    assert not found["jury module"]["ok"]
