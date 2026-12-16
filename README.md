@@ -81,6 +81,25 @@ itself by marking its own files. Your personal attributes file is not read; the 
 `go.sum`, `flake.lock`, `mix.lock`, `pubspec.lock`, `Podfile.lock`, `Package.resolved`,
 `packages.lock.json` and `gradle.lockfile`.
 
+## Splitting a big change
+
+`cmem_push/pieces.py` works out how to split a change that is over the size limit into a stack of
+smaller pull requests. `pr` will use it; `pr` is not built yet.
+
+- `pieces.units(names, pairs)` groups files that must travel together: a source file with its tests
+  by name (`foo.py` with `test_foo.py`, `foo.ts` with `foo.test.ts` or `foo.spec.ts`, `conn.go` with
+  `conn_test.go`, `JSON.java` with `JSONTest.java`) and every file that matches one `split.pairs` entry, which is a list of globs.
+- `pieces.order(units, read_file)` puts a unit after the units it imports from, reading Python and
+  JavaScript or TypeScript imports. Units that import each other are merged into one unit, because
+  they only pass their tests together. On a file it cannot parse, an import that could mean two
+  changed files, or code in a language it does not read (Go, Rust, Java and the like, by file
+  ending), it keeps the order given for those units and says why, so the caller knows the order is
+  a guess. Docs, data, styles and SQL are taken to import nothing. A Python test also waits for
+  each changed `conftest.py` above it. The reading is a heuristic, so `pr` will still run each
+  part's tests before it opens anything.
+- `pieces.pack(units, sizes, limit_bytes, limit_files)` fills parts in order. A unit that is over
+  the limit on its own becomes its own part and is flagged.
+
 ## Configuration
 
 A repo needs no config to start. `cmem-push` reads `.cmem-push.json` from the repo root when it is
