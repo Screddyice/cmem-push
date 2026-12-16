@@ -36,11 +36,10 @@ class _Subparsers:
     """Hands every command a parser that already has the shared flags."""
 
     def __init__(self, real):
-        self.real, self.names = real, set()
+        self.real, self.names = real, {}
 
     def add_parser(self, name, **kwargs):
-        self.names.add(name)
-        parser = self.real.add_parser(name, **kwargs)
+        parser = self.names[name] = self.real.add_parser(name, **kwargs)
         parser.add_argument("--repo", default=".", help="repository path (default: current directory)")
         parser.add_argument("--json", action="store_true", help="one JSON object on stdout, text on stderr")
         return parser
@@ -51,17 +50,22 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = _Subparsers(parser.add_subparsers(dest="command", metavar="command", required=True))
     BROKEN.clear()
     for info in sorted(pkgutil.iter_modules(commands.__path__), key=lambda found: found.name):
+        before = set(subparsers.names)
         try:
             module = importlib.import_module(f"{commands.__name__}.{info.name}")
+            if hasattr(module, "register"):  # a file without register is a helper, not a command
+                module.register(subparsers)
         except Exception as exc:
-            # The command stays in the list and is blocked when asked for, so it can never pass for an
-            # unknown or missing command. The others still run, and doctor reports the broken file.
-            BROKEN[info.name] = f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}"
-            subparsers.add_parser(info.name, help="cannot be loaded: run doctor").set_defaults(func=None)
-            continue
-        if hasattr(module, "register"):
-            module.register(subparsers)
-    parser.command_names = subparsers.names
+            # Failing to import and failing to register are the same thing to the caller. The command
+            # stays in the list and is blocked when asked for, so it can never pass for an unknown or
+            # missing command. The others still run, and doctor reports the broken file.
+            why = f"cannot load the command file {info.name}.py: {type(exc).__name__}: {exc}"
+            for name in (set(subparsers.names) - before) or {info.name}:  # what it had registered so far
+                if name not in subparsers.names:
+                    subparsers.add_parser(name, help="cannot be loaded: run doctor")
+                subparsers.names[name].set_defaults(func=None)
+                BROKEN[name] = why
+    parser.command_names = set(subparsers.names)
     return parser
 
 

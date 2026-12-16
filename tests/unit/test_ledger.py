@@ -172,3 +172,28 @@ def test_a_run_whose_detail_is_damaged_is_a_ledger_error_not_a_crash(tmp_path):
     with pytest.raises(ledger.LedgerError) as caught:
         ledger.recent_runs(db=db)
     assert caught.value.exit_code == 3 and "detail" in str(caught.value)
+
+
+@pytest.mark.parametrize("statement", ["COMMIT;", "commit transaction;", "ROLLBACK;", "END;", "BEGIN;",
+                                       "-- note\n  /* more */ Commit;", "SAVEPOINT s;", "RELEASE s;"])
+def test_a_migration_that_ends_or_starts_a_transaction_is_refused_before_anything_runs(tmp_path, statement):
+    """Each migration runs inside one transaction with its own record. A COMMIT inside it would split that."""
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_split.sql").write_text(f"CREATE TABLE a (x);\n{statement}\nCREATE TABLE b (x);\n")
+    db = tmp_path / "ledger.db"
+    with pytest.raises(ledger.LedgerError) as caught:
+        ledger.migrate(db, folder)
+    assert "transaction" in str(caught.value) and "0001_split" in str(caught.value)
+    import sqlite3
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT name FROM sqlite_master WHERE name IN ('a', 'b')").fetchall() == []
+
+
+def test_a_trigger_body_is_not_mistaken_for_a_transaction(tmp_path):
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    (folder / "0001_trigger.sql").write_text(
+        "CREATE TABLE a (x);\nCREATE TABLE log (x);\n"
+        "CREATE TRIGGER note AFTER INSERT ON a\nBEGIN\n  INSERT INTO log VALUES (new.x);\nEND;\n")
+    assert ledger.migrate(tmp_path / "ledger.db", folder) == ["0001_trigger"]

@@ -320,3 +320,32 @@ def test_a_null_comment_list_is_an_error_not_no_comments(fake_gh):
 def test_a_pr_url_in_capitals_is_still_a_url(fake_gh):
     fake_gh.rule(r"^pr create", "HTTPS://github.com/acme/widget/pull/3\n")
     assert gh.pr_create(SLUG, "staging", "feat/x", "t", "b").endswith("/pull/3")
+
+
+@pytest.mark.parametrize("sha", ["--admin", "-", "main", "abc 123", "HEAD~1"])
+def test_merge_refuses_a_head_that_is_not_a_commit_id(fake_gh, sha):
+    with pytest.raises(gh.GhError):
+        gh.pr_merge(SLUG, 9, sha)
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("title", ["--draft", "-R other/repo", "", "  "])
+def test_a_title_gh_could_read_as_a_flag_is_refused(fake_gh, title):
+    for call in (lambda: gh.pr_create(SLUG, "staging", "feat/x", title, "b"), lambda: gh.pr_edit(SLUG, 9, title=title)):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+def test_list_refuses_a_state_gh_does_not_have(fake_gh):
+    with pytest.raises(gh.GhError):
+        gh.pr_list(SLUG, state="--web")
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("path", ["--method=DELETE", "repos/acme/widget/../../user", "repos/acme/widget pulls",
+                                  "https://example.invalid/x", ""])
+def test_api_refuses_a_path_that_is_not_a_plain_api_path(fake_gh, path):
+    with pytest.raises(gh.GhError):
+        gh.api(path)
+    assert fake_gh.calls() == []
