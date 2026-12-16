@@ -8,7 +8,8 @@ State file (JSON, path in CMEM_PUSH_FAKE_ROUTER_STATE), every key optional:
      "stderr": "text",
      "sleep": 0}          seconds to wait first
 
-Every call is appended to a JSONL log (<state file>.log) as {"argv", "stdin", "cwd"}.
+Every call is appended to a JSONL log (<state file>.log) as {"argv", "stdin", "cwd", "jury"}, where
+jury is the LLMJURY_CROSS_REVIEW the router was started with.
 """
 import json
 import os
@@ -24,7 +25,8 @@ def main() -> int:
     with open(path, encoding="utf-8") as fh:
         state = json.load(fh)
     with open(path + ".log", "a", encoding="utf-8") as log:
-        log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd()}) + "\n")
+        log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd(),
+                              "jury": os.environ.get("LLMJURY_CROSS_REVIEW")}) + "\n")
     time.sleep(state.get("sleep", 0))
     sys.stderr.write(state.get("stderr", ""))
     print(state["stdout"] if "stdout" in state else json.dumps(state.get("entry", {})))

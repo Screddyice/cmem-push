@@ -1,6 +1,8 @@
 """Which pull requests a promotion takes along: two that touch the same file need a combined review, and
 the issues they named are listed once production has them."""
-from cmem_push import ledger
+import json
+
+from cmem_push import ledger, promotion
 from fakes.stage_fakes import hub, preflight  # noqa: F401
 
 from test_promote_gates import promote
@@ -42,6 +44,23 @@ def test_with_no_overlap_the_status_is_not_needed_and_the_report_says_so(run_cli
     assert code == 0 and hub.tip("main") == tip and found["overlap"] == {} and found["prs"] == [1, 2]
     assert "takes #1, #2 to main; no two of them touch the same file, so no combined review is needed" in err
     assert ledger.last("promote")["detail"]["prs"] == [1, 2]
+
+
+def test_a_file_every_pull_request_touches_or_that_is_built_is_no_overlap(run_cli, hub, preflight):
+    """Every PR updates README.md by this tool's own rule, and generated files are rebuilt, so neither says
+    two changes meet."""
+    (hub.repo.path / ".cmem-push.json").write_text(json.dumps({"paths": {"generated": ["dist/"]}}))
+    tip = land(run_cli, hub, (1, {"README.md": "a\n", "dist/app.js": "1\n"}, {}),
+               (2, {"README.md": "a\nb\n", "dist/app.js": "2\n"}, {}))
+    code, found, err = promote(run_cli, hub)
+    assert code == 0 and hub.tip("main") == tip and found["overlap"] == {}, err
+    assert promotion.overlap({1: {"README.md"}, 2: {"README.md"}}, []) == {"README.md": [1, 2]}, "unless set so"
+
+
+def test_overlap_leaves_out_the_ignored_globs_and_nothing_else():
+    changed = {1: {"README.md", "docs/a.md", "src/x.py"}, 2: {"README.md", "docs/a.md", "src/x.py"}, 3: {"src/x.py"}}
+    assert promotion.overlap(changed, ["README.md", "docs/"]) == {"src/x.py": [1, 2, 3]}
+    assert promotion.overlap(changed, [{"glob": "src/*.py"}]) == {"README.md": [1, 2], "docs/a.md": [1, 2]}
 
 
 def test_a_commit_from_no_pull_request_is_named(run_cli, hub, preflight):

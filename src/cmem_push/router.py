@@ -23,6 +23,7 @@ from .jev import has_secret
 NAME = "route-model"
 RUN_SECONDS = 3600  # the router gives each model its own limit; this covers a slow model and a fallback
 _HOST = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+QUIET = {"LLMJURY_CROSS_REVIEW": "off"}  # set for the router and every model it starts
 
 
 class RouterError(CmemError):
@@ -79,7 +80,8 @@ def run(host: str, task: str, cwd, read_only: bool = False, escalate: bool = Fal
     cmd = [binary(), "run", "--host", host, "--cwd", str(cwd)]
     cmd += ["--read-only"] if read_only else []
     cmd += ["--escalate"] if escalate else []
-    done = proc.run(cmd, cwd=str(cwd), input=task, timeout=timeout)
+    # With the LLM Jury's own Stop hook on, every answer from a model the router starts sets off a review.
+    done = proc.run(cmd, cwd=str(cwd), input=task, timeout=timeout, env=QUIET)
     if done.timed_out:
         raise RouterError(f"the model router did not finish in {timeout}s")
     if done.missing or done.code == 126:

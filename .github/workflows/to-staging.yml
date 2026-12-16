@@ -33,6 +33,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Restore the ledger
+        id: ledger
+        uses: actions/cache/restore@v4
+        continue-on-error: true  # a cache that cannot be read never stops the run; the next step says so
+        with:
+          path: ${{ runner.temp }}/cmem-push
+          key: cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cmem-push-ledger-
+      - name: Say when the ledger started empty
+        if: steps.ledger.outputs.cache-matched-key == ''
+        run: |
+          note="the ledger started empty: no earlier run's ledger was restored, so this run cannot see an earlier failed deploy or an incident it has no status for"
+          echo "::warning title=cmem-push ledger::$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
       - name: Set a git identity
         run: |
           git config --global user.name "cmem-push"
@@ -43,3 +57,10 @@ jobs:
           PYTHONPATH: src
           CMEM_PUSH_HOME: ${{ runner.temp }}/cmem-push
         run: python -P -m cmem_push stage
+      - name: Save the ledger
+        if: always()  # a failed run is what the next one most needs to know about
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/cmem-push
+          key: cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}

@@ -100,8 +100,18 @@ post a status, so the creator is checked, not just the context name. Known limit
 private repo there is no branch protection, so a collaborator can still push straight to a
 branch. The gates here govern what the pipeline merges, not what people push by hand.
 
+`stage.ci_account` (default `""`: nobody) is the account CI sets statuses as; `init` writes
+`"github-actions[bot]"` when it writes the workflows. A status whose creator login, as GitHub reports
+it, is that account is trusted for `cmem-push/staging`, `cmem-push/preflight` and `cmem-push/size`
+only, and never for `cmem-push/review` or `cmem-push/integration`, whatever else is true of the
+account (`staging.Trust`). That lets the hourly `stage` and the daily `promote` run unattended. The
+trade: anyone who can run a workflow can set those three statuses, no more than a collaborator can do
+by pushing to a branch on a repo without branch protection.
+
 Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
 `outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
+Every row's detail has `scheduled`, set in one place (`cli.py`): true when `CMEM_PUSH_SCHEDULED=1`
+or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ## Commands
 
@@ -178,7 +188,11 @@ and into production in the two-branch model.
 
 A PR is ready when it targets the base branch (or production, see "`stage` in version 2"), is not a draft, has no `hold` label, is mergeable,
 has at least one check and all checks green on its head SHA, and has a successful
-`cmem-push/review` status on that same SHA. `stage` merges every ready PR, runs `deploy.staging`
+`cmem-push/review` status on that same SHA. A draft of ours counts as not a draft: a branch of this
+repo named `<branch>-part-<k>` (k of 2 or more) whose description holds `pr`'s block, which `pr --split`
+left a draft only because the part under it had not landed (`staging.split_draft`). `stage` marks it
+ready for review right before it lands it, bottom of a stack first, and `review --all` reviews it. A
+fork's draft, a draft with `hold`, a part 1 and a draft a person opened stay drafts. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
 and why each skipped PR was skipped. CI runs this hourly.
 
@@ -199,6 +213,15 @@ could fail.
 - Config: settings named in `.env.example` on staging that production does not declare.
 
 Engines: `sqlite` in full; `postgres` through `psql` for the migration set and live drift.
+
+`preflight --review` is the combined review in place of the checks (`integration.py`). It pins the
+staging and production SHAs, reviews the production-to-staging diff once through the code `review`
+uses (`routing.route`, so never the author's model family; `judging.judge`, with each blocking
+finding put to `proving.Prover` before it blocks; the merge score asked into production), and sets
+`cmem-push/integration` on the staging SHA it read and on no other. A diff that matches a secret
+pattern goes to no model and fails. No reviewer or no score is exit 3 and sets no status. It takes
+no `--pr`, `--from` or `--to`; `--no-publish` reviews and sets nothing. It needs models, so CI never
+runs it.
 
 ### `promote`: staging to production
 
@@ -246,6 +269,11 @@ the repo. `--dry-run` reports without changing anything.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 
 Scheduled workflows run from `main`, so both become active once they reach production.
+
+Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions cache first
+(`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with
+`if: always()`. A restore that misses or fails never fails the run; the run warns that the ledger
+started empty.
 
 CI never calls a model. It runs the tests, checks that the eval cases are valid, and runs `stage`
 and `promote`, which only read statuses that a person's machine set.
@@ -457,7 +485,7 @@ is credited, then closes. It never deletes a branch. `land` verdicts are left fo
 
 ### `resolve`: finish a PR on its own branch
 
-`cmem-push resolve --pr N | --all [--push]` works on PRs that cannot land as they are: the branch
+`cmem-push resolve --pr N | --all [--own] [--push]` works on PRs that cannot land as they are: the branch
 conflicts with the base, carries generated files, has a `finish` verdict with a gap list, or
 failed `review` with blocking findings (those findings are the gap list).
 
@@ -488,6 +516,10 @@ failed `review` with blocking findings (those findings are the gap list).
 
 The new head needs CI and a new review like any other commit.
 
+`--all --own` limits the run to branches this tool owns (`staging.owned`): a branch of this repo that
+is not a person's draft; a later part of our own split counts. The hourly run picks its PRs with the
+same rule, one `resolve --pr N --push` each, so each keeps its own time limit.
+
 `cmem-push resolve --instructions [--open-pr]` handles agent instruction files that contradict
 each other or the repo, such as three files naming three test commands. A model lists the
 contradictions, each as two files and two quoted rules. Each claim is then checked without a model
@@ -497,7 +529,8 @@ which side the repo supports. `--open-pr` opens a PR with the fix; anything a ch
 settle is listed and left alone.
 
 The router is `route-model` (`CMEM_PUSH_ROUTER`), called as
-`route-model run --host H --cwd DIR [--read-only] [--escalate]` with the brief on stdin (a
+`route-model run --host H --cwd DIR [--read-only] [--escalate]`, with `LLMJURY_CROSS_REVIEW=off` so
+the jury's own hook does not review every answer, and with the brief on stdin (a
 command-line argument is capped in size and shows in the process list); `resolve.host` sets
 H (default `claude`). The router picks the model, moves to the next one when a provider is out of
 credits, and reports which model served. `resolve` records that in `resolutions`. No router, or
@@ -542,7 +575,8 @@ Combined review. Each PR was reviewed alone, so when two or more staged PRs touc
 `promote` also needs a `cmem-push/integration` status on the staging SHA from a trusted account.
 `preflight --review` sets it on a person's machine: one adversarial review of the production to
 staging diff, scored like any review. With no overlap the status is not needed and the report
-says so.
+says so. A shared file is looked for after leaving out the globs in `promote.overlap_ignore`
+(default `["README.md"]`: every PR updates it, so two that did say nothing) and `paths.generated`.
 
 Issues. A merge into `staging` does not close the issues a PR fixes; the fast-forward to
 production does. After a promotion `promote` lists the issues the promoted PRs named and says
@@ -811,7 +845,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
   "stage": {"retarget": true},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},

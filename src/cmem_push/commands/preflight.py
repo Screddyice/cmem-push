@@ -1,8 +1,13 @@
 """preflight: check staging (or one pull request) against production, write the report and set the
-cmem-push/preflight status. The checks themselves are in cmem_push.preflight."""
+cmem-push/preflight status. The checks themselves are in cmem_push.preflight.
+
+preflight --review is the combined review instead: one adversarial review of production..staging that
+sets cmem-push/integration on the staging commit it read (cmem_push.integration). It needs models, so
+it runs on a person's machine; CI never runs it.
+"""
 from pathlib import Path
 
-from .. import CmemError, cli, config, gh, gitio, modes, preflight, steps
+from .. import CmemError, cli, config, gh, gitio, integration, jury, modes, preflight, steps
 
 CONTEXT = "cmem-push/preflight"
 
@@ -15,6 +20,8 @@ def register(subparsers):
     parser.add_argument("--to", dest="to_ref", metavar="REF", help="what stands in for production, with --from")
     parser.add_argument("--no-publish", action="store_true", help="check and report, set no status")
     parser.add_argument("--out", metavar="FILE", help="also write the report to this file")
+    parser.add_argument("--review", action="store_true", help="the combined review of staging against production "
+                        "instead of the checks; sets cmem-push/integration (needs models)")
     parser.set_defaults(func=run)
 
 
@@ -57,7 +64,49 @@ def _quiet(args, by_hand: bool) -> str:
     return "" if modes.mode(args.slug, actor) == modes.FULL else f"advisory mode ({actor} may not write to {args.slug})"
 
 
+def _combined(args) -> int:
+    """preflight --review. The staging commit is pinned once; the review and the status are about it alone."""
+    cfg = args.config
+    if args.pr or args.from_ref or args.to_ref:
+        raise _usage("--review reviews staging against production: it takes no --pr, --from or --to")
+    if cfg.base == cfg.production:
+        raise _usage(f"this repo lands pull requests straight on {cfg.production}, so there is no staging branch "
+                     "to review together; review each pull request instead")
+    quiet = _quiet(args, False)
+    staged, production = _fetch(args)
+    head, base = gitio.head_sha(args.repo, staged), gitio.head_sha(args.repo, production)
+    args.run = jury.Run()
+    with steps.step(args, "review"):
+        found = integration.review(args, cfg, head, base)
+    said = f"combined review: {found['outcome']}: {found['reason']}"
+    status, failed = "not set: nothing to review" if found["outcome"] == "nothing" else f"not set: {quiet}", None
+    if not quiet and found["outcome"] != "nothing":
+        state = "success" if found["outcome"] == "pass" else "failure"
+        try:
+            with steps.step(args, "status"):
+                gh.set_status(args.slug, head, integration.CONTEXT, state, said)
+            status = state
+        except CmemError as exc:
+            status, failed = f"not set: {exc}", exc
+    args.detail.update({"from": head, "to": base, "review": True, "outcome": found["outcome"], "status": status,
+                        "prs": found["prs"], "jev_cost": args.run.jev_cost, "jev_calls": args.run.jev_calls})
+    footer = f"{integration.CONTEXT}: {status}" + (f" on {head[:12]}" if status in ("success", "failure") else "")
+    shared = "; ".join(f"{path}: {', '.join(f'#{n}' for n in numbers)}" for path, numbers in found["overlap"].items())
+    findings = [f"  [{item['severity']}] {item['text']}"
+                + (f" ({item['state']}: {item['why']})" if item["state"] else "")
+                for one in found["rounds"] for item in one["findings"]]
+    lines = [said, *findings, f"pull requests: {', '.join(f'#{n}' for n in found['prs']) or 'none found'}",
+             f"shared files: {shared}" if shared else "no two of them share a file, so promote does not need this "
+             "status", *(f"note: {note}" for note in found["notes"]), footer]
+    cli.emit(args, {**found, "from": head, "to": base, "status": status}, "\n".join(lines))
+    if failed:
+        raise failed
+    return 0 if found["outcome"] in ("pass", "nothing") else 1
+
+
 def run(args) -> int:
+    if args.review:
+        return _combined(args)
     cfg, by_hand = args.config, bool(args.from_ref or args.to_ref)
     if by_hand and (not (args.from_ref and args.to_ref) or args.pr):
         raise _usage("--from and --to go together, and not with --pr")
