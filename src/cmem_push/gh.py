@@ -12,6 +12,7 @@ from . import CmemError, proc
 PR_FIELDS = ("number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,"
              "mergeable,labels")
 PR_LIMIT = 1000  # pr_list asks for this many and fails when it gets them, so a cut-off list is never used
+PERMISSIONS = ("admin", "maintain", "write", "triage", "read", "none")
 PR_STATES = ("open", "closed", "merged", "all")
 MERGE_METHODS = ("merge", "squash", "rebase")
 STATUS_STATES = ("error", "failure", "pending", "success")
@@ -115,7 +116,7 @@ def default_branch(slug) -> str:
 def _pr(ref) -> str:
     """A PR number, branch or URL as one gh argument. A branch can be named --admin: never pass that on."""
     ref = "" if ref is None else str(ref)
-    if not ref or ref.startswith("-"):
+    if not ref.strip() or ref.startswith("-") or any(c.isspace() or ord(c) < 32 for c in ref):
         raise GhError(f"refusing the PR reference {ref!r}: gh would read it as a flag, or as no PR at all")
     return ref
 
@@ -151,8 +152,8 @@ def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[
     if state not in PR_STATES:
         raise GhError(f"refusing the PR state {state!r}: must be one of {PR_STATES}")
     args = ["pr", "list", "--repo", _repo(slug), "--state", state]
-    args += ["--base", _branch(base, "the base branch")] if base else []
-    args += ["--head", _branch(head, "the head branch")] if head else []
+    args += ["--base", _branch(base, "the base branch")] if base is not None else []
+    args += ["--head", _branch(head, "the head branch")] if head is not None else []
     found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
     if not isinstance(found, list):
         raise GhError(f"gh gave an unexpected answer for the PR list: {type(found).__name__}, not a list")
@@ -241,4 +242,7 @@ def permission(slug, login) -> str:
     """admin, write, read or none."""
     found = api(f"repos/{_repo(slug)}/collaborators/{_seg(login, 'the login')}/permission")
     with _shape("the permission"):
-        return found["permission"]
+        level = found["permission"]
+    if level not in PERMISSIONS:
+        raise GhError(f"gh gave an unexpected answer for the permission: {level!r}")
+    return level

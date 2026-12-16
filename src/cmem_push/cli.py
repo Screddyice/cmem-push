@@ -93,7 +93,12 @@ def _run(args, target: Path) -> int:
         args.sha = gitio.run(args.repo, "rev-parse", "--verify", "-q", "HEAD").out.strip()
         args.slug = gitio.parse_slug(gitio.run(args.repo, "config", "--get", "remote.origin.url").out)
         args.config = config.load(args.repo)
-    return int(args.func(args) or 0)
+    code = args.func(args)
+    if code is None:
+        return 0
+    if isinstance(code, bool) or not isinstance(code, int):  # False would otherwise pass for exit 0
+        raise CmemError(f"the {args.command} command returned {code!r}, not an exit code")
+    return code
 
 
 def main(argv=None) -> int:

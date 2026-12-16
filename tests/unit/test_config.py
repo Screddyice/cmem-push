@@ -1,5 +1,4 @@
 import json
-import json
 import os
 import shutil
 import subprocess
@@ -431,3 +430,10 @@ def test_a_git_failure_while_finding_the_default_branch_is_not_read_as_none(git_
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert "default branch" in str(caught.value)
+
+
+def test_a_command_of_only_spaces_is_not_a_command(git_repo):
+    """It would switch the test gate off without anyone having written "no tests"."""
+    (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": {"test": "   "}}))
+    assert config.load(git_repo.path).commands["test"] == "make test"

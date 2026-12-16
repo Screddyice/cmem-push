@@ -97,7 +97,11 @@ def load(repo) -> Config:
         if not _is_branch(root, cfg["base"]):  # the remote chose this name; it becomes a git argument too
             raise ConfigError(f'{root}: the default branch "{cfg["base"]}" is not a usable branch name; '
                               f'set "base" in {FILE}')
-    unset = [name for name in DEFAULTS["commands"] if name not in data.get("commands", {})]
+    given = data.get("commands", {})
+    for name in cfg["commands"]:
+        cfg["commands"][name] = cfg["commands"][name].strip()
+    # "" written on purpose means "no such command here". Only spaces is a slip: detect, as for a missing key.
+    unset = [name for name in DEFAULTS["commands"] if name not in given or (given[name] and not given[name].strip())]
     cfg["commands"].update(_detect_commands(root, unset))
     return cfg
 

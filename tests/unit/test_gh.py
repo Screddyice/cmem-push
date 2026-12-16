@@ -368,3 +368,25 @@ def test_a_mergeable_state_or_default_branch_that_is_not_text_is_an_error(fake_g
         with pytest.raises(gh.GhError) as caught:
             call()
         assert "unexpected" in str(caught.value)
+
+
+def test_an_empty_base_or_head_is_refused_not_dropped(fake_gh):
+    """Dropping the filter would list every open PR to a caller that meant one branch."""
+    for call in (lambda: gh.pr_list(SLUG, base=""), lambda: gh.pr_list(SLUG, head="")):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("ref", ["7 8", "7\n--admin", " "])
+def test_a_pr_reference_with_whitespace_is_refused(fake_gh, ref):
+    with pytest.raises(gh.GhError):
+        gh.pr_view(SLUG, ref)
+    assert fake_gh.calls() == []
+
+
+@pytest.mark.parametrize("answer", [{"permission": None}, {"permission": 3}, {"permission": "owner-ish"}])
+def test_a_permission_gh_does_not_have_is_an_error(fake_gh, answer):
+    fake_gh.rule(r"/collaborators/", answer)
+    with pytest.raises(gh.GhError):
+        gh.permission(SLUG, "octocat")
