@@ -130,16 +130,17 @@ Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outc
    `{verdict, summary, findings}`. Findings start with `[blocking]` or `[minor]`.
 4. Score: one JEV yes/no question, "is this safe to merge into staging?", answered from the PR text,
    check results and all findings so far. The probability of yes is the merge score.
-5. Decide: a blocking finding fails. A score of 0.80 or more passes. Under 0.80, run one more
+5. Decide: a confirmed blocking finding fails (see "Nothing waits"). A score of 0.80 or more passes. Under 0.80, run one more
    adversarial review with the next reviewer (a different model) and score again, up to
-   `review.max_rounds` (default 3). Still under 0.80 fails and is recorded; it asks nobody.
+   `review.max_rounds` (default 3). Still under 0.80 fails, and the PR is parked ("Nothing waits").
 6. Publish: the `cmem-push/review` status, one PR comment listing reviewers, models, rounds, score
    and findings, and, when `review.hosted` is true, a `/devin review` comment for Devin's hosted
    review.
 
 The score is computed once per round, on that round's new evidence. It is never rerun on unchanged
-evidence to fish for a pass. A blocking finding is fixed with a new commit, and a new commit needs
-a new review because the status is tied to the head SHA.
+evidence to fish for a pass. A blocking finding is fixed with a new commit. The status is tied to
+the head SHA, so a new commit needs a new status: from a new review, or from a pass carried over
+because the PR's own changes are the same ("Nothing waits").
 
 Jury bridge rules. `jury_bridge.py` uses only four names from the jury module: `ask_peer`, `chain`,
 `model_for` and `outages`. It checks they exist when it starts and exits 3 if one is missing, so a
@@ -588,9 +589,49 @@ the same way. A rate-limit mark never skips, and an availability mark older than
 ignored. The report names each skipped model with the reason. A skipped
 model is never a pass and never a miss, and a run in which every model was skipped is exit 3.
 
-Unsettled. A score still under the threshold after `review.max_rounds` sets a failure status and
-records the PR `blocked` with its open findings. It asks nobody. `resolve` can take the blocking
-findings as a gap list.
+Nothing waits. Review runs on its own: every outcome below has a next step the tool takes, and
+none of them is a question to a person. The first core PR of this repo showed each way a review
+stalls: it was five times the size limit, was reviewed in pieces, and after twelve fix commits four
+of six pieces had still not passed.
+
+- Too big. A PR over the limit on a branch this tool may restack is split by `pr --split` into a
+  stack and the parts are reviewed, not the pieces. Pieces are only for a contributor's branch.
+  The hourly run does this for a PR opened by hand, and `pr --check` sets `cmem-push/size` in CI.
+- A blocking finding is checked before it blocks. A different model is asked for a test that fails
+  because of it. The test runs in the clean worktree with the repo's own test command and a time
+  limit. It fails: the finding is `confirmed` and the test is kept. It passes: the same model must
+  say, quoting the test, whether the test exercises the claim; if it does, the finding is
+  `disputed`. A finding no test can show (docs, config, design) is put to the different model with
+  the lines it names: it confirms it, or disputes it with evidence it can quote. No answer leaves the
+  finding blocking. A disputed finding is listed with its evidence, shown to the scorer as disproven
+  with the reviewer's own summary left out, and does not block; the score still can. Wherever this
+  contract says a blocking finding blocks, it means one that is not disputed. About half the
+  blocking labels on the core PR were wrong. In the ledger a confirmed finding stays `open` with its
+  test's path in `note`; a disputed one is `dismissed` with a note that starts `disputed:`.
+- A confirmed finding is fixed. On our own branch `resolve` takes the confirmed findings with
+  their failing tests as its gap list, fixes, runs the gates and pushes. On a contributor's branch
+  the findings and tests are posted and `resolve` works on our own branch that carries their
+  commits.
+- Only what changed is reviewed again. A pass belongs to the lines the PR adds and removes, with
+  their file names (a hash of those lines, so moved line numbers and context do not count). When a
+  new head has the same hash, `review` posts a new success status on that head naming the head the
+  review ran on; `stage` reads only the status on the head, as before. A pass is carried only from a
+  status whose creator `stage` would trust. Parts above a changed part are restacked and their gates
+  re-run. A blocked head whose hash has not changed is not sent to a reviewer again.
+- One driver per branch. Another bot that pushes to a branch under review sends it back to the
+  start, so its reviews are used ("Already raised") and its pushes and merges are turned off. Our own
+  PRs stay drafts until `stage` is about to land them.
+- Nobody answered. The next reviewer is asked, then the diff is cut smaller, then the PR is left
+  for the next hourly run, which reviews every open PR that has no status on its head. Exit 3 for
+  this run; no status is set.
+- Unsure. A score under the threshold with nothing confirmed gets another round from a different
+  model, up to `review.max_rounds`.
+- Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
+  `review.max_rounds` without a pass, the PR is parked: a failure status, the label `parked`, one
+  comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
+  the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
+  Removing the label puts it back in the queue: `review` treats a parked head whose label is gone as
+  having no status. A new commit does the same.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff
@@ -747,7 +788,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
