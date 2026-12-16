@@ -113,3 +113,16 @@ def test_a_timeout_keeps_what_the_command_had_already_said():
 def test_a_shell_command_that_ran_and_exited_127_is_not_a_missing_binary():
     result = proc.run("exit 127")
     assert result.code == 127 and not result.missing
+
+
+def test_line_ends_come_back_as_the_command_wrote_them():
+    """A diff of a file with Windows line ends must still say so, or a gate reads lines that are not there."""
+    result = proc.run(py("import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\rthree\\n'); "
+                         "sys.stderr.buffer.write(b'warn\\r\\n')"))
+    assert result.out == "one\r\ntwo\rthree\n"
+    assert result.err == "warn\r\n"
+
+
+def test_input_is_sent_as_utf8_and_not_rewritten():
+    result = proc.run(py("import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"), input="grün\r\nzwei\n")
+    assert result.out == "grün\r\nzwei\n"
