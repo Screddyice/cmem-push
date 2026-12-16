@@ -332,3 +332,23 @@ def test_a_command_that_returns_something_other_than_an_exit_code_is_blocked(hel
     answer = json.loads(capsys.readouterr().out)
     assert answer["ok"] is False and "not an exit code" in answer["error"]
     assert ledger.last("hello")["outcome"] == "blocked"
+
+
+@pytest.mark.parametrize("body", [
+    "import sys\nsys.exit(0)\n",
+    "import sys\ndef register(subparsers):\n    sys.exit(0)\n",
+])
+def test_a_command_file_that_exits_while_loading_cannot_end_the_run_as_a_success(tmp_path, monkeypatch, hello,
+                                                                              git_repo, capsys, body):
+    """exit(0) at import would otherwise end every cmem-push command with exit 0 and no ledger row."""
+    extra = tmp_path / "quitter_commands"
+    extra.mkdir()
+    (extra / "quitter.py").write_text(body)
+    monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
+    monkeypatch.delitem(sys.modules, "cmem_push.commands.quitter", raising=False)
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 0
+    assert "quitter.py" in capsys.readouterr().err
+    assert cli.main(["quitter", "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+    assert ledger.last("quitter")["outcome"] == "blocked"

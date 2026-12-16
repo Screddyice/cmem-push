@@ -162,7 +162,8 @@ should never do by accident:
   own (then `command`, `ok` and `exit_code`). If it fails after giving an
   answer, the object is the failure (`ok: false`, the exit code, the error) with the answer under
   `partial`, so a success never sits beside a failing exit code.
-- A command file that cannot be imported stays in the command list and exits 3 when asked for. The
+- A command file that cannot be imported, fails while registering, or calls `exit` while loading
+  stays in the command list and exits 3 when asked for. The
   other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
