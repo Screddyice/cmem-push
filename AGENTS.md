@@ -337,8 +337,11 @@ Baseline. With `commands.baseline` true, the test command's failures on the base
 once per SHA (`baselines` table) and a PR fails only on a test that is not in that list. A new
 failure is run again on its own before it counts. `commands.failures` is the regex that pulls
 failing test names out of the output; baseline on without it is a config error (exit 2). Storing
-a baseline again for the same repo, SHA and command replaces the old one. `commands.typecheck` is
-never detected: it runs only when the repo sets it.
+a baseline again for the same repo, SHA and command replaces the old one. A test command that stops
+at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
+as a whole word) is never cleared: a failure already on the base would hide every test after it, so
+the step fails and says the baseline needs the whole suite to run, naming the flag.
+`commands.typecheck` is never detected: it runs only when the repo sets it.
 
 ### Size limits and splitting
 

@@ -245,6 +245,11 @@ How each part works:
   recorded, because nothing would show which failures were already there. The regular expression has
   to catch every kind of failure your test runner prints: one it misses cannot be told from a pass.
 
+  The baseline needs the whole suite to run. If your test command stops at its first failure
+  (`pytest -x`, `--exitfirst`, `--maxfail=N`, `--bail`, `--fail-fast`, `go test -failfast`), a failure
+  already on the base would hide every test after it, so a failing run is never cleared: the step
+  fails and names the flag. Take the flag out of `commands.test` to use the baseline.
+
 ### review
 
 ```sh

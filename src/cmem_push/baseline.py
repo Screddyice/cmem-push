@@ -10,11 +10,22 @@ of the output: its first group, or the whole match when it has none.
 
 The judge is asked only when the test command fails. A failure that is also on the base does not
 count. A new one is run again on its own before it counts, so a flaky test does not fail a change.
+A command that stops at its first failure (pytest -x, --maxfail, --bail, ...) is never cleared: a failure
+already on the base would hide every test after it.
 """
 import re
 import shlex
 
 from . import CmemError, proof, records
+
+# Flags that stop a test run at its first failure, each as a whole word (an "=value" may follow).
+_FAIL_FAST = re.compile(r"(?<![\w-])(-x|--exitfirst|--maxfail|--bail|--fail-fast|-failfast)(?:=\S*)?(?![\w-])")
+
+
+def failfast(command: str) -> str:
+    """The first flag in command that stops the run at the first failure, or "" when there is none."""
+    hit = _FAIL_FAST.search(command or "")
+    return hit[0] if hit else ""
 
 
 def _named(output: str, pattern: str) -> dict:
@@ -76,9 +87,14 @@ class Judge:
 
     def __init__(self, pattern: str, base, rerun):
         self.pattern, self.base, self.rerun = pattern, base, rerun
-        self.new, self.known, self.passed_again = [], [], []
+        self.new, self.known, self.passed_again, self.failfast = [], [], [], ""
 
     def __call__(self, ran) -> None:
+        self.failfast = failfast(ran.command)
+        if self.failfast:  # the run stopped at its first failure: the tests after it never ran
+            ran.why += (f", and the baseline cannot clear it: {self.failfast} stops the run at the first failure, "
+                        "and the baseline needs the whole suite to run")
+            return
         printed = _named(ran.output, self.pattern)
         failing = list(printed)
         if not failing:
@@ -97,7 +113,7 @@ class Judge:
         ran.outcome, ran.why = "ok", "; ".join(said)
 
     def to_dict(self) -> dict:
-        return {"new": self.new, "known": self.known, "passed_again": self.passed_again}
+        return {"new": self.new, "known": self.known, "passed_again": self.passed_again, "failfast": self.failfast}
 
 
 def rerunner(args, cfg, tree, timeout: float | None = None):
