@@ -142,3 +142,18 @@ def test_a_command_that_leaves_a_child_running_still_returns(tmp_path):
 def test_what_was_printed_before_a_timeout_is_kept_even_with_a_child_left_behind():
     result = proc.run("echo before; sleep 30 & sleep 30", timeout=1)
     assert result.timed_out and result.code == 124 and result.out == "before\n"
+
+
+def test_input_that_cannot_be_encoded_is_sent_with_the_bad_character_replaced():
+    """Text from an API can hold half of a surrogate pair. That is the caller's text, not a reason to crash."""
+    result = proc.run([sys.executable, "-c", "import sys; print(len(sys.stdin.buffer.read()))"], input="a\ud800b")
+    assert result.ok and result.out.strip() == "3"
+
+
+def test_a_tool_that_is_there_but_may_not_be_run_is_not_reported_as_missing(tmp_path):
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\necho hi\n")
+    tool.chmod(0o644)
+    result = proc.run([str(tool)])
+    assert result.code == 126 and not result.missing and not result.ok
+    assert proc.run([str(tmp_path / "no-such-tool")]).missing
