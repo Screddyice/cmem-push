@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -130,7 +131,6 @@ def test_input_is_sent_as_utf8_and_not_rewritten():
 
 def test_a_command_that_leaves_a_child_running_still_returns(tmp_path):
     """A deploy script may start a server and exit. Waiting for the server to close its output would never end."""
-    import threading
     box = {}
     worker = threading.Thread(target=lambda: box.update(result=proc.run("sleep 6 & echo started")), daemon=True)
     worker.start()
@@ -163,3 +163,65 @@ def test_a_tool_that_is_there_but_may_not_be_run_is_not_reported_as_missing(tmp_
 def test_the_sandbox_hides_the_real_agent_folders_and_tokens(name):
     """These point outside the temp HOME, so a test could write into your own agent config or use your login."""
     assert name not in os.environ
+
+
+# A server for reply=: it floods stderr, says hello, then echoes each line it is sent until its input closes.
+ECHO = ("import sys; sys.stderr.write('x' * 1_000_000); print('hello', flush=True)\n"
+        "for line in sys.stdin: print('got', line.strip(), flush=True)\n")
+
+
+def one_question(out):
+    """Ask once the first line is answered, and stop when the question is."""
+    if "got question" in out:
+        return None
+    return "question\n" if out.endswith("got first\n") else ""
+
+
+def test_with_reply_each_text_is_sent_only_after_the_output_it_answers():
+    seen = []
+
+    def reply(out):
+        seen.append(out)
+        return one_question(out)
+
+    result = proc.run(py(ECHO), input="first\n", reply=reply, timeout=10)
+    assert result.ok and result.out == "hello\ngot first\ngot question\n" and len(result.err) == 1_000_000
+    assert "got question" not in "".join(seen[:-1]) and "got question" in seen[-1]
+
+
+@pytest.mark.parametrize("code, size", [
+    ("import time; time.sleep(30)", 1),            # never answers
+    ("import time; time.sleep(30)", 1_000_000),    # never reads, so the text does not fit the pipe
+    ("import sys, time; sys.stderr.write('x' * 1_000_000); sys.stdin.close(); time.sleep(30)", 1),
+])
+def test_with_reply_a_command_that_never_answers_is_stopped_at_the_time_limit(code, size):
+    began = time.monotonic()
+    result = proc.run(py(code), input="a" * size, reply=lambda out: "", timeout=0.5)
+    assert result.timed_out and result.code == 124 and time.monotonic() - began < 5
+
+
+def test_with_reply_a_command_that_ends_early_is_not_waited_for():
+    result = proc.run(py("print('bye'); raise SystemExit(3)"), input="a\n", reply=lambda out: "", timeout=10)
+    assert (result.code, result.out, result.timed_out) == (3, "bye\n", False)
+
+
+def test_with_reply_an_answer_is_kept_when_the_command_does_not_end_by_itself(monkeypatch):
+    monkeypatch.setattr(proc, "GRACE", 0.2)
+    began = time.monotonic()
+    result = proc.run(py("import time; print('answer', flush=True); time.sleep(30)"), input="a\n",
+                      reply=lambda out: None, timeout=20)
+    assert result.out == "answer\n" and not result.timed_out and time.monotonic() - began < 5
+
+
+def test_a_halt_stops_a_command_that_is_being_talked_to():
+    done = []
+    thread = threading.Thread(target=lambda: done.append(
+        proc.run(["sleep", "30"], input="a\n", reply=lambda out: "", timeout=30)))
+    thread.start()
+    time.sleep(0.3)
+    proc.halt()
+    try:
+        thread.join(5)
+        assert done and not done[0].ok and not done[0].timed_out
+    finally:
+        proc.resume()

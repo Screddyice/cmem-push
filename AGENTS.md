@@ -78,12 +78,13 @@ a model, a pull request, a finding or a file.
 ```
 src/cmem_push/
   cli.py            argparse entry; discovers every module in commands/ that defines register(subparsers)
-  proc.py           run(cmd, cwd, input, timeout, env) -> Result(code, out, err); never raises on non-zero
+  proc.py           run(cmd, cwd, input, timeout, env, reply) -> Result(code, out, err); never raises on non-zero
   config.py         load(repo) -> Config: .cmem-push.json merged over detected defaults
   gitio.py          repo root, origin slug, branch, head sha, diff, worktrees
   gh.py             thin wrapper over the gh binary: PRs, checks, statuses, comments, permissions
   ledger.py         sqlite run ledger with numbered migrations
   report.py         Report dataclass shared by gates
+  mcp.py            one tool call to an MCP server over stdio: handshake first, then the call
   jev.py            JEV stdio client: decide(text, questions, context=None) -> answers | None
   jury.py           reviewers through the LLM Jury module (no jury on the machine is exit 3). The jury
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON

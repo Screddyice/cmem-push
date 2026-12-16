@@ -438,7 +438,8 @@ found.items, found.down, found.left_out, found.text()
 
 - Each source is an MCP server over stdio, started from a command line you set:
   `CMEM_PUSH_LESSONS_CORPUS` (its `corpus_search` tool) and `CMEM_PUSH_LESSONS_MEM` (its `search`
-  tool). Nothing is set by default.
+  tool). Nothing is set by default. The search is sent once the server has answered the handshake,
+  and the server's input stays open until it has answered the search.
 - The question is the PR title and the changed paths, never the diff. Email addresses and links
   are taken out of it, and a title or path that matches the secret pattern is not sent at all.
 - A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
@@ -2185,7 +2186,8 @@ word:
 
 `src/cmem_push/jev.py` is how a command asks JEV a bounded question, such as which reviewer fits a
 change or whether a pull request is safe to merge. It starts the launcher named by `CMEM_PUSH_JEV`
-(default `~/.local/bin/jev-mcp`), sends one request over stdio and reads the answer.
+(default `~/.local/bin/jev-mcp`), waits for its handshake, sends one request over stdio and reads the
+answer. A JEV that refuses the handshake is never sent the request.
 
 ```python
 from cmem_push import jev

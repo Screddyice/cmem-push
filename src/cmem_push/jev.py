@@ -18,7 +18,7 @@ import json
 import math
 import re
 
-from . import CmemError, config, proc
+from . import CmemError, config, mcp, proc
 from .secrets import SECRET, has_secret  # noqa: F401  (callers may take has_secret from here)
 
 TEXT_LIMIT = 29_000     # characters of text JEV is sent
@@ -56,13 +56,7 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     launcher = config.jev_launcher()
     if not launcher.is_file():
         raise JevError(f"JEV launcher not found: {launcher}")
-    messages = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "cmem-push", "version": "1"}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "jev_decide", "arguments": arguments}},
-    ]
-    done = proc.run([str(launcher)], input="".join(json.dumps(m) + "\n" for m in messages), timeout=timeout)
+    done = mcp.call([str(launcher)], "jev_decide", arguments, timeout)
     if done.missing:
         raise JevError(f"JEV launcher could not be started: {launcher}: {done.err.strip()}")
     if done.timed_out:  # the request may have been billed: say so, and leave any retry to a person
@@ -125,32 +119,27 @@ def _size(arguments: dict) -> int:
 
 def _result(done: proc.Result) -> dict:
     """The tool result from the launcher's output, or JevError saying what came back instead."""
-    for line in done.out.splitlines():
+    hello, reply = mcp.answer(done.out, 1), mcp.answer(done.out, 2)
+    if hello is not None and "error" in hello:
+        raise JevError(f"JEV refused the handshake: {_short(hello['error'])}")  # whatever follows is not trusted
+    if reply is None or "result" not in (hello or {}):  # with no handshake the call was never sent
+        raise JevError(f"JEV gave no answer (exit {done.code}): {_short(done.err) or 'nothing on stderr'}")
+    if "error" in reply or not isinstance(reply.get("result"), dict):
+        raise JevError(f"JEV refused the call: {_short(reply.get('error') or 'no result')}")
+    result = reply["result"]
+    texts = [part.get("text") for part in result.get("content") or [] if isinstance(part, dict)]
+    said = "".join(text for text in texts if isinstance(text, str))
+    if result.get("isError"):
+        raise JevError(f"JEV answered with an error: {_short(said)}")
+    body = result.get("structuredContent")
+    if body is None:
         try:
-            reply = json.loads(line)
+            body = json.loads(said)
         except ValueError:
-            continue
-        if isinstance(reply, dict) and reply.get("id") == 1 and "error" in reply:
-            raise JevError(f"JEV refused the handshake: {_short(reply['error'])}")  # whatever follows is not trusted
-        if not isinstance(reply, dict) or reply.get("id") != 2:
-            continue
-        if "error" in reply or not isinstance(reply.get("result"), dict):
-            raise JevError(f"JEV refused the call: {_short(reply.get('error') or 'no result')}")
-        result = reply["result"]
-        texts = [part.get("text") for part in result.get("content") or [] if isinstance(part, dict)]
-        said = "".join(text for text in texts if isinstance(text, str))
-        if result.get("isError"):
-            raise JevError(f"JEV answered with an error: {_short(said)}")
-        body = result.get("structuredContent")
-        if body is None:
-            try:
-                body = json.loads(said)
-            except ValueError:
-                raise JevError(f"JEV's answer was not JSON: {_short(said)}") from None
-        if not isinstance(body, dict):
-            raise JevError("JEV's answer was not a JSON object")
-        return body
-    raise JevError(f"JEV gave no answer (exit {done.code}): {_short(done.err) or 'nothing on stderr'}")
+            raise JevError(f"JEV's answer was not JSON: {_short(said)}") from None
+    if not isinstance(body, dict):
+        raise JevError("JEV's answer was not a JSON object")
+    return body
 
 
 def _short(value) -> str:

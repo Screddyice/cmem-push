@@ -10,8 +10,8 @@ Modes: "ok" answers in structuredContent; "text" answers only as JSON text in co
 answers with isError; "rpc_error" answers with a JSON-RPC error; "no_answers" answers without the
 answers key; "no_usage" answers without the usage key; "init_error" refuses initialize with a
 JSON-RPC error and still answers the call, so a client that skips the handshake reply would take
-it; "garbage" prints a line that is not JSON; "silent" prints nothing; "exit" prints to stderr and
-exits 1 before reading; "hang" sleeps for "seconds" (default 30).
+it; "garbage" prints a line that is not JSON and ends; "silent" ends without an answer; "exit" prints
+to stderr and exits 1 before reading; "hang" sleeps for "seconds" (default 30).
 
 Every message it reads is appended to a JSONL log (<state file>.log), so a test can check what was
 sent. It answers the tool call only after initialize and notifications/initialized, in that order.
@@ -57,6 +57,8 @@ def main() -> int:
                     error(message["id"], "unknown tool")
                 else:
                     answer(message["id"], "ok" if mode == "init_error" else mode, state)
+                    if mode in ("silent", "garbage"):
+                        return 0
             seen.append(method)
     return 0
 

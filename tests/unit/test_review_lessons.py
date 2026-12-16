@@ -1,5 +1,6 @@
 """lessons.py: past lessons for the reviewer, from the owner's lesson corpus and claude-mem."""
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -68,6 +69,7 @@ def test_answers_in_several_shapes_are_read_and_a_source_with_nothing_is_not_dow
     ({"mode": "is_error", "text": "Corpus unavailable"}, "answered with an error: Corpus unavailable"),
     ({"mode": "rpc_error"}, "refused the call"),
     ({"mode": "hang"}, "timed out after 1s"),
+    ({"mode": "never"}, "timed out after 1s"),
 ])
 def test_a_source_that_is_down_is_named_and_the_other_is_still_used(sources, state, why):
     sources(corpus=state, mem={"text": "[9] still here"})
@@ -75,6 +77,28 @@ def test_a_source_that_is_down_is_named_and_the_other_is_still_used(sources, sta
     assert [item["id"] for item in found.items] == ["claude-mem:9"]
     assert len(found.down) == 1 and found.down[0].startswith("corpus: ") and why in found.down[0]
     assert found.to_dict()["down"] == found.down
+
+
+def test_a_server_that_insists_on_the_handshake_still_gives_its_lessons(sandbox, monkeypatch):
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_CORPUS", f"{sys.executable} {FAKE.with_name('strict_mcp')}")
+    found = lessons.find("Title", ["a.py"], timeout=10)
+    assert found.items == [{"id": "corpus:7", "source": "corpus", "text": "Check the tenant id."}]
+    assert [why for why in found.down if why.startswith("corpus")] == []
+
+
+def test_a_source_that_refuses_the_handshake_is_down_and_is_not_asked(sources):
+    sources(corpus={"mode": "init_error", "text": "[7] not to be used"}, mem={"text": "[9] still here"})
+    found = lessons.find("Title", ["a.py"])
+    assert [item["id"] for item in found.items] == ["claude-mem:9"] and found.down == ["corpus: refused the handshake"]
+    assert [call["source"] for call in sources.calls()] == ["mem"]
+
+
+def test_an_answer_to_a_call_that_was_never_sent_is_not_used(sandbox, monkeypatch):
+    """The call goes out after the handshake, so with no handshake the line answers something else."""
+    line = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "[7] canned"}]}})
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_CORPUS", shlex.join(["echo", line]))
+    found = lessons.find("Title", ["a.py"])
+    assert found.items == [] and found.down[0] == "corpus: gave no answer (exit 0)"
 
 
 @pytest.mark.parametrize("result", [
