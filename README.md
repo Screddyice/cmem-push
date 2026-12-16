@@ -61,17 +61,21 @@ _Not built yet._
 
 Also in `cmem_push/paths.py`, for the size gate and the `gates.patterns` rules:
 
-- `paths.diff(repo, base, head)` is the diff byte for byte, the same on every machine.
+- `paths.diff(repo, base, head)` is the diff byte for byte, the same whatever your own git settings
+  say. It needs git 2.41 or newer and stops with exit 3 on an older one.
 - `paths.added_lines(diff)` lists every added line with its file and line number, and
   `paths.pattern_hits(diff, patterns)` reports each added line a `gates.patterns` regex does not
-  allow. Removed and unchanged lines never count.
+  allow. Removed and unchanged lines never count. A pattern that matches an empty line is a config
+  error (exit 2), because it would flag every added line.
 - `paths.measure(repo, base, head, exclude)` gives the bytes and file count of the diff a reviewer
   reads, and `size_gate` compares them with `limits.diff_bytes` and `limits.files`. Pass the merge
   base as `base` to measure a branch the way its pull request shows it.
 
 Left out of the size, each with its reason in the result: files matching an `exclude` glob, binary
-files, files the base branch marks `linguist-generated` in `.gitattributes` (the base decides, so a
-change cannot shrink itself), and these lockfiles in any folder: `package-lock.json`,
+files, files the base branch marks `linguist-generated` in `.gitattributes`, and the lockfiles below.
+The base branch's `.gitattributes` decides what is generated or binary, so a change cannot shrink
+itself by marking its own files. Your personal attributes file is not read; the repo's own
+`.git/info/attributes` still is. The lockfiles, in any folder: `package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `deno.lock`,
 `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, `pdm.lock`, `Gemfile.lock`, `composer.lock`,
 `go.sum`, `flake.lock`, `mix.lock`, `pubspec.lock`, `Podfile.lock`, `Package.resolved`,
