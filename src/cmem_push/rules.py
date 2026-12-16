@@ -1,0 +1,55 @@
+"""The version 2 rules a pull request has to pass before stage lands it, each one a script can check:
+the triage verdict, the path rules, and with one branch the preflight status."""
+from . import gitio, landing, paths, records, staging
+
+
+def triage(slug, cfg, facts: dict) -> list[str]:
+    """With the repo's own triage.verdicts, only a PR whose last triage verdict says land may land.
+    With the defaults no verdict is asked for."""
+    if not cfg.own_verdicts:
+        return []
+    rows = [row for row in records.pr_actions(slug, "triaged") if row["pr"] == facts["number"]]
+    if not rows:
+        return ["has no triage verdict, and this repo lands only what triage says to land: run cmem-push triage"]
+    name = rows[-1]["verdict"]
+    verdict = cfg.triage.verdicts.get(name)
+    if verdict is None:
+        return [f"its last triage verdict is {name}, which this repo's triage.verdicts no longer names"]
+    return [] if verdict["next"] == "land" else [f"its last triage verdict is {name} (next: {verdict['next']}), "
+                                                  "not one that lands"]
+
+
+def changed(repo, facts: dict) -> tuple[list[str], str]:
+    """(the files the PR changes against the branch it targets, "") or ([], why they cannot be read)."""
+    moved = landing.fetch_head(repo, facts)
+    if moved:
+        return [], moved
+    gitio.fetch(repo, "origin", f"+refs/heads/{facts['base']}:refs/remotes/origin/{facts['base']}")
+    start = gitio.merge_base(repo, f"origin/{facts['base']}", facts["sha"])
+    return gitio.diff_names(repo, start, facts["sha"]), ""
+
+
+def paths_rules(repo, slug, cfg, facts: dict) -> list[str]:
+    """paths.forbidden, paths.protected and, in a repo with one branch, the preflight status for a
+    change to database.watch. The PR's head is fetched only when one of these is set."""
+    one_branch = cfg.base == cfg.production
+    if not (cfg.paths.forbidden or cfg.paths.protected or (one_branch and cfg.database.watch)):
+        return []
+    names, moved = changed(repo, facts)
+    if moved:
+        return [moved]
+    last = records.last_pr_action(slug, facts["number"])
+    reasons = paths.forbidden_gate(names, cfg.paths.forbidden)
+    reasons += paths.protected_gate(names, cfg.paths.protected, facts["author"],
+                                    approved=bool(last) and last["action"] == "approved")
+    watched = [name for name in names if paths.matches(name, cfg.database.watch, "database.watch")] if one_branch else []
+    if watched:
+        said = staging._status_reasons(facts["preflight"], staging.PREFLIGHT, facts["sha"][:8])
+        hint = f": run cmem-push preflight --pr {facts['number']}" if facts["preflight"]["state"] is None else ""
+        reasons += [f"changes what the database watches ({', '.join(watched)}) and "
+                    + (f"has {why}" if why.startswith("no ") else why) + hint for why in said]
+    return reasons
+
+
+def check(repo, slug, cfg, facts: dict) -> list[str]:
+    return triage(slug, cfg, facts) or paths_rules(repo, slug, cfg, facts)

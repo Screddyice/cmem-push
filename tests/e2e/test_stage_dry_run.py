@@ -24,6 +24,9 @@ def github(fake_gh, prs):
     fake_gh.rule(r"^pr list --repo acme/widget --state open --json", prs)
     fake_gh.rule(r"collaborators/boss/permission$", {"permission": "admin"})
     fake_gh.rule(r"collaborators/dev/permission$", {"permission": "write"})
+    real = r"commits/(?!([0-9a-f])\1{39})[0-9a-f]{40}"  # the tip of staging: a real commit, with no checks
+    fake_gh.rule(real + "/check-runs", {"total_count": 0, "check_runs": []})
+    fake_gh.rule(real + "/statuses", [])
 
 
 def test_dry_run_says_what_would_land_and_why_each_other_one_would_not(run_cli, fake_gh, git_repo):
@@ -74,7 +77,7 @@ def test_the_run_is_recorded_with_what_it_found(run_cli, fake_gh, git_repo):
 
 
 def test_a_github_that_does_not_answer_is_blocked_not_an_empty_queue(run_cli, fake_gh, git_repo):
-    fake_gh.rule(r"^pr list", stderr="gh: connection reset", code=1)
+    fake_gh.rule(r".", stderr="gh: connection reset", code=1)
     code, out, err = run_cli("stage", "--dry-run", "--repo", git_repo.path, "--json")
     assert code == 3 and json.loads(out)["ok"] is False and "connection reset" in err
     assert ledger.last("stage")["outcome"] == "blocked"

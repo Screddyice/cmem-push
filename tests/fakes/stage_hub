@@ -121,6 +121,9 @@ def api(state, argv, stdin):
     if found and method == "POST":
         state["statuses"].setdefault(found[1], []).insert(0, {**fields, "creator": state["user"]})
         return {}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/pulls", path)
+    if found:
+        return [{"number": pr["number"]} for pr in state["prs"].values() if pr.get("merge_commit") == found[1]]
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)", path)
     if found:
         email = git(state["origin"], "log", "-1", "--format=%ae", found[1])

@@ -465,7 +465,21 @@ the queue goes on. That holds for a parked one too, and its line says why it was
 machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
 are reported and never land.
 
-Every reason is listed, not only the first. The report also names the pull requests that still
+Version 2 rules. A pull request that GitHub's facts would let through is then held to the rules a
+script can check, before anything is changed:
+
+- Triage. When the repo names its own `triage.verdicts`, only a pull request whose last triage
+  verdict has `next: land` lands. With the default verdicts no triage verdict is asked for.
+- `paths.forbidden`: a pull request that changes one of these files does not land.
+- `paths.protected`: it lands only when its author is an owner of every protected file it changes,
+  or its last recorded action is `approved`.
+- One branch (`base` equals `production`): a pull request that changes a path in `database.watch`
+  also needs a `cmem-push/preflight` status on its head, from an account `stage` trusts.
+
+The path rules read the files a pull request changes from its head, which is fetched into
+`refs/cmem-push/pr/<number>` and never checked out. Nothing is fetched when none of these is set.
+
+Every reason GitHub's facts give is listed, not only the first. The report also names the pull requests that still
 have no review status, because `stage` never asks a model: reviews are done by `cmem-push review`
 on a person's machine. Check runs that a maintainer must approve are listed and never approved.
 
@@ -478,10 +492,37 @@ again first. When the credit is right, or the commit is no longer on the base, t
 incident and goes on. While the cause is still there the run lands nothing and exits 1, because
 `promote` moves nothing to users while an incident is open.
 
+When the cause will not go away (the commit stays as it is and the people involved accept it), an
+admin closes the incident and says why: `cmem-push stage --close-incident 7 --why "..."`. The reason
+is kept in the ledger with who closed it. Write access is not enough, and the command does nothing
+else. A closed incident is not taken up again from the status it left on staging.
+
+Staging stays green. Before anything lands, `stage` reads the checks on the tip of the base branch.
+While one is failing it lands nothing, exits 1, and names the commit the red streak began with and
+the pull request it came from, traced back along the branch (ten commits at most). Checks that are
+still running do not hold the queue. The next run looks again, so a fixed or rerun check lets the
+queue move without anyone telling `stage`.
+
+An incident also holds a machine that never saw it. The run that hits one leaves
+`incident on #N: ...` as the `cmem-push/staging` status on the base tip. A later run on another
+machine, or on a CI runner that starts with an empty ledger, reads that status (from a trusted
+account only), writes the incident into its own ledger and looks at it again like any other.
+
+After the last merge. `stage` then runs `deploy.staging`, `deploy.smoke.staging` and
+`gate.after_stage`, in that order, in a clean work tree of the new tip of the base branch, and sets
+the `cmem-push/staging` status on that commit. The first command that fails stops the rest, the
+status is `failure` with the command's name and its last line, and the run exits 1. A command that
+could not run sets `error` and exits 3. With none of the three set, the status still says what
+landed. After an incident the status is `failure` and nothing is deployed. When nothing landed and
+the tip already has a `cmem-push/staging` success from an account `stage` trusts, there is nothing
+to do. A tip with no such status, or a failed one, is tried again on every run, so a deploy that
+failed once is retried without anyone asking. A dry run runs none of this and says what it would run.
+
 `--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
 `skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval`, `warnings`,
 `incident` (the one this run hit, or null), `incidents` (still open), `closed_incidents`,
-`retargeted` and `restacked`.
+`retargeted`, `restacked`, `could_not_check`, `staging` (the status this run set, or null) and `red` (what is failing on the
+base tip, or null).
 
 Retargeting. Contributors open pull requests against the production branch. When the repo has a
 staging branch, `stage` points a ready one at the base branch before it merges it (`stage.retarget`,
@@ -490,6 +531,17 @@ pointed at the base the same way and judged again there, so with `merge.method` 
 stack lands bottom up in one run. The head commit does not change, so the checks and the review
 still stand, and GitHub is asked again whether it can be merged. One that then conflicts stays on
 the base branch, is skipped, and says it was moved. A pull request that is not ready is never moved.
+
+Trial merge. A pull request's checks ran on its head, and the base may have moved since. Before a
+real run sends one to GitHub it tries the merge in a clean work tree and runs `commands.typecheck`
+and `commands.test` on what the merge would leave. A failure is a skip that names the command and
+what it said. Nothing is run when the head already holds the base tip, or when the merge leaves
+exactly the head's own files: the checks saw that already. With `commands.baseline` on, a test that
+already fails on the base tip does not count; those failures are found once per base commit and
+kept in the ledger. A command that could not run (not found, or over 30 minutes) is never a pass:
+that pull request is skipped, the rest of the queue goes on, and the run ends with exit 3. The
+whole test command is run, because there is no general way to run only a pull request's own tests.
+A dry run tries no merge.
 
 Restacking. A squash or a rebase writes new commits for what landed, so the pull request stacked on
 it no longer sits on the base and a plain merge would conflict on every line both touched. `stage`

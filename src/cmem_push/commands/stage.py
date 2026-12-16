@@ -1,12 +1,15 @@
 """stage: land the pull requests that are ready on the base branch, one at a time."""
-from .. import (CmemError, cli, config, gh, gitio, incidents, landing, modes, records, restack, stacks,
-                staging, steps)
+from .. import (CmemError, cli, config, gh, gitio, incidents, landing, modes, records, restack, rules,
+                stacks, staged, staging, steps, trial)
 
 
 def register(subparsers):
     parser = subparsers.add_parser("stage", help="land ready pull requests on the staging branch")
     parser.add_argument("--dry-run", action="store_true",
                         help="list what would land and why each other pull request would not; change nothing")
+    parser.add_argument("--close-incident", type=int, metavar="PR",
+                        help="close the open incident on this pull request (an admin, with --why) and do nothing else")
+    parser.add_argument("--why", default="", help="with --close-incident: why it is closed; kept in the ledger")
     parser.set_defaults(func=run)
 
 
@@ -21,14 +24,15 @@ def _said(refused: gh.GhError) -> str:
     return (refused.stderr.strip().splitlines() or [str(refused)])[0]
 
 
-def walk(looked: list[dict], cfg, repo, act=None) -> list[dict]:
+def walk(looked: list[dict], args, act=None) -> list[dict]:
     """Each open PR as {"facts", "parent", "reasons", "landed", "retarget"}, in the order they land: a PR
     comes after the one it is stacked on. No reasons means ready. A PR that cannot land holds up only
-    its own stack.
+    its own stack. One that GitHub's facts would let through is then held to the version 2 rules.
 
     With act (a real run) a ready PR is moved to the base when it has to be and landed before whatever
     is stacked on it is judged. Without it nothing is changed, and retarget says the move would come first.
     """
+    cfg, repo = args.config, args.slug
     decided = {}
     for entry in stacks.order(looked):
         facts, parent, retarget = entry["facts"], entry["parent"], False
@@ -44,6 +48,8 @@ def walk(looked: list[dict], cfg, repo, act=None) -> list[dict]:
             held = decided[parent]["reasons"]
             if held:
                 reasons.append(f"is stacked on #{parent}, which would not land ({held[0]})")
+        if not entry["loop"] and not reasons:
+            reasons = rules.check(args.repo, args.slug, cfg, facts)
         if act and retarget and not reasons:
             facts, reasons = act.retarget(facts)
             if not reasons and parent is not None:
@@ -105,6 +111,11 @@ class _Run:
             return [f"not tried: the run stopped at the incident on #{found['incident']['number']}"]
         cfg, slug, number = args.config, args.slug, facts["number"]
         with steps.step(args, f"land #{number}") as step:
+            held = trial.check(args.repo, slug, cfg, facts, cfg.base)
+            if held:
+                step.skip(held[0])
+                found["could_not_check"] += [number] * held[0].startswith(trial.BLOCKED)
+                return held
             try:
                 landing.merge(slug, facts, cfg.merge.method, cfg.merge.subject)
             except gh.GhError as refused:
@@ -136,19 +147,18 @@ class _Run:
         return []
 
 
-def survey(args, landing_now: bool) -> dict:
+def survey(args, landing_now: bool, trust) -> dict:
     """Every open PR read once, then sorted into ready, landed and skipped. Without landing_now (a dry
     run, or a run held by an open incident) nothing is changed."""
     cfg = args.config
-    trust = staging.Trust(args.slug, cfg.review.trusted_reviewers)
     with steps.step(args, "read"):
         prs = sorted(gh.pr_list(args.slug, fields=staging.PR_FIELDS), key=lambda pr: pr.get("number", 0))
         looked = [staging.look(args.slug, pr, trust) for pr in prs]
     found = {"repo": args.slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(args.dry_run),
              "open": len(looked), "ready": [], "landed": [], "skipped": [], "needs_review": [],
              "waiting_approval": [], "warnings": [], "incident": None, "retargeted": [],
-             "restacked": []}
-    for decided in walk(looked, cfg, args.slug, _Run(args, found, trust) if landing_now else None):
+             "restacked": [], "could_not_check": [], "staging": None}
+    for decided in walk(looked, args, _Run(args, found, trust) if landing_now else None):
         facts, reasons = decided["facts"], decided["reasons"]
         entry = {key: facts[key] for key in ("number", "title", "author", "sha", "base", "head", "url")}
         if reasons:
@@ -181,23 +191,67 @@ def render(found: dict) -> str:
     lines += [f"open incident on #{entry['number']}: {entry['reason']}" for entry in found["incidents"]]
     if found["incidents"] and not found["dry_run"]:
         lines.append(f"nothing was landed: {len(found['incidents'])} open incident(s). The next run looks again.")
+    if found["could_not_check"]:
+        lines.append("could not be checked, which is never a pass: "
+                     + ", ".join(f"#{number}" for number in found["could_not_check"]))
+    if found["staging"]:
+        lines.append(f"{staging.STAGING} is {found['staging']['state']} on {found['staging']['sha'][:8]}: "
+                     f"{found['staging']['description']}")
+    if found["red"]:
+        red = found["red"]
+        lines.append(f"{found['base']} is red: {', '.join(red['checks'])} failing on {red['tip'][:8]}. It turned red with "
+                     + (f"#{red['pr']} " if red["pr"] else "") + f"({red['commit'][:8]} {red['subject']}). "
+                     "Nothing lands until it is green.")
+    if found["dry_run"] and found["would_run"]:
+        lines.append("then would run: " + ", ".join(found["would_run"]))
     if found["incident"]:
         lines.append(f"INCIDENT    #{found['incident']['number']}: {found['incident']['reason']}. The run stopped here.")
     return "\n".join(lines + [f"warning: {warning}" for warning in found["warnings"]])
 
 
+def _close(args) -> int:
+    """The way out for an incident whose cause will not go away: an admin closes it and says why."""
+    number, why, actor = args.close_incident, " ".join(args.why.split()), config.actor()
+    if not why:
+        raise CmemError("--close-incident needs --why: say why the incident is closed", exit_code=2)
+    rows = {row["pr"]: row for row in records.open_incidents(args.slug)}
+    if number not in rows:
+        raise CmemError(f"no open incident on #{number}. open: " + (", ".join(f"#{pr}" for pr in rows) or "none"),
+                        exit_code=2)
+    level = modes.permission(args.slug, actor)
+    if level != "admin":
+        raise CmemError(f"only an admin of {args.slug} may close an incident: {actor} has {level}. Nothing was changed.")
+    records.add_pr_action(args.slug, number, rows[number]["sha"], "landed", note=f"incident closed by {actor}: {why}")
+    cli.emit(args, {"closed_incident": {"number": number, "by": actor, "why": why}},
+             f"closed the incident on #{number}: {why}")
+    return 0
+
+
 def run(args) -> int:
     if not args.slug:
         raise CmemError("stage needs a repo whose origin is on GitHub (owner/name)", exit_code=2)
-    if not args.dry_run:  # stage exists to change the base branch: without the right to, nothing is read either
+    if args.close_incident is not None:
+        return _close(args)
+    cfg, dry = args.config, args.dry_run
+    if not dry:  # stage exists to change the base branch: without the right to, nothing is read either
         modes.require_full(args.slug, config.actor(), "stage")
-        with steps.step(args, "incidents"):
-            still, closed = incidents.recheck(args.repo, args.slug, args.config)
-    else:
+    trust = staging.Trust(args.slug, cfg.review.trusted_reviewers)
+    tip = staged.tip(args.repo, cfg.base)
+    if dry:
         still, closed = incidents.listed(args.slug), []
-    found = survey(args, landing_now=not args.dry_run and not still)
-    found.update(incidents=still, closed_incidents=closed)
+    else:
+        with steps.step(args, "incidents"):
+            incidents.adopt(args.slug, staging.verdict(gh.statuses(args.slug, tip), staging.STAGING, trust), tip)
+            still, closed = incidents.recheck(args.repo, args.slug, cfg)
+    red = staged.red(args.repo, args.slug, tip)
+    go = not dry and not still and not red
+    found = survey(args, go, trust)
+    found.update(incidents=still, closed_incidents=closed, red=red, would_run=[name for name, _ in staged.commands(cfg)])
+    after = staged.finish(args, found, trust) if go else 0
     args.detail.update({key: [pr["number"] for pr in found[key]] for key in ("ready", "landed", "skipped")})
     args.detail["incidents"] = [entry["number"] for entry in still] + ([found["incident"]["number"]] if found["incident"] else [])
+    args.detail.update(staging=found["staging"], red=red)
     cli.emit(args, found, render(found))
-    return 1 if found["incident"] or (still and not args.dry_run) else 0
+    if found["incident"] or after == 1 or ((still or red) and not dry):
+        return 1
+    return 3 if found["could_not_check"] or after == 3 else 0
