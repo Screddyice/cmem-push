@@ -842,6 +842,57 @@ requests), `issues`, `backup` (a path), `tag`, `ran` (the production commands), 
 `promote.after` printed), `failed` (what went wrong after production moved), `would_run` (a dry run)
 and `warnings`.
 
+### triage
+
+`cmem-push triage` takes stock of the open PRs before anything else is done to them. It is being
+built in parts; this is what works so far.
+
+**Taking stock** (`cmem_push.triage_stock`). Every open PR gets a state from the last thing
+recorded about it, so nothing that is done is redone:
+
+| State | When | What triage does |
+|---|---|---|
+| `new` | nothing recorded, or the head moved since the last verdict | forms a verdict |
+| `triaged` | a verdict is recorded for this exact head | keeps it and asks no model |
+| `blocked` | the last row is `blocked` | looks again only if the author pushed or replied since |
+| `held` | the last row is `held` | leaves it alone and reports new commits and comments |
+| `approved` | an owner signed it off | forms a verdict afresh, with protected paths allowed |
+| `done` | the ledger says landed or closed, but it is open | says why, and looks afresh only if it has new commits |
+| `incident` | `stage` recorded an incident | leaves it for `stage` |
+
+The last row comes from this tool's own ledger or from the file named by `triage.import`, whichever
+is newer. The import is a tab-separated ledger with the columns `ts pr phase action merge_sha
+pr_author coauthors note` (Claude Mem's sweep ledger). It is read and never written. Only the PR
+number, action, SHA and note are kept: author and co-author columns are dropped, and an email
+address in a note is removed. Its actions map to `merged` → landed, `siloed` and `experimental` →
+held; issue rows are skipped, and an action this tool does not know is named in the report. A
+missing file is reported and read as no history. A file without `pr` and `action` columns, or a
+path outside the repo, is a config error (exit 2).
+
+**Already there?** (`cmem_push.triage_landed`). The PR head is fetched by the SHA GitHub names to
+`refs/cmem-push/pr/<n>`. It is never checked out and nothing from it is run. A PR's changes count
+as already on the base when one of these holds, tried in this order:
+
+1. the patch-id of the PR's whole diff equals a base commit's, which is how a squash merge shows up;
+2. a base commit's subject ends in `(#<n>)` for this PR;
+3. the head is an ancestor of the base;
+4. `git cherry` shows every commit applied;
+5. merging the head into the base in memory gives the base's own tree.
+
+The commit that carried the change is named in the report, with the PR number in its subject when
+it has one. Some commits applied and some not is reported as that, with the subjects of what is
+left. Base patch-ids are kept in `patch-ids.json` beside the ledger, so a base commit is hashed
+once. Two open PRs overlap by shared hunks, not shared files: two different fixes to one file
+share nothing.
+
+**Facts** (`cmem_push.triage_facts`). Before any model is asked, triage reads from GitHub and git:
+author, draft, base, mergeable (asked again while GitHub answers "unknown"), whether maintainers may
+edit the branch, the checks on the head, size without generated files and lockfiles, linked issues,
+unresolved review threads, comments from maintainers, the `hold` label, which path groups the diff
+touches, the other open PRs on the same files with the hunks they share, and whether the change is
+already on the base. A failing check that also fails on the base is marked as not the PR's own. A
+read that fails stops the run (exit 3); it is never reported as "none".
+
 ### install, init, status, doctor
 
 _Not built yet._
