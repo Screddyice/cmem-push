@@ -19,7 +19,7 @@ import dataclasses
 import re
 from dataclasses import dataclass, field
 
-from . import briefing, pieces, reviewing
+from . import briefing, changes, pieces, reviewing
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 CONFIRMED, DISPUTED, UNPROVEN = "confirmed", "disputed", "unproven"
@@ -40,6 +40,7 @@ class Subject:
     names: list = field(default_factory=list)   # every changed file
     file_map: object = None                      # () -> one line per changed file, asked for only when cut
     pairs: list = field(default_factory=list)   # split.pairs: sources and tests that stay in one piece
+    passed: dict = field(default_factory=dict)  # piece digest -> the score it passed with on an earlier head
 
 
 @dataclass
@@ -103,6 +104,8 @@ class Outcome:
     reason: str
     rounds: list
     pieces: int = 0  # how many pieces the diff was reviewed in; 0 when it went whole
+    reused: list = field(default_factory=list)   # the pieces kept from an earlier head, by number
+    passes: dict = field(default_factory=dict)   # piece digest -> score, for every piece that passes now
 
     @property
     def score(self) -> float | None:
@@ -114,6 +117,13 @@ file in this piece. Check it against this piece's diff and report it as [blockin
 shows it. If the diff does not show it, leave it out.
 
 """
+
+NO_SUMMARY = "left out, because it was written before a finding of this review was disproven"
+
+
+def digest(piece) -> str:
+    """16 hex characters that stand for the change in one piece."""
+    return changes.digest(piece["prefix"] + piece["diff"])
 
 
 class _Unanswered(reviewing.ReviewBlocked):
@@ -143,6 +153,13 @@ class _Cut:
                 return True
         return False
 
+    def kept(self, passed, threshold) -> dict:
+        """Piece number -> score for the pieces that passed with this same diff before. A verdict needs
+        at least one review, so when every piece passed before, none is kept."""
+        found = {at: passed[digest(piece)] for at, piece in enumerate(self.pieces or [], 1)
+                 if passed.get(digest(piece), 0) >= threshold}
+        return found if len(found) < self.total else {}
+
     def what(self) -> str:
         return f"a piece of {self.limit:,} bytes" if self.pieces else "the whole diff"
 
@@ -153,14 +170,31 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
     as each round ends, so the caller can record it before the next one starts. prove(item) puts a
     blocking finding to the proof and sets its state; without it a blocking finding blocks as reported."""
     threshold, left, rounds, said = cfg.review.threshold, list(order), [], list(earlier)
-    cut, standing = _Cut(cfg, subject), {}
+    cut, standing, kept = _Cut(cfg, subject), {}, None
+
+    def end(decision, reason) -> Outcome:
+        passes = {digest(cut.pieces[at - 1]): score for at, score in (kept or {}).items()}
+        reviewed = {at: part for at, part in standing.items() if cut.pieces}
+        good = {at for at, part in reviewed.items()
+                if part.score >= threshold and not any(item.blocks for item in part.items)}
+        passes.update({digest(cut.pieces[at - 1]): reviewed[at].score for at in good})
+        for at in reviewed.keys() - good:  # the same lines elsewhere in a file: remembered only when both passed
+            passes.pop(digest(cut.pieces[at - 1]), None)
+        return Outcome(decision, reason, rounds, cut.total, sorted(kept or {}), passes)
+
     for number in range(1, cfg.review.max_rounds + 1):
         ask = [peer for peer in left if peer not in run.skipped]
         if rounds and not ask:
-            return Outcome(UNSURE, f"the score was {rounds[-1].score:.2f} after round {number - 1} and no other "
-                           "reviewer is left to ask", rounds, cut.total)
+            return end(UNSURE, f"the score was {rounds[-1].score:.2f} after round {number - 1} and no other "
+                       "reviewer is left to ask")
         while True:  # until somebody answers, or the diff cannot be cut smaller
-            todo = [index for index, part in standing.items() if part.score < threshold] or None
+            if kept is None and cut.pieces:
+                kept = cut.kept(subject.passed, threshold)
+                if kept:
+                    run.notes.append(f"pieces {_listed(sorted(kept))} of {cut.total} passed with this same diff on an "
+                                     "earlier head and were not sent again")
+            todo = [at for at in range(1, cut.total + 1) if at not in (kept or {})
+                    and (at not in standing or standing[at].score < threshold)]
             try:
                 parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove) if cut.pieces else \
                     [_whole(run, cfg, number, ask, subject, said, prove)]
@@ -169,25 +203,32 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                 was = cut.what()
                 if all(peer in run.skipped for peer in ask) or not cut.smaller():
                     raise
-                standing = {}
+                standing, kept = {}, None
                 run.notes.append(f"no reviewer answered on {was}, so it was cut into {cut.total} pieces of at most "
                                  f"{cut.limit:,} bytes")
         standing.update({part.index: part for part in parts})
-        current = Round(number, parts, min(part.score for part in standing.values()) if cut.pieces else None)
+        current = Round(number, parts, min([part.score for part in standing.values()] + list((kept or {}).values()))
+                        if cut.pieces else None)
         rounds.append(current)
         if on_round:
             on_round(current)
         blocking = [item for item in current.items if item.blocks]
         if blocking:
             proven = sum(item.state == CONFIRMED for item in blocking)
-            return Outcome(FAIL, f"{len(blocking)} blocking finding{'' if len(blocking) == 1 else 's'} in round "
-                           f"{number}" + (f", {proven} confirmed by a failing test" if proven else ""), rounds, cut.total)
+            return end(FAIL, f"{len(blocking)} blocking finding{'' if len(blocking) == 1 else 's'} in round "
+                       f"{number}" + (f", {proven} confirmed by a failing test" if proven else ""))
         if current.score >= threshold:
-            return Outcome(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}"
-                           + (f", the lowest of {cut.total} pieces" if cut.pieces else ""), rounds, cut.total)
+            return end(PASS, f"no blocking finding and a merge score of {current.score:.2f} in round {number}"
+                       + (f", the lowest of {cut.total} pieces" if cut.pieces else ""))
         left = [peer for peer in left if peer not in current.reviewers]
-        said += [f"round {number}, {item.reviewer}: {item.label()} ({item.state or 'open'})" for item in current.items]
-    return Outcome(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds", rounds, cut.total)
+        said += [f"round {number}, {item.reviewer}: {item.label()} "
+                 f"({'disproven: ' + item.why if item.state == DISPUTED else 'open'})" for item in current.items]
+    return end(UNSURE, f"the score stayed under {threshold} after {len(rounds)} rounds")
+
+
+def _listed(numbers) -> str:
+    words = [str(number) for number in numbers]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def _ask(run, cfg, ask, instructions, content) -> reviewing.Review:
@@ -213,9 +254,9 @@ def _whole(run, cfg, number, ask, subject, said, prove) -> Part:
 
 
 def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove) -> list:
-    """Review and score the pieces in todo (all of them when None), one at a time."""
+    """Review and score the pieces in todo, one at a time."""
     raised, parts, total = briefing.raised_text(subject.threads, said, subject.threads_cut), [], cut.total
-    for index in todo or range(1, total + 1):
+    for index in todo:
         piece = cut.pieces[index - 1]
         instructions, content = briefing.build(subject.pr_text, piece["prefix"] + piece["diff"], subject.rules, raised,
                                                subject.lessons, subject.flagged, cut.files,
@@ -266,12 +307,15 @@ def _second_look(run, cfg, ask, subject, cut, item, piece) -> None:
 
 
 def _score(run, cfg, subject, review, items, said) -> float:
-    """This round's merge score, asked once. A disputed finding is shown to the scorer as disputed."""
-    kept = [found for found, item in zip(review.findings, items) if item.state != DISPUTED]
-    disputed = [f"disputed this round, so it does not block ({item.why}): {item.label()}" for item in items
-                if item.state == DISPUTED]
-    text = reviewing.evidence(subject.pr_text, subject.checks, subject.stat,
-                              dataclasses.replace(review, findings=kept), [*said, *disputed])
+    """This round's merge score, asked once, after the checks. A finding that was checked and disproven is
+    shown as that, with the evidence, and the reviewer's summary, written before the check, is left out:
+    it would still speak for the finding."""
+    disproven = [f"checked and disproven this round, so it is not open: {item.label()}. Evidence: {item.why}"
+                 for item in items if item.state == DISPUTED]
+    if disproven:
+        kept = [found for found, item in zip(review.findings, items) if item.state != DISPUTED]
+        review = dataclasses.replace(review, findings=kept, summary=NO_SUMMARY)
+    text = reviewing.evidence(subject.pr_text, subject.checks, subject.stat, review, [*said, *disproven])
     score = reviewing.merge_score(run, text, cfg.base or "the base branch")
     if score is None:
         raise reviewing.ReviewBlocked("JEV answered the merge-score question without a number, so there is no score")

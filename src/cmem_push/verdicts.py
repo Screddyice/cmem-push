@@ -5,10 +5,9 @@
     markdown(result, run)        the one PR comment
     publish(slug, result, body, hosted)
 
-The status is tied to the head it was set on, and the hash in its description is the hash of the diff
-that was reviewed, so a later run can tell whether a new head carries the same change.
+The status is tied to the head it was set on, and the hash in its description stands for the change that
+was reviewed (changes.py), so a later run can tell whether a new head carries the same change.
 """
-import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -22,11 +21,6 @@ TEST_CHARS = 4000  # of one failing test shown in the comment
 HOSTED = "/devin review"
 WORDS = {"pass": "passed", "fail": "failed", "unsure": "not settled"}
 _HASH = re.compile(r"(?:^|\s)diff:([0-9a-f]{16})$")
-
-
-def diff_hash(diff: str) -> str:
-    """16 hex characters that stand for one diff, byte for byte."""
-    return hashlib.sha256(diff.encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def read_hash(description) -> str | None:
@@ -58,6 +52,8 @@ class Result:
     lessons: dict = field(default_factory=dict)  # lessons.Lessons.to_dict()
     threads: int = 0
     pieces: int = 0             # how many pieces the diff was reviewed in; 0 when it went whole
+    reused: list = field(default_factory=list)   # the pieces kept from an earlier head, by number
+    piece_passes: dict = field(default_factory=dict)  # piece digest -> score, for a later head to keep
     earlier: list = field(default_factory=list)  # history.earlier(): findings of earlier reviews
     notes: list = field(default_factory=list)
     records: dict = field(default_factory=dict)  # ledger ids written for this pull request
@@ -90,7 +86,7 @@ class Result:
                 "published": self.published, "already": self.already, "carried_from": self.carried_from,
                 "parked": self.parked, "heads": self.heads, "split": self.split,
                 "rounds": rounds, "findings": [item.to_dict() for item in self.items],
-                "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces,
+                "rules": self.rules, "lessons": self.lessons, "threads": self.threads, "pieces": self.pieces, "reused": self.reused,
                 "earlier": self.earlier,
                 "notes": self.notes,
                 "records": self.records}

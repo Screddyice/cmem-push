@@ -22,13 +22,6 @@ def result(**more):
     return verdicts.Result(**{**base, **more})
 
 
-def test_the_diff_hash_is_short_stable_and_changes_with_any_byte():
-    one = verdicts.diff_hash("diff --git a/x b/x\n+a\n")
-    assert one == verdicts.diff_hash("diff --git a/x b/x\n+a\n") and len(one) == 16 and int(one, 16) >= 0
-    assert one != verdicts.diff_hash("diff --git a/x b/x\n+b\n")
-    assert verdicts.diff_hash("caf\udce9") != verdicts.diff_hash("caf?")  # bytes git gave that are not UTF-8
-
-
 def test_the_status_line_fits_github_and_always_ends_with_the_hash():
     line = verdicts.describe(result(outcome="pass", reason="no blocking finding and a merge score of 0.93 in round 1"))
     assert line == "passed: no blocking finding and a merge score of 0.93 in round 1 diff:0123456789abcdef"

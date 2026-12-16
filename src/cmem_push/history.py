@@ -12,8 +12,9 @@ from . import gitio, jev, paths, records
 from .secrets import has_secret
 
 FIXED_AT = 0.80
-LISTED = 40        # findings listed for the reviewer and the scorer, newest kept
-LINE_CHARS = 300
+LISTED = 40         # findings listed for the reviewer and the scorer, newest kept
+LIST_CHARS = 15000  # and what they come to together, so the scorer can still read the rest of the evidence
+LINE_CHARS = 300    # of one finding, and of the note on what became of it
 ADDRESSED = {"true": "The diff changes the code so that the finding no longer applies.",
              "false": "The diff does not address the finding, or does not show whether it does."}
 ASK = "Does this diff address the finding below, which an earlier review of the same pull request made?\nFinding: "
@@ -42,14 +43,21 @@ def earlier(run, repo, slug, number, sha, diff) -> list[str]:
                 sure = jev.probability(answers.get(f"f{finding['id']}"))
                 if sure is not None and sure >= FIXED_AT:
                     records.set_finding_outcome(finding["id"], "fixed", f"addressed by {sha[:12]} (JEV {sure:.2f})")
-    lines = []
-    for row in records.reviews(slug, number):
-        for f in row["findings"]:
-            text = f["text"] if len(f["text"]) <= LINE_CHARS else f["text"][:LINE_CHARS - 3] + "..."
-            lines.append(f"head {row['sha'][:7]}, round {row['round']}, {row['reviewer']}: [{f['severity']}] {text} "
-                         f"({f['outcome']}{': ' + f['note'][:60] if f['note'] else ''})")
-    older = len(lines) - LISTED
-    return ([f"({older} older findings are not listed)"] if older > 0 else []) + lines[-LISTED:]
+    lines = [f"head {row['sha'][:7]}, round {row['round']}, {row['reviewer']}: [{f['severity']}] {_short(f['text'])} "
+             f"({f['outcome']}{': ' + _short(f['note']) if f['note'] else ''})"
+             for row in records.reviews(slug, number) for f in row["findings"]]
+    kept, size = [], 0
+    for line in reversed(lines[-LISTED:]):
+        size += len(line)
+        if size > LIST_CHARS:
+            break
+        kept.insert(0, line)
+    older = len(lines) - len(kept)
+    return ([f"({older} older finding{' is' if older == 1 else 's are'} not listed)"] if older else []) + kept
+
+
+def _short(text) -> str:
+    return text if len(text) <= LINE_CHARS else text[:LINE_CHARS - 3] + "..."
 
 
 def _decide(run, text, questions) -> dict:
