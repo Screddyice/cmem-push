@@ -568,7 +568,8 @@ gate should never do by accident:
   other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
-pushes to `staging` and `main`.
+pushes to `staging` and `main`. Each job has 20 minutes. With every command in, the suite is about 2,450 tests
+and takes 11 minutes on a laptop, mostly end-to-end tests that drive git in throwaway repos.
 
 Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
 requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.
