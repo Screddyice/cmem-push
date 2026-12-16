@@ -186,7 +186,9 @@ How each part works:
   the commit and nothing else, so a file you never committed cannot make a test pass.
   `proof.run_all(args, cfg, folder)` runs the repo's `lint`, `typecheck`, `test` and `e2e` commands
   there, in that order, and times each one as a step. It stops at the first command that does not
-  pass. A command that is not set is recorded as skipped.
+  pass. A command that is not set is recorded as skipped. Set `e2e` only to tests that `test` does
+  not already run: when `test` runs the whole suite, an `e2e` command runs the end-to-end tests a
+  second time on every `pr`, so leave it `""`.
 
   Because the folder is clean, it has no installed dependencies. Set `commands.setup` to the command
   that installs them (for example `npm ci`); it runs first. A command that exits non-zero has
@@ -2113,8 +2115,8 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Three of its settings are not
-defaults:
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Four of its settings need a
+word:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
   hourly workflow sets. It is trusted for CI's own statuses only, never for a review.
@@ -2128,6 +2130,10 @@ defaults:
 - `commands.failures` is `^FAILED (.+?)(?: - .*)?$`, the test name in each `FAILED` line pytest
   prints. A proof confirms a finding only when a test fails by name, so a model's test file pytest
   cannot collect (an `ERROR` line) leaves the finding `unproven`.
+- `commands.test` is `python3 -m pytest -q`, the whole suite with the end-to-end tests, and
+  `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
+  stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
+  alone.
 
 ## JEV decisions
 

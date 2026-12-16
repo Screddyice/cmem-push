@@ -19,6 +19,14 @@ def test_the_pass_mark_compares_a_measured_probability():
     assert not calibration.passes(marks, 0.03), "a score like a blocked change's gets another review"
 
 
+def test_pr_runs_the_end_to_end_tests_once():
+    """`test` is the whole suite, end-to-end tests included, so a separate `e2e` command would run them a
+    second time on every `pr`. The whole suite stays in `test` because the trial merge in `stage`, the
+    proof's fallback and `resolve` run `test` alone, and each of them must still run the e2e tests."""
+    assert OWN["commands"]["test"] == "python3 -m pytest -q"
+    assert OWN["commands"]["e2e"] == ""
+
+
 def test_a_proof_runs_only_the_test_files_it_added():
     assert OWN["commands"]["proof"] == "python3 -m pytest -q {files}"
 
