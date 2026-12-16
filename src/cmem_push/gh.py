@@ -251,7 +251,7 @@ def set_status(slug, sha, context, state, description="") -> None:
     if not context.strip() or any(c in "\r\n\t" or ord(c) < 32 for c in context):
         raise GhError(f"refusing the status name {context!r}: empty, or it holds a line break")
     api(f"repos/{_repo(slug)}/statuses/{_seg(sha, 'the commit')}", "POST",
-        {"state": state, "context": context, "description": " ".join(str(description).split())[:140]})
+        {"state": state, "context": context, "description": " ".join(str(description or "").split())[:140]})
 
 
 def permission(slug, login) -> str:

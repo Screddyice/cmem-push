@@ -302,3 +302,28 @@ def test_a_diff_keeps_windows_line_ends(git_repo):
     git_repo.git("commit", "-q", "-m", "windows file")
     text = gitio.diff_text(git_repo.path, "HEAD~1", "HEAD")
     assert "+one\r\n+two\r" in text  # gitio drops only the final line feed of git's output
+
+
+def test_a_git_that_fails_is_not_read_as_a_ref_that_is_not_there(git_repo, tmp_path):
+    """rev-parse exits 1 for a ref that is not there and 128 when it could not look. Only the first is a no."""
+    assert gitio.ref_exists(git_repo.path, "HEAD") is True
+    assert gitio.ref_exists(git_repo.path, "no-such-branch") is False
+    with pytest.raises(gitio.GitError):
+        gitio.ref_exists(tmp_path, "HEAD")  # not a repository: git could not answer
+
+
+def test_a_ref_asked_about_is_checked_like_every_other_name(git_repo):
+    for call in (lambda: gitio.head_sha(git_repo.path, "--all"), lambda: gitio.ref_exists(git_repo.path, "--all")):
+        with pytest.raises(gitio.GitError) as caught:
+            call()
+        assert "option" in str(caught.value)
+
+
+@pytest.mark.parametrize("refspec", ["HEAD:+refs/heads/main", "HEAD:main:staging", "HEAD:"])
+def test_a_push_target_that_is_not_one_branch_name_is_refused_before_git_runs(git_repo, refspec):
+    """git reads HEAD:+refs/heads/main as a new branch called "+refs/heads/main", not as a forced push."""
+    before = git_repo.git("ls-remote", "origin")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(git_repo.path, refspec)
+    assert "refusing" in str(caught.value)
+    assert git_repo.git("ls-remote", "origin") == before
