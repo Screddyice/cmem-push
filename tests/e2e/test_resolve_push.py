@@ -146,3 +146,19 @@ def test_the_base_branch_is_never_pushed_to(run_cli, world):
     code, data, _ = resolve(run_cli, world, "--pr", "7")
     assert code == 3 and "base or production branch" in data["prs"][0]["reason"]
     assert remote(world, "origin/main") == world.repo.git("rev-parse", "main")
+
+
+def test_open_gaps_the_model_changed_nothing_for_get_no_finished_comment_and_the_head_is_left(run_cli, world):
+    head = world.pr(2, [("f2.txt", "x\n")])["headRefOid"]
+    world.publish()
+    world.gh.rule(r"^pr comment 2 --repo acme/widget --body-file -$", "", first=True)
+    records.add_pr_action(SLUG, 2, head, "triaged", verdict="REWORK", confidence=0.9, note="x.\nGaps:\n1. add a test")
+    world.router.steps({"reply": "FILES: none\nCAUSE: looks fine to me"})
+    code, data, err = resolve(run_cli, world, "--pr", "2")
+    assert code == 3 and data["prs"][0]["state"] == "blocked" and remote(world, "origin/pr-2") == head, err
+    comment, = world.gh.calls(r"^pr comment")
+    assert "finished on this branch" not in comment["stdin"] and "nothing to change for 1 open gap" in comment["stdin"]
+    last = records.last_pr_action(SLUG, 2)
+    assert (last["action"], last["sha"]) == ("blocked", head) and "nothing to change for 1 open gap" in last["note"]
+    code, data, err = run_cli("resolve", "--json", "--all", cwd=world.repo.path)
+    assert data and json.loads(data)["prs"][0]["state"] == "skipped", "that head is not tried again"

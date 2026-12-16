@@ -37,7 +37,7 @@ def _one(repo, slug, cfg, pr, rules, always) -> tuple[dict, object]:
     number, head = int(pr["number"]), pr["headRefOid"]
     row = {"pr": number, "head": head, "branch": pr.get("headRefName") or "", "state": "nothing", "reason": "",
            "kinds": [], "attempts": 0, "diagnosis": "", "failures": [], "restored": [], "commits": [], "notes": [],
-           "new_head": None, "worktree": None, "would_push": None, "pushed": None, "gaps": [], "work": []}
+           "new_head": None, "worktree": None, "would_push": None, "pushed": None, "gaps": [], "work": [], "unchanged": False}
     last = records.last_pr_action(slug, number)
     if not always and last and last["action"] in LEFT_ALONE and last["sha"] == head:
         return {**row, "state": "skipped", "reason": f"recorded {last['action']} on this head: {last['note']}"}, None
@@ -68,6 +68,9 @@ def _one(repo, slug, cfg, pr, rules, always) -> tuple[dict, object]:
     row.update(diagnosis=done[-1].diagnosis, failures=done[-1].failures)
     if not done[-1].verified:
         return {**row, "state": "blocked", "reason": "; ".join(done[-1].failures)}, job
+    if done[-1].kind == "gaps" and not done[-1].files and gaps:  # "FILES: none" closes no gap it was given
+        said = f"the model found nothing to change for {len(gaps)} open gap{'s' * (len(gaps) > 1)}"
+        return {**row, "state": "blocked", "reason": said, "failures": [said], "unchanged": True}, job
     new_head = gitio.head_sha(tree.path)
     return {**row, "state": "finished", "new_head": new_head, "would_push": f"{new_head[:7]} to {row['branch']}"}, job
 
@@ -134,4 +137,4 @@ def run(args) -> int:
     cli.emit(args, {"repo": slug, "prs": rows, "notes": models.notes, "changed": changed},
              "\n".join([*map(_line, rows), *models.notes, "; ".join(changed) or "Nothing was pushed or posted."] if rows
                        else ["No open PR to work on."]))
-    return 3 if "error" in states else 1 if "blocked" in states else 0
+    return 3 if "error" in states or any(row.get("unchanged") for row in rows) else 1 if "blocked" in states else 0

@@ -1063,6 +1063,12 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
   Exit 3 when no router or no model could be used (the remaining PRs are then not tried) or a
   PR could not be read. Exit 2 without `--pr` or `--all`, or for a PR that is not open.
+- A diagnosis that names no file to change (`FILES: none`) finishes a PR only when nothing was
+  left beyond what the worktree step already did (the base merged in, generated files put back).
+  When gaps from triage or from blocking findings are open, the PR is `blocked` and the run exits 3:
+  the report says "the model found nothing to change for N open gaps". With `--push` it gets the
+  "could not finish" comment, never "finished on this branch", and `--all` does not try that head
+  again.
 
 `--push` delivers a result that passed every check. It needs write permission on the repo; without
 it the command exits 3 before any model is asked.

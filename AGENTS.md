@@ -478,6 +478,10 @@ failed `review` with blocking findings (those findings are the gap list).
    If verify fails, the loop runs again with the failure attached and the router told to escalate,
    up to `resolve.max_attempts` (2). After that the PR is recorded `blocked` and the diagnosis
    goes in one comment.
+   A diagnosis of `FILES: none` is finished only when nothing was left to close beyond what steps 1
+   and 2 already did. When gaps from a triage verdict or from blocking findings are open, it closed
+   none of them: the PR is `blocked`, exit 3, the record says "the model found nothing to change
+   for N open gaps", no "finished" comment is posted, and that head is not tried again.
 4. A hunk that matches a secret pattern is never sent to a model: exit 3.
 5. Without `--push` the result stays in the worktree and the report says what would be pushed.
    `--push` needs full mode and a branch maintainers may edit, or a branch in this repo. It pushes
