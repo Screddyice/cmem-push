@@ -2378,8 +2378,13 @@ gate should never do by accident:
   other commands still run and print a warning, and `doctor` lists the broken file and exits 3.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
-pushes to `staging` and `main`. Each job has 20 minutes. With every command in, the suite is about 2,450 tests
-and takes 11 minutes on a laptop, mostly end-to-end tests that drive git in throwaway repos.
+pushes to `staging` and `main`. With every command in, the suite is about 2,700 tests and takes
+13 minutes in one run on a laptop, mostly end-to-end tests that drive git in throwaway repos. So CI
+splits it into 4 parts that run side by side, in jobs named like `test (3.11, 1 of 4)`. A part takes
+3 to 4 minutes, and each job has 15. `tests/ci_parts.py` picks the files: it cuts the test files, in
+path order, into 4 runs of about equal size, and counts an end-to-end file three times. A new test
+file joins a part on its own. To run one part locally, run
+`python -m pytest -q $(python tests/ci_parts.py 2 4)`. Plain `python -m pytest -q` still runs everything.
 
 Reddy Review, the owner's QA bot, stays off in this repo: CMEM PUSH reviews and merges its own pull
 requests. `EXCLUDE_REPOS` in the bot's service turns it off, and `.shawns-qa.toml` is the backstop.
