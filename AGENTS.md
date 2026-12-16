@@ -415,8 +415,9 @@ failure is run again on its own before it counts. `commands.failures` is the reg
 failing test names out of the output; baseline on without it is a config error (exit 2). Storing
 a baseline again for the same repo, SHA and command replaces the old one. A test command that stops
 at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
-as a whole word) is never cleared: a failure already on the base would hide every test after it, so
-the step fails and says the baseline needs the whole suite to run, naming the flag.
+as a whole word) is never cleared, in `pr`, `stage`'s trial merge or `resolve`'s checks: a failure
+already on the base would hide every test after it, so the step fails and says the baseline needs
+the whole suite to run, naming the flag.
 `commands.typecheck` is never detected: it runs only when the repo sets it. Three more commands are
 read when set and have no default: `commands.setup` runs first in every clean worktree (to install
 dependencies), `commands.proof` runs only the changed tests in the red-first proof (`{files}` marks

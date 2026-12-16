@@ -131,6 +131,18 @@ def test_a_failing_command_fails_the_attempt_unless_the_base_fails_the_same_way(
     assert records.get_baseline(SLUG, job.tree.base, job.cfg["commands"]["test"])["failures"] == ["tests/test_old.py::test_flaky"]
 
 
+def test_a_test_command_that_stops_at_its_first_failure_is_never_cleared_by_the_base(world):
+    pr = world.pr(7, [("app.py", MINE)])
+    plan, solve = {"reply": "FILES: x.txt\nCAUSE: c"}, {"write": {"x.txt": "x\n"}}
+    world.router.steps(plan, solve, plan, solve)
+    # The run stops at test_flaky, which also fails on the base: a failure after it would never be seen.
+    job = start(world, pr, {"commands": {"test": "sh -c 'echo FAILED tests/test_old.py::test_flaky; exit 1' pytest -x",
+                                         "baseline": True, "failures": r"FAILED (\S+)"}})
+    done = loop.work(job, "gaps", ["g"])
+    assert not done.verified and "test failed" in done.failures[0]
+    assert "the baseline cannot clear it: -x stops the run at the first failure" in done.failures[0]
+
+
 def test_the_path_gates_cover_what_the_solver_wrote(world):
     pr = world.pr(7, [("app.py", MINE)])
     job = start(world, pr, {"paths": {"forbidden": [{"glob": "secrets/**", "why": "never in a PR"}]}})
