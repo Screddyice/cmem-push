@@ -196,3 +196,51 @@ def test_a_command_the_tool_does_not_know_must_still_be_text(git_repo, value):
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert "commands.typecheck" in str(caught.value)
+
+
+def test_a_name_the_pattern_allows_but_git_refuses_is_not_a_branch(git_repo):
+    """release.lock has only allowed characters; git check-ref-format still refuses it."""
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": "release.lock"}))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert '"base" must be a branch name' in str(caught.value)
+
+
+def test_a_build_file_that_is_not_utf8_is_a_config_error_not_a_guess(git_repo):
+    (git_repo.path / "Makefile").write_bytes(b"test:\n\tpytest \xff\xfe\n")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert "Makefile" in str(caught.value) and "UTF-8" in str(caught.value)
+
+
+@pytest.mark.parametrize("data, named", [({"commands": {"items": "npm run items"}}, "commands.items"),
+                                         ({"keys": 1}, '"keys"'),
+                                         ({"review": {"get": "high"}}, "review.get"),
+                                         ({"review": {"reviewers": {"keys": "security"}}}, "review.reviewers.keys"),
+                                         ({"deploy": {"smoke": {"update": "x"}}}, "deploy.smoke.update")])
+def test_a_key_that_would_read_back_as_a_dictionary_method_is_refused(git_repo, data, named):
+    """cfg.commands.items would hand back the dictionary's own items method, not the command."""
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(data))
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert named in str(caught.value)
+
+
+@pytest.mark.parametrize("name", [".cmem-push.json", "Makefile"])
+def test_a_link_that_points_nowhere_is_a_config_error_not_an_absent_file(git_repo, name):
+    (git_repo.path / name).symlink_to(git_repo.path / "gone")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert name in str(caught.value)
+
+
+def test_a_method_name_inside_a_list_of_objects_is_refused_too(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text('{"deploy": {"targets": [{"name": "a"}, [{"items": "prod"}]]}}')
+    with pytest.raises(config.ConfigError, match=r"deploy\.targets\[1\]\[0\]\.items"):
+        config.load(git_repo.path)
+
+
+@pytest.mark.parametrize("name", ["AHEAD", "OVERHEAD", "release-HEAD"])
+def test_a_branch_that_only_ends_in_head_is_a_branch(git_repo, name):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": name}))
+    assert config.load(git_repo.path).base == name
