@@ -1993,8 +1993,8 @@ file that is a link pointing nowhere is an error, not a missing file.
 The environment settings are named in `.env.example` (names only). A test fails when a setting
 written out in the source is missing from it, when a `CMEM_PUSH_*` name in it is missing from the
 environment table in `AGENTS.md`, which says what each one does, or when a setting in
-`config.DEFAULTS` is missing from the config blocks here or in `AGENTS.md`. These environment
-variables change where things live:
+`config.DEFAULTS` is missing from the config block here or from the one in `AGENTS.md` (both must
+list it). These environment variables change where things live:
 
 | Variable | Default | Purpose |
 |---|---|---|
