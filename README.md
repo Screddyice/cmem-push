@@ -221,12 +221,15 @@ code.
   row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
   ledger with a note that starts `disputed:`.
 - Lockfiles, `limits.exclude` and generated files are not sent to the reviewer, as they are not
-  counted against the size limit. The report names each file left out. The hash in the status is
-  still the hash of the whole diff.
-- A pass belongs to the diff it was given for. The status description ends with a hash of the
-  reviewed diff (`diff:<16 hex>`). When a PR gets a new head with the same diff, byte for byte (a
-  rebase, a restack after a part below it changed, a reworded commit), the pass is carried to the
-  new head: a new success status and one short comment, and no reviewer or scorer is asked. The
+  counted against the size limit. The report names each file left out. The hash in the status still
+  covers them.
+- A pass belongs to the change it was given for. The status description ends with a hash of that
+  change (`diff:<16 hex>`): the lines the PR adds or removes, in order, with their file names and
+  any rename or mode change (`src/cmem_push/changes.py`). Line numbers and the unchanged lines
+  around a change are not in it. When a PR gets a new head with the same change (a rebase, a restack
+  after a part below it changed, a reworded commit), the pass is carried to the new head: a new
+  success status and one short comment, and no reviewer or scorer is asked. The same lines moved to
+  another place in the same file also count as the same change; `--force` reviews them. The
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the PR's force pushes on GitHub and
   from the ledger. `--force` reviews the head anyway. `--json` has `carried_from`.
@@ -353,6 +356,13 @@ them one at a time.
   file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
   not block.
 - A later round asks a different reviewer only about the pieces that did not pass.
+- Only what changed is reviewed again. A piece that passed is remembered by the same kind of
+  hash of its own lines, in the run row of the ledger (`pulls[].pieces`). On a new head, a piece
+  with the same hash is kept with its score and not sent again, so a fix to one file sends one
+  piece back, not all of them. The comment says which pieces were kept, and `--json` has `reused`.
+  The memory is this machine's own ledger: a runner that starts with an empty one reviews every
+  piece. When every piece passed before, all are reviewed, because a verdict needs a review.
+  `--force` keeps nothing.
 - When nobody answers on a piece either, the diff is cut once more, to half the size. Nobody
   answering on those is exit 3 with no status. A model that is signed out or out of credits is
   never asked again with less: that is a skip, not a size problem.
@@ -365,18 +375,21 @@ the head with `commands.test` and a time limit of 15 minutes.
 | Result | When | What it means |
 |---|---|---|
 | `confirmed` | The new test fails, and the head's tests pass without it | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
-| `disputed` | The test passes, or the model wrote none and said why | The finding does not block. It is shown to the scorer and in the report as disputed, with the evidence |
+| `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, or a head whose tests already fail | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
-when it staged or committed the change, so its own fix cannot make its test pass. With a score under the threshold and nothing confirmed, the
+when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
+PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
+the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.
 
 - The `cmem-push/review` status goes on the PR's head: `success` for a pass, `failure` otherwise.
   Its description says why in at most 140 characters and always ends with `diff:<hash>`, a
-  16-character hash of the diff that was reviewed.
+  16-character hash of the change that was reviewed.
 - One PR comment lists each round with its reviewer, model, how the reviewer was chosen, score and
   finding counts, then every finding with its ledger id, then what the review used: the repo rule
   files read and skipped, the lessons given and the sources that were down, the threads already on

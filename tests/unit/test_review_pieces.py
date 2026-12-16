@@ -142,7 +142,7 @@ def test_a_blocking_finding_about_a_file_in_another_piece_is_asked_again_there_b
     item, = outcome.rounds[0].items
     assert outcome.decision == "pass" and (item.state, item.blocks) == ("disputed", False)
     assert item.why == "devin did not find it in piece 3, where src/gamma.py is"
-    assert "disputed this round, so it does not block" in seen[0] and "Blocking findings this round (0)" in seen[0]
+    assert "checked and disproven this round, so it is not open" in seen[0] and "Blocking findings this round (0)" in seen[0]
 
 
 def test_a_finding_that_names_its_own_piece_or_no_changed_file_counts_without_a_second_look(cfg, fake_jury, scores):

@@ -44,8 +44,8 @@ def test_a_clean_pr_passes_and_the_status_comment_and_hosted_request_go_on_its_h
     assert row["id"] in data["records"]["reviews"] and row["cost"] > 0
     run = ledger.last("review", repo="acme/widget")
     assert run["outcome"] == "ok" and run["detail"]["run"]["jev_calls"] == 2
-    assert run["detail"]["pulls"] == [{"pr": 7, "sha": sha, "outcome": "pass", "score": 0.93,
-                                       "carried_from": "", "records": data["records"]}]
+    assert run["detail"]["pulls"] == [{"repo": "acme/widget", "pr": 7, "sha": sha, "outcome": "pass", "score": 0.93,
+                                       "carried_from": "", "pieces": {}, "records": data["records"]}]
     assert [step["name"] for step in run["detail"]["steps"]] == [
         "pull request", "diff", "carry", "brief", "earlier findings", "route", "review", "publish"]
 

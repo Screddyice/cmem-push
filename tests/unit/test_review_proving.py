@@ -139,3 +139,17 @@ def test_the_head_is_tested_without_the_new_test_only_once_for_all_findings(repo
         proof.prove(second)
     assert len(runs) == 3 and first.state == second.state == "confirmed"
     assert first.test.endswith("/1/tests/tenant.sh") and second.test.endswith("/2/tests/tenant.sh")
+
+
+def test_a_forks_code_is_not_run_here_unless_the_runner_says_it_may_be(repo, fake_router, monkeypatch):
+    fake_router.set(entry=SERVED, files={"tests/tenant.sh": FAILING})
+    item = finding()
+    with prover(repo, fork=True) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, fake_router.calls()) == ("unproven", True, [])
+    assert item.why == ("the head is on a fork, and a fork's code is not run on this machine (set "
+                        "CMEM_PUSH_PROVE_FORKS=1 where that is safe)")
+    monkeypatch.setenv("CMEM_PUSH_PROVE_FORKS", "1")
+    with prover(repo, fork=True) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and len(fake_router.calls()) == 1

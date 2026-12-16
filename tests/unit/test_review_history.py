@@ -97,3 +97,16 @@ def test_only_the_newest_findings_are_listed_when_there_are_many(heads, fake_jev
     lines = history.earlier(reviewing.Run(), repo, REPO, 7, new, "diff")
     assert len(lines) == history.LISTED + 1 and lines[0] == "(5 older findings are not listed)"
     assert "finding 44" in lines[-1] and all(len(line) < 400 for line in lines)
+
+
+def test_a_disproven_finding_is_listed_with_its_whole_evidence_and_the_list_stays_small_enough_to_score(heads, fake_jev):
+    repo, old, new = heads
+    why = "disputed: the test claude-opus-5-5 wrote for it (tests/unit/test_the_tenant_filter_of_delete.py) passes on this head"
+    one, = seed(old, "[blocking] a")
+    records.set_finding_outcome(one, "dismissed", why)
+    assert history.earlier(reviewing.Run(), repo, REPO, 7, new, "diff")[0].endswith(f"[blocking] a (dismissed: {why})")
+    for ident in seed(old, *[f"[blocking] finding {n} " + "x" * 400 for n in range(40)]):
+        records.set_finding_outcome(ident, "dismissed", "disputed: " + "y" * 900)
+    lines = history.earlier(reviewing.Run(), repo, REPO, 7, new, "diff")
+    assert sum(map(len, lines)) <= history.LIST_CHARS + 60 and "finding 39" in lines[-1]
+    assert lines[0] == f"({41 - len(lines) + 1} older findings are not listed)" and lines[-1].endswith("...)")

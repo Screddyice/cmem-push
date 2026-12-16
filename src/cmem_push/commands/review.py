@@ -58,7 +58,7 @@ def run(args) -> int:
         result = pullreview.review_pull(args, args.config, models, ref, opts)
     finally:  # what the run learned about its models is kept even when the review could not finish
         args.detail["run"] = dataclasses.asdict(models)
-    args.detail["pulls"].append(_kept(result))
+    args.detail["pulls"].append(_kept(args, result))
     data, lines, code = result.to_dict(), [_text(args, result, quiet)], result.exit_code
     if result.split:  # the parts of the stack are reviewed instead, each on its own
         parts = _each(args, models, opts, quiet, [{"number": number} for number in result.split], seen={result.number})
@@ -68,9 +68,10 @@ def run(args) -> int:
     return code
 
 
-def _kept(result) -> dict:
-    return {"pr": result.number, "sha": result.sha, "outcome": result.outcome, "score": result.score,
-            "carried_from": result.carried_from, "records": result.records}
+def _kept(args, result) -> dict:
+    """What the run row keeps of one pull request. "pieces" is what a later head may keep: see pullreview."""
+    return {"repo": args.slug, "pr": result.number, "sha": result.sha, "outcome": result.outcome, "score": result.score,
+            "carried_from": result.carried_from, "pieces": result.piece_passes, "records": result.records}
 
 
 def _each(args, models, opts, quiet, listed, seen=()) -> dict:
@@ -97,7 +98,7 @@ def _each(args, models, opts, quiet, listed, seen=()) -> dict:
                 continue
             results.append(one)
             lines.append(_text(args, one, quiet))
-            args.detail["pulls"].append(_kept(one))
+            args.detail["pulls"].append(_kept(args, one))
             queue[:0] = [{"number": part} for part in one.split]  # a draft part is still reviewed: it was named
     finally:
         args.detail["run"] = dataclasses.asdict(models)

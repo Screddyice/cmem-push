@@ -2,9 +2,9 @@
 
     old = carrying.find(slug, cfg, run, number, sha, diff_hash)    # the earlier head whose pass moves to sha
 
-When a pull request gets a new head whose diff is byte for byte the one that passed before (a rebase, a
-restack after a part below it changed), the pass is carried instead of asking every reviewer again. The
-hash of the reviewed diff is in the status description. A pass is carried only from a status whose
+When a pull request gets a new head that adds and removes the same lines in the same files as one that
+passed before (a rebase, a restack after a part below it changed), the pass is carried instead of asking
+every reviewer again. The hash of the reviewed change (changes.py) is in the status description. A pass is carried only from a status whose
 creator `stage` would trust: an admin of the repo, or a login in review.trusted_reviewers. Anyone with
 write access can post a status, so the creator is checked, not just the hash.
 """

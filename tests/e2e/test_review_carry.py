@@ -1,4 +1,4 @@
-"""End to end: a pass moves to a new head only with the same diff and a trusted status."""
+"""End to end: a pass moves to a new head only with the same change and a trusted status."""
 import json
 
 from cmem_push import ledger, records
@@ -11,9 +11,9 @@ def review(run_cli, scene, *more):
     return code, json.loads(out), err
 
 
-def passed(run_cli, scene, fake_jury, fake_jev):
+def passed(run_cli, scene, fake_jury, fake_jev, content="print('a')\n"):
     """Review head one to a pass, and give the fake gh the status the command set on it."""
-    old = scene.head("app.py", "print('a')\n")
+    old = scene.head("app.py", content)
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
     fake_jev.set(answers={"safe_to_merge": {"noul": 0.93}})
     code, data, err = review(run_cli, scene)
@@ -21,13 +21,18 @@ def passed(run_cli, scene, fake_jury, fake_jev):
     return old, scene.statuses()[-1], data["diff_hash"]
 
 
+def had(scene, old, status, creator="octo"):
+    """Give the fake gh the status the command set on an earlier head."""
+    scene.gh.rule(rf"^api repos/acme/widget/commits/{old}/statuses", [
+        {"context": "cmem-push/review", "state": status["state"], "description": status["description"],
+         "creator": {"login": creator}}], first=True)
+
+
 def reworded(scene, old, status, creator="octo", **more):
     """A new head with the same diff (the commit message changed), and the old head's status as GitHub has it."""
     scene.repo.git("commit", "-q", "--amend", "-m", "reworded")
     scene.repo.git("push", "-q", "--force", "origin", f"HEAD:refs/heads/{scene.branch}")  # the throwaway origin
-    scene.gh.rule(rf"^api repos/acme/widget/commits/{old}/statuses", [
-        {"context": "cmem-push/review", "state": status["state"], "description": status["description"],
-         "creator": {"login": creator}}], first=True)
+    had(scene, old, status, creator)
     return scene.at(push=False, **more)
 
 
@@ -37,18 +42,40 @@ def test_a_rebase_with_the_same_diff_carries_the_pass_and_asks_no_reviewer(run_c
     new = reworded(scene, old, status)
     code, data, err = review(run_cli, scene)
     assert (code, data["outcome"], data["sha"], data["carried_from"], data["diff_hash"]) == (0, "pass", new, old, digest), err
-    assert data["reason"] == (f"the diff is the one that passed on {old[:12]}, byte for byte, so that pass was carried to "
-                              "this head")
+    assert data["reason"] == (f"it adds and removes the same lines as {old[:12]}, which passed, so that pass was carried "
+                              "to this head")
     assert (len(fake_jury.calls("ask_peer")), len(fake_jev.calls())) == (asked, scored), "no reviewer and no scorer"
     last = scene.statuses()[-1]
     assert (last["sha"], last["state"]) == (new, "success") and last["description"].endswith(f" diff:{digest}")
     body = scene.comments()[-1]
-    assert f"Head `{new[:12]}` into `staging`. The diff is the one that passed on {old[:12]}" in body
+    assert f"Head `{new[:12]}` into `staging`. It adds and removes the same lines as {old[:12]}" in body
     assert "/devin review" not in body and "### What the review used" not in body
     assert [row["sha"] for row in records.reviews("acme/widget", 7)] == [old], "a carried pass is not a review"
     assert records.last_pr_action("acme/widget", 7) is None, "the last PR action decides triage; a carry is not one"
     pull, = ledger.recent_runs(1, command="review")[0]["detail"]["pulls"]
     assert (pull["sha"], pull["outcome"], pull["carried_from"]) == (new, "pass", old) and "\ncarry: " in err
+
+
+def test_a_restack_over_a_changed_base_carries_the_pass_though_line_numbers_and_context_moved(run_cli, scene, fake_jury,
+                                                                                              fake_jev):
+    repo, lines = scene.repo, [f"line {n}\n" for n in range(30)]
+    repo.git("checkout", "-q", "staging")
+    repo.commit("app.py", "".join(lines))
+    repo.git("push", "-q", "origin", "staging")
+    repo.git("checkout", "-q", "-B", scene.branch, "staging")
+    old, status, digest = passed(run_cli, scene, fake_jury, fake_jev, "".join([*lines[:20], "new\n", *lines[21:]]))
+    below = ["top\n"] * 4 + [*lines[:18], "near\n", *lines[19:]]  # the part below grew, right up to this change
+    repo.git("checkout", "-q", "staging")
+    repo.commit("app.py", "".join(below))
+    repo.git("push", "-q", "origin", "staging")
+    repo.git("checkout", "-q", "-B", scene.branch, "staging")
+    repo.commit("app.py", "".join(below).replace("line 20\n", "new\n"))
+    repo.git("push", "-q", "--force", "origin", f"HEAD:refs/heads/{scene.branch}")  # the throwaway origin
+    had(scene, old, status)
+    new = scene.at(push=False)
+    code, data, err = review(run_cli, scene)
+    assert (code, data["sha"], data["carried_from"], data["diff_hash"]) == (0, new, old, digest), err
+    assert len(fake_jury.calls("ask_peer")) == 1
 
 
 def test_a_changed_diff_or_an_untrusted_status_is_reviewed_again(run_cli, scene, fake_jury, fake_jev):

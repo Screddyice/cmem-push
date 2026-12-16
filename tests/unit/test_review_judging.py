@@ -139,22 +139,27 @@ def test_a_blocking_finding_is_put_to_the_proof_before_it_blocks(cfg, fake_jury,
     assert outcome.decision == "pass" and proved == ["app.py:7 the delete has no tenant filter"]
     assert (blocking.state, blocking.blocks, minor.state) == ("disputed", False, "")
     assert "Blocking findings this round (0)" in seen[0]
-    assert "disputed this round, so it does not block (the test devin wrote for it passes on this head)" in seen[0]
+    assert ("checked and disproven this round, so it is not open: [blocking] app.py:7 the delete has no tenant filter. "
+            "Evidence: the test devin wrote for it passes on this head") in seen[0]
+    assert "One hole." not in seen[0], "the summary was written before the check"
+    assert "Its summary: left out, because it was written before a finding of this review was disproven" in seen[0]
 
     def confirm(item):
         item.state, item.why, item.test = "confirmed", "a test written by devin fails on this head", "/proofs/t.py"
     outcome = judging.judge(reviewing.Run(), cfg, ["codex", "devin"], subject(), prove=confirm)
-    assert (outcome.decision, len(outcome.rounds)) == ("fail", 1)
+    assert (outcome.decision, len(outcome.rounds)) == ("fail", 1) and "Its summary: One hole." in seen[1]
     assert outcome.reason == "1 blocking finding in round 1, 1 confirmed by a failing test"
 
 
 def test_a_disputed_finding_and_a_low_score_get_another_round_and_the_next_reviewer_is_told(cfg, fake_jury, scores):
     fake_jury.set(chain=["codex", "devin"], peers={"codex": CHANGES, "devin": APPROVE})
-    scores(0.5, 0.9)
+    seen = scores(0.5, 0.9)
 
     def dispute(item):
         item.state, item.why = "disputed", "no test was written"
     outcome = judging.judge(reviewing.Run(), cfg, ["codex", "devin"], subject(), prove=dispute)
     assert (outcome.decision, len(outcome.rounds)) == ("pass", 2)
-    assert ("- round 1, codex: [blocking] app.py:7 the delete has no tenant filter (disputed)"
-            in fake_jury.calls("ask_peer")[1]["content"])
+    line = "round 1, codex: [blocking] app.py:7 the delete has no tenant filter (disproven: no test was written)"
+    assert f"- {line}" in fake_jury.calls("ask_peer")[1]["content"] and line in seen[1]
+    assert "raise it again only for a reason its evidence does not answer" in fake_jury.calls("ask_peer")[1]["content"]
+    assert "Its summary: Nothing wrong found." in seen[1], "nothing in round 2 was disproven"

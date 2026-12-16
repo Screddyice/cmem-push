@@ -2,20 +2,21 @@
 
     result = review_pull(args, cfg, run, "7", Options(publish=True))
 
-The diff is made here from the PR's merge base to its head, byte for byte. A head that already has a
-cmem-push/review status is left alone unless forced, and a head whose diff already passed on an
-earlier head takes that pass without a new review. Whatever cannot be read, fetched or asked raises
+The diff is made here from the PR's merge base to its head. A head that already has a cmem-push/review
+status is left alone unless forced, and a head that changes the same lines as one that already passed
+takes that pass without a new review. Whatever cannot be read, fetched or asked raises
 a CmemError that says so: a review that did not run is exit 3 and never sets a status.
 """
 import re
 from dataclasses import dataclass
 
-from . import (CmemError, briefing, carrying, context, gh, gitio, handoff, history, judging, lessons, parking, paths,
-               pieces, proving, records, routing, steps, verdicts)
+from . import (CmemError, briefing, carrying, changes, context, gh, gitio, handoff, history, judging, ledger, lessons,
+               parking, paths, pieces, proving, records, routing, steps, verdicts)
 from .secrets import SECRET, has_secret
 
 FIELDS = "number,title,body,url,state,isDraft,author,baseRefName,headRefName,headRefOid,labels,isCrossRepository"
 VERDICTS = ("success", "failure", "error")  # a pending status is no verdict
+RUNS = 200  # review runs looked through for pieces that passed before
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
@@ -65,7 +66,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
         start = _fetch(repo, pr)
         diff = paths.diff(repo, start, sha)
         names = list(dict.fromkeys(item.path for item in paths.split_diff(diff)))
-        result.diff_hash = verdicts.diff_hash(diff)
+        result.diff_hash = changes.digest(diff)
         if not names:
             raise CmemError(f"PR #{number} changes nothing against {base}, so there is nothing to review", exit_code=2)
         if has_secret(diff):  # jury.ask and jev would refuse it too; said here so the PR gets an answer
@@ -83,7 +84,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                 step.skip("no earlier head passed with this diff")
         if old:
             result.outcome, result.carried_from = "pass", old
-            result.reason = (f"the diff is the one that passed on {old[:12]}, byte for byte, so that pass was "
+            result.reason = (f"it adds and removes the same lines as {old[:12]}, which passed, so that pass was "
                              "carried to this head")
             _publish(args, cfg, run, result, opts, hosted=False, labelled=labelled)
             return result
@@ -112,7 +113,8 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
             stat=gitio.diff_stat(repo, start, sha), names=names, pairs=list(cfg.split.pairs),
             file_map=lambda: pieces.file_map(names, lambda name: _start(repo, sha, name)),
             checks=_checks(slug, sha), rules=rules.text(), lessons=learned.text(), threads=threads, threads_cut=cut,
-            flagged=briefing.flagged_text(paths.groups(names, flagged=list(cfg.paths.flagged))["flagged"]))
+            flagged=briefing.flagged_text(paths.groups(names, flagged=list(cfg.paths.flagged))["flagged"]),
+            passed={} if opts.force else piece_passes(slug, number))
     with steps.step(args, opts.label + "earlier findings"):
         result.earlier = history.earlier(run, repo, slug, number, sha, diff)
     with steps.step(args, opts.label + "route"):
@@ -121,11 +123,11 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                               {"title": title, "paths": names, "bytes": len(diff.encode("utf-8", "surrogateescape"))})
         result.routed_by = route.routed_by
     with steps.step(args, opts.label + "review") as step:
-        with proving.Prover(run, cfg, repo, slug, number, sha) as proof:
+        with proving.Prover(run, cfg, repo, slug, number, sha, fork=bool(pr.get("isCrossRepository"))) as proof:
             outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(slug, result, run),
                                     proof.prove)
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
-        result.pieces = outcome.pieces
+        result.pieces, result.reused, result.piece_passes = outcome.pieces, outcome.reused, outcome.passes
         result.heads = parking.heads(slug, number, sha)
         result.parked = parking.due(cfg, result, result.heads)
         if result.exit_code:
@@ -150,6 +152,19 @@ def _publish(args, cfg, run, result, opts, hosted=True, labelled=False) -> None:
     elif opts.comment:
         with steps.step(args, opts.label + "comment"):
             gh.pr_comment(args.slug, result.number, body)
+
+
+def piece_passes(slug, number) -> dict:
+    """Piece digest -> score for the pieces of this pull request that passed in an earlier run here. It
+    is read from this machine's own run rows, which only this tool writes; a machine without them
+    (a fresh CI runner) keeps nothing and reviews every piece."""
+    found = {}
+    for row in ledger.recent_runs(RUNS, command="review"):  # newest first, so the newest score for a piece wins
+        for pull in (row.get("detail") or {}).get("pulls") or []:
+            if pull.get("repo") == slug and pull.get("pr") == number:
+                for digest, score in (pull.get("pieces") or {}).items():
+                    found.setdefault(digest, score)
+    return found
 
 
 def _recorder(slug, result, run):
