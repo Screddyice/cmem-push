@@ -1,0 +1,176 @@
+import json
+import sys
+import time
+
+import pytest
+
+from cmem_push import CmemError, jury
+from fakes.model_fakes import APPROVE, CHANGES, fake_jury  # noqa: F401
+
+FOUR = ["codex", "cursor", "devin", "grok"]
+DOWN = {"ok": False, "kind": "auth", "reason": "401"}
+
+
+def test_reviewers_keeps_the_jurys_order(fake_jury):
+    fake_jury.set(chain=FOUR)
+    assert jury.reviewers("claude") == FOUR
+    assert fake_jury.calls("chain")[0]["author"] == "claude"
+
+
+def test_reviewers_never_include_the_author_or_its_model_family(fake_jury):
+    fake_jury.set(chain=["claude", "codex", "cursor", "devin"],
+                  models={"cursor": "claude-opus-5-5-high", "devin": "swe-2-flash-medium"})
+    assert jury.reviewers("claude") == ["codex", "devin"]
+    fake_jury.set(chain=["claude", "codex", "cursor"], models={"cursor": "gpt-5.3-codex-high"})
+    assert jury.reviewers("codex") == ["claude"]
+    assert jury.reviewers("cursor") == ["claude", "codex"]  # cursor has no family of its own, and is still left out
+
+
+def test_a_reviewer_in_an_outage_is_skipped_with_the_reason(fake_jury):
+    fake_jury.set(chain=FOUR, outages={"codex": 4102444800})
+    run = jury.Run()
+    assert jury.reviewers("claude", run) == ["cursor", "devin", "grok"]
+    assert run.skipped == {"codex": "the jury lists it as in an outage"}
+
+
+def test_a_provider_the_router_marks_all_unavailable_is_skipped(fake_jury):
+    now = time.time()
+    fake_jury.set(chain=FOUR)
+    fake_jury.availability({
+        "codex": {"gpt-a": {**DOWN, "checked": now - 60}, "gpt-b": {**DOWN, "checked": now - 90}},
+        "cursor": {"composer": {"ok": True, "checked": now}, "opus": {**DOWN, "checked": now}},   # one still serves
+        "devin": {"swe": {**DOWN, "checked": now - 25 * 3600}},                                      # too old to trust
+        "grok": {"grok-4": {"ok": False, "kind": "rate_limit", "reason": "429", "checked": now}},   # passes in minutes
+    })
+    run = jury.Run()
+    assert jury.reviewers("claude", run) == ["cursor", "devin", "grok"]
+    assert run.skipped == {"codex": "the router marks every codex model unavailable (401)"}
+    assert run.notes == []
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"codex": "down"}', '{"codex": {}}', '{"codex": {"m": 1}}'])
+def test_an_availability_file_that_cannot_be_read_skips_nobody_and_is_noted(fake_jury, content):
+    fake_jury.set(chain=FOUR)
+    fake_jury.availability(content)
+    run = jury.Run()
+    assert jury.reviewers("claude", run) == FOUR and run.skipped == {}
+    assert len(run.notes) == (0 if content == '{"codex": {}}' else 1)
+
+
+def test_no_availability_file_skips_nobody(fake_jury):
+    fake_jury.set(chain=FOUR)
+    run = jury.Run()
+    assert jury.reviewers("claude", run) == FOUR and run.skipped == {} and run.notes == []
+
+
+def test_a_reviewer_skipped_earlier_in_the_run_is_left_out(fake_jury):
+    fake_jury.set(chain=FOUR)
+    run = jury.Run()
+    run.skip("devin", "not signed in")
+    run.skip("devin", "a later reason does not replace the first")
+    assert jury.reviewers("claude", run) == ["codex", "cursor", "grok"]
+    assert run.skipped == {"devin": "not signed in"}
+
+
+def test_ask_returns_the_answer(fake_jury):
+    fake_jury.set(peers={"devin": CHANGES}, models={"devin": "swe-2-flash-medium"})
+    answer = jury.ask("devin", "Break it.\n", "the diff", "claude")
+    assert isinstance(answer, jury.Answer)
+    assert (answer.peer, answer.model, answer.verdict, answer.summary) == (
+        "devin", "swe-2-flash-medium", "changes_requested", "One hole.")
+    assert answer.findings == CHANGES["findings"] and answer.seconds >= 0
+    asked = fake_jury.calls("ask_peer")[0]
+    assert (asked["instructions"], asked["content"], asked["author"]) == ("Break it.\n", "the diff", "claude")
+
+
+@pytest.mark.parametrize("reason", [
+    "usage limit, resets 5pm", "not signed in", "You have hit your quota for this month",
+    "Error: 401 Unauthorized", "Your credit balance is too low", "Please log in again", "not installed",
+    "not included in your weekly usage", "invalid API key", "out of credits",
+])
+def test_an_auth_credit_quota_or_usage_error_is_a_skip(fake_jury, reason):
+    fake_jury.set(peers={"devin": {"fail": reason}})
+    failure = jury.ask("devin", "i", "c", "claude")
+    assert isinstance(failure, jury.Failure) and (failure.kind, failure.reason) == ("skipped", reason)
+
+
+def test_a_reviewer_the_jury_lists_as_out_is_a_skip(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE}, outages={"devin": 4102444800})
+    failure = jury.ask("devin", "i", "c", "claude")
+    assert (failure.kind, failure.reason) == ("skipped", "the jury lists it as in an outage")
+
+
+def test_a_timeout_inside_the_jury_is_timed_out_not_skipped(fake_jury):
+    fake_jury.set(peers={"devin": {"fail": "timed out after 150s"}})
+    assert jury.ask("devin", "i", "c", "claude").kind == "timed_out"
+
+
+def test_a_reviewer_over_the_limit_is_stopped_and_timed_out(fake_jury):
+    fake_jury.set(peers={"devin": {"sleep": 30}})
+    started = time.monotonic()
+    failure = jury.ask("devin", "i", "c", "claude", timeout=0.5)
+    assert (failure.kind, failure.peer) == ("timed_out", "devin") and "0.5s" in failure.reason
+    assert time.monotonic() - started < 10
+    assert jury.ASK_SECONDS == 200
+
+
+@pytest.mark.parametrize("entry", [{"fail": "reply was not a valid review"}, {"none": True}, {"shape": "lgtm"},
+                                   {"raise": "boom"}, {"fail": "segfault at line 401x"}])
+def test_any_other_failure_is_failed(fake_jury, entry):
+    fake_jury.set(peers={"devin": entry})
+    failure = jury.ask("devin", "i", "c", "claude")
+    assert isinstance(failure, jury.Failure) and failure.kind == "failed" and failure.reason
+
+
+def test_each_ask_is_its_own_process_and_the_jury_is_never_imported_here(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE, "codex": APPROVE})
+    jury.ask("devin", "i", "c", "claude")
+    jury.ask("codex", "i", "c", "claude")
+    pids = [call["pid"] for call in fake_jury.calls("ask_peer")]
+    assert len(set(pids)) == 2
+    assert not any("jury_module" in name or name == "cmem_push_jury" for name in sys.modules)
+
+
+def blocked(match):
+    return pytest.raises(jury.JuryError, match=match)
+
+
+def test_a_jury_missing_a_name_blocks_the_run(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE}, missing=["outages"])
+    with blocked("could not run.*no outages") as stop:
+        jury.ask("devin", "i", "c", "claude")
+    assert stop.value.exit_code == 3 and isinstance(stop.value, CmemError)
+    with blocked("no outages"):
+        jury.reviewers("claude")
+
+
+def test_no_jury_python_or_module_blocks_the_run(fake_jury, sandbox, monkeypatch):
+    fake_jury.set(chain=FOUR, peers={"devin": APPROVE})
+    monkeypatch.setenv("CMEM_PUSH_JURY_MODULE", str(sandbox / "gone.py"))
+    with blocked("gone.py"):
+        jury.reviewers("claude")
+    monkeypatch.setenv("CMEM_PUSH_JURY_PYTHON", str(sandbox / "no-python"))
+    with blocked("no-python"):
+        jury.ask("devin", "i", "c", "claude")
+    monkeypatch.delenv("CMEM_PUSH_JURY_PYTHON")  # and the temp HOME has no jury config to find one in
+    with blocked("CMEM_PUSH_JURY_PYTHON"):
+        jury.ask("devin", "i", "c", "claude")
+
+
+def test_a_bridge_that_prints_no_answer_blocks_the_run(fake_jury, sandbox, monkeypatch):
+    fake_jury.set(peers={"devin": APPROVE})
+    broken = sandbox / "python"
+    broken.write_text("#!/bin/sh\necho 'Traceback: it broke' >&2\nexit 1\n")
+    broken.chmod(0o755)
+    monkeypatch.setenv("CMEM_PUSH_JURY_PYTHON", str(broken))
+    with blocked("exit 1.*it broke"):
+        jury.ask("devin", "i", "c", "claude")
+
+
+@pytest.mark.parametrize("where", ["instructions", "content"])
+def test_a_secret_is_never_sent_to_a_reviewer(fake_jury, where):
+    fake_jury.set(peers={"devin": APPROVE})
+    key = "ghp_" + "a1B2" * 9
+    with blocked("secret pattern; nothing was sent"):
+        jury.ask("devin", key if where == "instructions" else "i", key if where == "content" else "c", "claude")
+    assert fake_jury.calls() == []

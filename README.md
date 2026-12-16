@@ -161,6 +161,37 @@ echo '{"op": "reviewers", "author": "claude"}' |
 Tests use `tests/fakes/jury_module.py`, a stand-in jury, through the `fake_jury` fixture in
 `tests/fakes/model_fakes.py`.
 
+## Reviewers
+
+`src/cmem_push/jury.py` is what a command calls to get a review. It never imports the jury. It runs
+the bridge above under `CMEM_PUSH_JURY_PYTHON`, one process per reviewer, and stops the process
+after 200 seconds.
+
+```python
+from cmem_push import jury
+
+run = jury.Run()                              # one per command run
+for peer in jury.reviewers("claude", run):    # "claude" wrote the change
+    result = jury.ask(peer, instructions, content, "claude")
+    if isinstance(result, jury.Answer):
+        break
+```
+
+- `reviewers(author, run)` gives the jury's order without the author and without any reviewer on the
+  author's model family.
+- `ask` returns an `Answer` (`peer`, `model`, `verdict`, `summary`, `findings`, `seconds`) or a
+  `Failure` whose `kind` says what to do next.
+- `skipped`: the reviewer is signed out, out of credits, over a quota or usage limit, in a jury
+  outage, or not installed. Call `run.skip(peer, reason)` and leave it out for the rest of the run.
+  `reviewers` also skips a reviewer before it is asked when the router's availability file
+  (`CMEM_PUSH_AVAILABILITY`, default `~/.local/state/model-routing/availability.json`) marked every
+  one of its models unavailable in the last 24 hours.
+- `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a skip.
+- `failed`: anything else. Try the next reviewer.
+- No failure is a pass. A jury that cannot run, or that lost one of the four functions the bridge
+  uses, raises `JuryError` (exit 3).
+- Text that matches a secret pattern is never sent to a reviewer.
+
 ## Development
 
 Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.
