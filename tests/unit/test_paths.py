@@ -247,6 +247,9 @@ def test_added_lines_of_a_real_diff_are_the_lines_of_the_new_files(change):
     for path, number, text in added:
         assert (repo.path / path).read_bytes().decode().split("\n")[number - 1] == text
     assert ("src/app.py", 4, "with a \r inside and caf\u00e9") in added  # a lone \r does not end a line
+    counted = repo.git("diff", "--numstat", base, head).splitlines()  # "added<TAB>removed<TAB>name" per file
+    assert len(added) == sum(int(line.split("\t")[0]) for line in counted if line[0] != "-")  # none missed
+    assert len({(path, number) for path, number, _ in added}) == len(added)
 
 
 def test_split_diff_names_every_file_and_keeps_every_byte():
