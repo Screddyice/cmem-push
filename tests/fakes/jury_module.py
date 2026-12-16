@@ -10,7 +10,14 @@ State file (JSON, path in CMEM_PUSH_FAKE_JURY_STATE), every key optional:
      "raises": {"outages": "boom"},            chain, model_for or outages raises RuntimeError with that message
                                                ("exit" calls sys.exit(7) in its place)
      "outages_shape": [1],                     what outages() returns, as is, in place of "outages"
-     "import_error": "No module named x"}      raise ImportError when loaded
+     "import_error": "No module named x",      raise ImportError when loaded
+     "run_default": 150}                       the default timeout of run(command, *, cwd, env=None, text=None,
+                                               timeout=70), which this module defines as the real jury does
+                                               (default 70; "missing": ["run"] takes it away)
+
+A peer entry may also hold {"runs": [70, 150, 5, null]}: before anything else, ask_peer calls run once
+per item with that timeout (null leaves the default), as the jury starts a reviewer CLI or a git helper.
+Each run call is logged as {"call": "run", "timeout": <the timeout it got>}.
 
 A peer entry is a review ({"verdict", "summary", "findings"}), {"fail": "<reason>"} to return None
 with that reason in FAILURE ("rebind": true puts a new FAILURE object in place of the old one, as a
@@ -69,6 +76,8 @@ def outages(now=None):
 def ask_peer(peer, instructions, content, use, author):
     _log("ask_peer", peer=peer, instructions=instructions, content=content, use=use, author=author)
     entry = _STATE.get("peers", {}).get(peer, {"fail": "not installed"})
+    for seconds in entry.get("runs", []):
+        run(["reviewer"], cwd=".") if seconds is None else run(["reviewer"], cwd=".", timeout=seconds)
     if "print" in entry:
         print(entry["print"], flush=True)
         os.write(1, (entry["print"] + "\n").encode())
@@ -89,6 +98,11 @@ def ask_peer(peer, instructions, content, use, author):
     if entry.get("none"):
         return None
     return {key: entry[key] for key in ("verdict", "summary", "findings")}
+
+
+def run(command, *, cwd, env=None, text=None, timeout=_STATE.get("run_default", 70)):
+    _log("run", timeout=timeout)
+    return ""
 
 
 for _name in _STATE.get("missing", []):
