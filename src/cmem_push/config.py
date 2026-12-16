@@ -133,9 +133,11 @@ def _read(path: Path) -> str:
     if path.is_dir():  # a folder of that name is not "no such file": detection must not pass over it
         raise ConfigError(f"{path}: is a folder, not a file")
     try:
-        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
     except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
         raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
+    except UnicodeDecodeError:  # a command read from half-decoded text would be a guess
+        raise ConfigError(f"{path}: is not UTF-8 text") from None
 
 
 def _npm(root: Path) -> dict[str, str]:
