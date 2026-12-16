@@ -30,11 +30,12 @@ QUESTION_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 class JevError(CmemError):
     """JEV could not be asked or did not answer. Blocked (exit 3), never a pass. refused is True when
-    the request was stopped before sending, which decide() never turns into a None."""
+    the request was stopped before sending, which decide() never turns into a None. answered is True
+    when JEV replied and the reply could not be used; cost is then what that reply said it cost, or None."""
 
-    def __init__(self, message: str, refused: bool = False):
+    def __init__(self, message: str, refused: bool = False, answered: bool = False, cost: float | None = None):
         super().__init__(message, exit_code=3)
-        self.refused = refused
+        self.refused, self.answered, self.cost = refused, answered, cost
 
 
 def decide(text, questions, context=None, timeout=30) -> dict | None:
@@ -71,14 +72,15 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     missing = [name for name in questions if not (isinstance(answers.get(name), dict) and answers[name])]
     if missing:  # an empty object is no answer either
         raise JevError(f"JEV gave no answer for: {', '.join(missing)}")
-    broken = [name for name, asked in questions.items()  # a score that is not a number must not look answered
-              if isinstance(asked, dict) and asked.get("type") == "noul" and probability(answers[name]) is None]
-    if broken:
-        raise JevError(f"JEV gave no usable answer for: {', '.join(broken)}")
     usage = result.get("usage")
     cost = usage.get("cost") if isinstance(usage, dict) else None
     known = isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0
-    return {"answers": answers, "cost": float(cost) if known else None, "clipped": clipped}
+    cost = float(cost) if known else None
+    broken = [name for name, asked in questions.items()  # a score that is not a number must not look answered
+              if isinstance(asked, dict) and asked.get("type") == "noul" and probability(answers[name]) is None]
+    if broken:  # the call was made and may have been billed, so the error carries what it cost
+        raise JevError(f"JEV gave no usable answer for: {', '.join(broken)}", answered=True, cost=cost)
+    return {"answers": answers, "cost": cost, "clipped": clipped}
 
 
 def _arguments(text, questions, context) -> tuple[dict, bool]:
