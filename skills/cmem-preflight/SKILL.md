@@ -23,6 +23,9 @@ what could fail.
 
 The result is the `cmem-push/preflight` status. `--review` sets `cmem-push/integration`, which
 `promote` needs when two staged PRs touched the same file. It asks models, so CI never runs it.
+A big diff is reviewed in pieces, and a rerun asks only about pieces that are new, changed or did
+not pass before; the report says how many were asked and how many carried. `--review --force`
+asks about every piece again.
 
 - `--no-publish` sets no status. `--from REF --to REF` checks one ref against another and sets
   none. `--out FILE` also writes the report to a file.
