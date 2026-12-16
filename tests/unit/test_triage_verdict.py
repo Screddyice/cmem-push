@@ -47,7 +47,7 @@ def test_a_reviewer_and_jev_agreeing_settles_the_verdict(cfg, fake_jury, fake_je
     fake_jev.set(answers=choice("REWORK"), cost=0.0004)
     found, run = judge(cfg)
     assert (found.name, found.next, found.confidence, found.settled) == ("REWORK", "finish", 0.93, True)
-    assert found.gaps == ["add a test for the shout"] and found.overlaps == 3
+    assert found.gaps == ("add a test for the shout",) and found.overlaps == 3
     assert found.reason == "the fix is right but has no test. Overlaps #3."
     assert [(o["reviewer"], o["verdict"], o["jev"]) for o in found.opinions] == [("codex", "REWORK", "REWORK")]
     assert (run.jev_calls, run.jev_cost) == (1, 0.0004)
@@ -155,6 +155,10 @@ def test_a_landing_verdict_with_gaps_cannot_be_built():
         dataclasses.replace(tv.Verdict("REWORK", "finish", 0.9, "no test.", gaps=["add a test"]), next="land")
     with pytest.raises(dataclasses.FrozenInstanceError):
         tv.Verdict("MERGE", "land", 0.9, "fine.").gaps = ["the token is logged"]
+    given = []
+    built = tv.Verdict("MERGE", "land", 0.9, "fine.", gaps=given)
+    given.append("the token is logged")
+    assert built.gaps == (), "a list changed afterwards does not reach a verdict that was built"
 
 
 @pytest.mark.parametrize("finding", ["[blocking] the token is logged", "the token is logged"],
@@ -164,7 +168,7 @@ def test_land_with_something_left_to_change_goes_to_the_next_reviewer(cfg, fake_
                                                    "devin": opinion("MERGE: the log line is gone.")})
     fake_jev.set(answers=choice("MERGE"))
     found, _ = judge(cfg)
-    assert (found.name, found.next, found.gaps) == ("MERGE", "land", [])
+    assert (found.name, found.next, found.gaps) == ("MERGE", "land", ())
     assert [o["reviewer"] for o in found.opinions] == ["codex", "devin"]
     assert "the token is logged" in json.dumps(fake_jury.calls("ask_peer")[1]), "the next reviewer sees the gap"
 
@@ -182,7 +186,7 @@ def test_a_minor_finding_does_not_hold_back_a_landing_verdict_and_is_not_lost(cf
     fake_jury.set(chain=["codex"], peers={"codex": opinion("MERGE: fine.", ["[minor] a typo in a comment"])})
     fake_jev.set(answers=choice("MERGE"))
     found, run = judge(cfg)
-    assert (found.name, found.next, found.gaps) == ("MERGE", "land", [])
+    assert (found.name, found.next, found.gaps) == ("MERGE", "land", ())
     assert any("#7" in note and "a typo in a comment" in note for note in run.notes)
 
 
@@ -226,6 +230,19 @@ def test_a_rule_file_whose_name_looks_like_a_secret_is_left_out_and_named(git_re
     run = jury.Run()
     assert "Be kind." not in tv.repo_rules(git_repo.path, "main", config.load(git_repo.path), run)
     assert any(name in note and "secret" in note for note in run.notes)
+
+
+@pytest.mark.parametrize("token", [SECRET, "AKIA" + "A1B2" * 4, "sk-" + "a1B2" * 8, "xoxb-" + "a1B2" * 6,
+                                   "-----BEGIN RSA " + "PRIVATE KEY-----"],
+                         ids=["github", "aws", "sk", "slack", "key"])
+def test_a_secret_split_over_two_rule_files_is_no_secret_and_stops_nothing(cfg, monkeypatch, token):
+    cuts = [at for at in range(1, len(token)) if not any(map(tv.secrets.has_secret, (token[:at], token[at:])))]
+    assert tv.secrets.has_secret(token) and cuts
+    for at in cuts:
+        files = {"AGENTS.md": token[:at], "CLAUDE.md": token[at:]}
+        monkeypatch.setattr(tv.gitio, "read_file", lambda repo, ref, name: files.get(name))
+        run = jury.Run()
+        assert "### CLAUDE.md" in tv.repo_rules(None, "main", cfg, run) and run.notes == []
 
 
 def test_the_ledger_note_keeps_the_gap_list_and_gives_it_back():

@@ -56,11 +56,12 @@ class Verdict:
     confidence: float | None  # JEV's confidence in a settled verdict; 1.0 for a rule
     reason: str               # one line for the table
     by: str = "models"        # "models", or "rule" when no model was asked
-    gaps: list = field(default_factory=list)  # what has to change; always empty when next is land
+    gaps: tuple = ()          # what has to change; always empty when next is land
     overlaps: int | None = None
     opinions: list = field(default_factory=list)  # one {"reviewer", "model", "verdict", "reason", "jev", "confidence"} per round
 
     def __post_init__(self):
+        object.__setattr__(self, "gaps", tuple(self.gaps))  # no gap can be added to a verdict that was built
         if self.next == "land" and self.gaps:
             count = len(self.gaps)
             raise Contradiction(f"{self.name} lands it, with {count} thing{'s' if count > 1 else ''} that must change first")
