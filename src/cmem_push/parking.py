@@ -1,0 +1,84 @@
+"""A pull request that is out of tries is parked: it stops taking reviewers' time until a person acts.
+
+    tried = heads(slug, number, sha)       heads reviewed since it was last parked, this one last
+    why = due(cfg, result, tried)          "" or why it is parked now
+    park(slug, result)                     the label `parked` and a `blocked` record with the reason
+    release(slug, number)                  the label comes off: it is back in the queue
+
+A pull request is parked when a head is not settled after review.max_rounds, or when review.max_heads
+heads were reviewed and none passed. The failure status and the one comment are the review's own:
+section() is the part of that comment that says what is open and what was tried. Removing the label,
+or pushing a new commit, puts the pull request back in the queue, and the count of heads starts again.
+"""
+from . import gh, records
+
+LABEL = "parked"
+PREFIX = "parked: "
+ABOUT = "cmem-push: out of review tries. Remove this label or push a commit to put it back in the queue."
+
+
+def heads(slug, number, sha) -> list[str]:
+    """The heads of this pull request reviewed since it was last parked, oldest first, with sha last."""
+    parked = [row for row in records.pr_actions(slug, "blocked")
+              if row["pr"] == int(number) and str(row["note"]).startswith(PREFIX)]
+    rows, cut = records.reviews(slug, number), 0
+    if parked:  # the ledger's clock ticks in seconds: in the parking's own second, only the parked head came before
+        when, head = parked[-1]["created_at"], parked[-1]["sha"]
+        cut = max((row["id"] for row in rows if row["created_at"] < when
+                   or (row["created_at"] == when and row["sha"] == head)), default=0)
+    found = dict.fromkeys(row["sha"] for row in rows if row["id"] > cut)
+    found.pop(sha, None)
+    return [*found, sha]
+
+
+def due(cfg, result, tried) -> str:
+    """Why this pull request is parked now, or "" when it is not."""
+    if result.outcome == "pass":
+        return ""
+    if result.outcome == "unsure":
+        return result.reason
+    limit = cfg.review.max_heads
+    if len(tried) >= limit:
+        return f"{len(tried)} heads of this pull request were reviewed and none passed (review.max_heads is {limit})"
+    return ""
+
+
+def labelled(pr) -> bool:
+    return any((label or {}).get("name") == LABEL for label in pr.get("labels") or [])
+
+
+def was(description) -> bool:
+    """Does this status description say the head was parked?"""
+    return str(description or "").startswith(PREFIX)
+
+
+def park(slug, result) -> None:
+    gh.run(["label", "create", LABEL, "--repo", slug, "--force", "--description", ABOUT])  # --force: fine if it exists
+    gh.run(["pr", "edit", str(result.number), "--repo", slug, "--add-label", LABEL])
+    records.add_pr_action(slug, result.number, result.sha, "blocked", verdict="parked", note=PREFIX + result.parked)
+
+
+def release(slug, number) -> None:
+    gh.run(["pr", "edit", str(number), "--repo", slug, "--remove-label", LABEL])
+
+
+def section(result) -> list[str]:
+    """The lines of the comment that say why it is parked, what is open and what was tried."""
+    items = result.items
+    still = [f"- {item.label()} (finding {item.id}"
+             + (", confirmed by a failing test" if item.state == "confirmed" else "") + ")"
+             for item in items if item.blocks]
+    still += [f"- {line}" for line in result.earlier if "[blocking]" in line and line.rstrip().endswith("(open)")]
+    names = list(dict.fromkeys(name for current in result.rounds for name in current.reviewers))
+    scores = [current.score for current in result.rounds if current.score is not None]
+    count = {state: sum(item.state == state for item in items) for state in ("confirmed", "disputed", "unproven")}
+    rounds = len(result.rounds)
+    return ["", "### Parked", "",
+            f"{result.parked[:1].upper()}{result.parked[1:]}. This pull request is out of the review queue: remove the "
+            f"label `{LABEL}` or push a new commit to put it back.", "", "Still open:", "",
+            *(still or ["- No blocking finding is open: the merge score did not reach the threshold."]), "",
+            "What was tried:", "",
+            f"- Heads reviewed: {', '.join(head[:7] for head in result.heads)}.",
+            f"- This head: {rounds} round{'' if rounds == 1 else 's'} ({', '.join(names)})"
+            + (f", lowest score {min(scores):.2f}" if scores else "")
+            + f". Proofs: {count['confirmed']} confirmed, {count['disputed']} disputed, {count['unproven']} not made."]

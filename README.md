@@ -163,6 +163,7 @@ cmem-push review            # the PR of the current branch
 cmem-push review 7          # a PR by number, branch or URL
 cmem-push review 7 --force  # review a head again that already has a cmem-push/review status
 cmem-push review 7 --no-publish   # compute and record, set no status, post no comment
+cmem-push review --all      # every open PR into the base branch, each on its own (what the hourly run uses)
 cmem-push review --dismiss 12 "the caller applies the filter"   # mark finding 12 as dismissed
 ```
 
@@ -179,6 +180,14 @@ code.
 
 - A head that already has a `cmem-push/review` status is not reviewed again; the command exits with
   what that status says. A new commit is a new head and gets a new review.
+- `--all` reviews every open PR into the base branch, lowest number first, with one set of model
+  facts for the whole run: a model found signed out for one PR is not asked again for the next.
+  Drafts are skipped. A PR that cannot be reviewed (its head cannot be fetched, nobody answered)
+  is listed under `blocked` and stops no other PR. The run ends 3 when any PR could not be
+  reviewed, else 1 when a PR reviewed in this run did not pass, else 0. A PR whose head already
+  has a verdict is listed and does not change how the run ends, so one old failure or one parked
+  PR does not fail every hourly run. `--json` has `pulls`, `skipped` and `blocked`, and each step
+  in the run row carries the PR number (`#7 review`).
 - Every round is written to the ledger as it ends (a `reviews` row and one `findings` row per
   finding), so a run that is cut short keeps what it learned. The run row holds what happened to
   each model (`run`) and the ids of the records written (`pulls`).
@@ -200,8 +209,15 @@ code.
 - `--dismiss ID "why"` marks one finding of this repo as `dismissed` with the reason. Only the
   ledger changes: the status on the head stays, and `review <pr> --force` reviews the head again
   with the dismissal on record. Finding ids are in the PR comment and in `--json`.
-- A PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer answered on
-  whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
+- A PR of ours over the size limit (`limits.diff_bytes` or `limits.files`) is handed to
+  `pr --split`, which turns the branch into a stack of small PRs. "Ours" is a branch in this repo,
+  in a run that may publish. `review` runs `cmem-push pr --split` as its own process in a work
+  tree of the PR's branch, sets a failure status on the big PR that names the stack, and reviews
+  each part right away, drafts included. The run ends with what the parts got. When there is no
+  stack (this build has no `pr` command, the split failed, a local branch of that name is at
+  another commit), the report says why in plain words and the PR is reviewed here.
+- A contributor's PR over `limits.diff_bytes` is reviewed in pieces, and so is one no reviewer
+  answered on whole. The status, the comment and `--json` (`pieces`) say how many, and each piece has its own
   row in the comment's table and in the ledger. A finding that was disputed is `dismissed` in the
   ledger with a note that starts `disputed:`.
 - Lockfiles, `limits.exclude` and generated files are not sent to the reviewer, as they are not
@@ -214,6 +230,14 @@ code.
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the PR's force pushes on GitHub and
   from the ledger. `--force` reviews the head anyway. `--json` has `carried_from`.
+- A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
+  head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
+  ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
+  failure status that starts `parked:`, the label `parked`, a `blocked` record in the ledger, and
+  the one review comment, which then says what is still open and what was tried. No hosted review
+  is asked for. A parked PR is left alone until someone removes the label or pushes a new commit:
+  either puts it back in the queue, the label comes off, and the count of heads starts again.
+  With `--no-publish` the report says it would be parked and nothing changes.
 - Every blocking finding is put to the proof before it blocks (see **Proof** below). The comment
   shows each result, and for a confirmed finding the failing test itself, so the author has it
   whoever's branch it is. In the ledger a confirmed finding stays `open` with the kept test's path
@@ -648,8 +672,10 @@ The pieces it is built from:
 
 ## Reviewing a big diff in pieces
 
-Also in `cmem_push/pieces.py`, for a diff too big for one reviewer to take whole. `review` will use
-it; `review` is not built yet.
+Also in `cmem_push/pieces.py`, for a diff too big for one reviewer to take whole. `review` uses it
+for a contributor's PR over `limits.diff_bytes`, and for any diff no reviewer answered on whole: each
+piece is reviewed and scored on its own and the PR's score is the lowest (see **Pieces** under
+`review`). A PR of ours over the limit goes to `pr --split` and its parts are reviewed.
 
 - `pieces.cut(diff, limit_bytes, pairs)` splits one diff into review pieces. A file stays with its
   tests when the two fit, a file is cut only between hunks and only when it alone is over the

@@ -13,7 +13,7 @@ def big(scene, **more):
     for name in NAMES:
         scene.repo.commit(name, f'"""Holds {name[4:-3]}."""\n' + "".join(f"{name[4:-3]}_{n} = '{'x' * 40}'\n" for n in range(30)))
     scene.repo.commit("package-lock.json", '{"lock": "' + "y" * 9000 + '"}\n')
-    return scene.at(**more)
+    return scene.at(isCrossRepository=True, **more)  # a contributor's branch: ours would go to `pr --split`
 
 
 def review(run_cli, scene, *more):
