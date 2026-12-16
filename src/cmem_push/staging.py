@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from . import gh, opening, records
+from . import gh, opening, records, workflows
 
 REVIEW, STAGING, PREFLIGHT, INTEGRATION, SIZE = (f"cmem-push/{name}" for name in ("review", "staging", "preflight",
                                                                                  "integration", "size"))
@@ -143,7 +143,7 @@ def look(slug, pr, trust, sleep=time.sleep) -> dict:
         return facts
     statuses = gh.statuses(slug, facts["sha"])
     facts["review"], facts["preflight"] = verdict(statuses, REVIEW, trust), verdict(statuses, PREFLIGHT, trust)
-    facts["checks"] = checks(gh.check_runs(slug, facts["sha"]), statuses)
+    facts["checks"] = checks(workflows.checks_of_code(slug, facts["sha"]), statuses)
     for _ in range(ASKS):  # GitHub works this out in the background and says UNKNOWN until it has
         if facts["mergeable"] != "UNKNOWN":
             break

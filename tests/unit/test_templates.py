@@ -261,6 +261,15 @@ def test_the_two_scheduled_workflows_never_run_at_once_so_neither_loses_the_othe
     assert len(set(blocks.values())) == 1, blocks
 
 
+@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
+def test_the_hourly_job_has_room_for_several_test_runs_and_still_ends_within_the_hour(folder):
+    """This repo's whole suite takes 7 to 10 minutes in one go, and stage runs it once for every pull
+    request that is behind staging. GitHub keeps one waiting run per group: a job longer than the hour
+    would have the next hourly run take the place of a waiting promotion."""
+    limit = int(re.search(r"^    timeout-minutes: (\d+)$", (folder / "to-staging.yml").read_text(encoding="utf-8"), re.M)[1])
+    assert 45 <= limit < 60
+
+
 def test_this_repo_runs_its_ci_on_github_hosted_runners_and_has_no_self_hosted_pipeline():
     """The owner's decision for this repo (AGENTS.md): GitHub's own runners, no Crow pipeline."""
     workflows = sorted(OURS.glob("*.yml"))

@@ -33,6 +33,15 @@ def merge(slug, facts: dict, method: str, template: str = "") -> None:
             "--match-head-commit", facts["sha"], "--subject", gh._title(title)])
 
 
+def refused(said: str) -> str:
+    """Why GitHub did not merge, from the first line gh printed. The token a workflow gets may not write
+    workflow files, and no setting in the workflow can allow it, so that refusal is named for what it is."""
+    if re.search(r"create or update workflow\b.*\bwithout\b.*\bworkflows?\b", said, re.I):
+        return ("it changes workflow files, and GitHub does not let the token this run uses merge that: a person has "
+                f"to merge it, or the run needs a token that may write workflows (GitHub said: {said})")
+    return f"GitHub refused the merge: {said}"
+
+
 def landed_commit(slug, number):
     """The commit the PR became on its base, or None while GitHub has not merged it (a merge queue or
     auto-merge takes the request and merges later)."""

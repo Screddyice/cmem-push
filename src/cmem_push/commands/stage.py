@@ -147,7 +147,7 @@ class _Run:
                 commit, lost, checked = self._read_back(facts)
                 if not commit and not lost:
                     step.skip(said)
-                    return [f"GitHub refused the merge: {said}"]
+                    return [landing.refused(said)]
             else:
                 commit, lost, checked = self._read_back(facts)
             if not commit and not lost:

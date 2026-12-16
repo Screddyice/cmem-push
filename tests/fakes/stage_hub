@@ -116,6 +116,10 @@ def api(state, argv, stdin):
     if found:
         runs = state["checks"].get(found[1], state.get("default_checks", []))
         return {"total_count": len(runs), "check_runs": runs}
+    found = re.fullmatch(r"repos/[^/]+/[^/]+/actions/runs\?head_sha=([0-9a-f]+)&per_page=100", path)
+    if found:
+        runs = state.get("actions_runs", {}).get(found[1], [])
+        return {"total_count": len(runs), "workflow_runs": runs}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/statuses\?per_page=100", path)
     if found:
         return [{**status, "creator": {"login": status["creator"]}} for status in state["statuses"].get(found[1], [])]

@@ -89,6 +89,7 @@ src/cmem_push/
   jury.py           reviewers through the LLM Jury module (no jury on the machine is exit 3). The jury
                     needs its own interpreter, so jury.py runs jury_bridge.py under it and talks JSON
                     over stdin and stdout; it never imports the jury in-process
+  workflows.py      GitHub Actions runs on a commit: leaves out our own scheduled jobs
   migrations/       NNNN_name.sql for the ledger
   commands/         one module per subcommand
 skills/<name>/SKILL.md   one skill per command, plus the umbrella /cmem-push
@@ -228,8 +229,9 @@ left a draft only because the part under it had not landed (`staging.split_draft
 ready for review right before it lands it, bottom of a stack first, and `review --all` reviews it. A
 fork's draft, a draft with `hold`, a part 1 and a draft a person opened stay drafts. `stage` merges every ready PR, runs `deploy.staging`
 and the staging smoke command, then sets `cmem-push/staging`. `--dry-run` lists what it would do
-and why each skipped PR was skipped. CI runs this hourly. `--close-incident N --why "..."` is the way
-out of an incident whose cause will not go away: an admin closes it, the reason goes in the ledger,
+and why each skipped PR was skipped. CI runs this hourly. A merge GitHub refuses
+because the token may not change workflow files is a skip that names it. `--close-incident N --why "..."`
+is the way out of an incident whose cause will not go away: an admin closes it, the reason goes in the ledger,
 and nothing else is done.
 
 ### `preflight`: staging-to-production review
@@ -335,6 +337,11 @@ the repo. `--dry-run` reports without changing anything.
 - `staging-to-production.yml`: every 24 hours, and on demand by an admin. Runs `promote`.
 
 Scheduled workflows run from `main`, so both become active once they reach production.
+
+Their own runs are no check of the code. `stage` (the base tip and each PR) and `promote` read checks
+through `workflows.checks_of_code`, which leaves out a GitHub Actions job only when its run is of one
+of those two files and was started by `schedule` or `workflow_dispatch`, never by its name. A commit
+with nothing else on it has no checks and is refused.
 
 Both scheduled workflows restore `CMEM_PUSH_HOME` (the ledger) from the Actions cache first
 (`actions/cache/restore`, key prefix `cmem-push-ledger-`, shared by both) and save it last with

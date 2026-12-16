@@ -627,7 +627,7 @@ A pull request is ready when all of these hold:
   times, a few seconds apart, before it is reported;
 - its head commit has at least one check, and none is failing, still running or waiting for a
   maintainer's approval. A commit status from other CI counts as a check; this tool's own
-  `cmem-push/` statuses do not;
+  `cmem-push/` statuses and its own scheduled runs do not (see [Schedules](#schedules));
 - the newest `cmem-push/review` status on that same commit is a success set by a trusted account:
   an admin on the repo, or a login in `review.trusted_reviewers`. A status from anyone else is
   named in the report and does not count.
@@ -1870,25 +1870,41 @@ GitHub's save step only warns when its upload fails. So each run then looks its 
 and ends red when it is not there, also when `stage` or `promote` itself went well: the next run would
 start from an older ledger. What the command did still stands, and its own step shows how it went.
 
-After a red run of either workflow, re-run the failed job instead of waiting for the next hour. GitHub
-lists the run as a failing check on the commit `main` is at. When `staging` is at that same commit,
-`stage` reads it as staging being red and lands nothing until the re-run is green or `staging` moves.
+GitHub lists each scheduled run as a check on the commit `main` is at. It says how the run went, not
+whether the code is good, so `stage` and `promote` leave it out: a failed run does not hold the next
+one, and a commit with no other check has no checks and is refused. They leave out only a GitHub
+Actions job whose run is of `to-staging.yml` or `staging-to-production.yml` and was started by the
+schedule or by hand. A pull request can start neither, and a run it did start always counts. Rename
+one of the two files and its runs count again.
 
 The two workflows share one concurrency group, `cmem-push-ledger`, so they never run at the same
 time in one repo. Without it, both could restore the same ledger, and whichever saved last would drop
 the other's rows, an open incident or an unfinished deploy among them. A run that starts while the
 other is going waits for it and is never cancelled. GitHub keeps at most one waiting run per group,
-which is enough for an hourly and a daily job that each stop within 30 minutes; a run started by hand
-while another waits takes the waiting one's place. When a promote run in CI has the variable named by
+which is enough for an hourly and a daily job that each stop within the hour; a run started by hand
+while another waits takes the waiting one's place. `to-staging.yml` stops after 50 minutes: `stage`
+runs the test command once for each ready pull request that is behind staging, and this repo's takes
+7 to 10 minutes. A run cut off there leaves what landed in place, and the next one goes on.
+
+When a promote run in CI has the variable named by
 `database.production_url_env` set, the backup it makes goes under `CMEM_PUSH_HOME`, which in CI is the
 cached folder, so the backup lives in the Actions cache and can be evicted with it: keep a copy
 elsewhere if the backup matters.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit, and `promote` refuses a commit
-that has no checks. To get that run, add a
-repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
-commit statuses. The workflows use it when it is set and the workflow token when it is not.
+that has no checks. A `CMEM_PUSH_TOKEN` (below) gets that run.
+
+A workflow's token cannot be given the right to change workflow files: the
+[`permissions` key](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+has no such entry. GitHub can refuse to merge a pull request that edits `.github/workflows/`. `stage`
+then skips it, names that as the reason, and lands the rest; a person merges it. GitHub's docs do not
+say when a merge or the push `promote` makes is refused, so a promotion that changes workflow files
+may need an admin to run `cmem-push promote --manual` on their own machine.
+
+A repo secret named `CMEM_PUSH_TOKEN` avoids both limits: a token that may write contents, pull
+requests, commit statuses and workflows, and read checks and actions. The workflows use it when it is
+set and the workflow token when it is not.
 All three templates also fetch cmem-push itself with it, so the tool's repo can be private;
 `pr-check.yml` still sets `cmem-push/size` with the workflow's own token. GitHub gives a pull request
 from a fork no secrets, so with a private tool repo the check on a fork's pull request cannot fetch

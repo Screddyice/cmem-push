@@ -220,8 +220,18 @@ def pr_mergeable(slug, number) -> str:
         return _text(found["mergeable"], "the PR mergeable state")
 
 
+def _job_of(check):
+    """The Actions run this check is a job of, or None. A workflow can make a check through the API under
+    any name and with any link, so the job the link names must be this very check."""
+    link = re.search(r"/actions/runs/(\d+)/job/(\d+)$", str(check.get("details_url") or ""))
+    if link and (check.get("app") or {}).get("slug") == "github-actions" and link[2] == str(check.get("id")):
+        return int(link[1])
+    return None
+
+
 def check_runs(slug, sha) -> list[dict]:
-    """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
+    """Every check run on sha. All pages are read, so a failing run past the first 100 still shows. One
+    that is a GitHub Actions job also has "run", the id of its workflow run."""
     pages = api(f"repos/{_repo(slug)}/commits/{_seg(sha, 'the commit')}/check-runs?per_page=100", paginate=True)
     pages = pages if isinstance(pages, list) else [pages]
     if not pages or not all(isinstance(page, dict) and isinstance(page.get("check_runs"), list) for page in pages):
@@ -232,7 +242,8 @@ def check_runs(slug, sha) -> list[dict]:
     if isinstance(counted, int) and not isinstance(counted, bool) and len(runs) < counted:
         raise GhError(f"gh returned {len(runs)} of {counted} check runs, so some may be missing")
     with _shape("check runs"):
-        return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
+        return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
+                 **({"run": _job_of(r)} if _job_of(r) else {})} for r in runs]
 
 
 def statuses(slug, sha) -> list[dict]:
