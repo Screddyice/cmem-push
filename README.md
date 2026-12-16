@@ -366,8 +366,8 @@ code.
   pass is carried only from a status whose creator `stage` would trust: an admin of the repo or a
   login in `review.trusted_reviewers`. Earlier heads come from the commits below this one (an ordinary
   push, GitHub's "Update branch"), the PR's force pushes on GitHub and the ledger: up to 100 of each of
-  the first two, with a note in the report when there are more, and all of the ledger's. A status that
-  cannot be read there is exit 3, since it may be the one that blocked the change. The newest verdict
+  the first two, with a note in the report when there are more, and all of the ledger's. A list or
+  a status that cannot be read there is exit 3, since it may hold the one that blocked the change. The newest verdict
   on the same change (by when its status was set) counts, so a later failure is never passed over
   for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a

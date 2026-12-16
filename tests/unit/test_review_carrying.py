@@ -31,13 +31,15 @@ def test_earlier_heads_come_from_the_ledger_and_from_force_pushes_newest_first(f
     assert "owner=acme" in call and "number=7" in call
 
 
-def test_when_github_cannot_list_the_force_pushes_the_ledger_is_used_and_the_run_says_so(fake_gh):
-    fake_gh.rule(r"^api graphql", stderr="HTTP 502", code=1)
+@pytest.mark.parametrize("answer, said", [({"stderr": "HTTP 502", "code": 1}, "HTTP 502"),
+                                          ({"stdout": {"data": {"repository": {"pullRequest": None}}}}, "force pushes")])
+def test_when_github_cannot_list_the_force_pushes_the_review_stops(fake_gh, answer, said):
+    """A head only GitHub can name may hold the blocking finding, whatever the ledger has."""
+    fake_gh.rule(r"^api graphql", **answer)
     records.add_review("acme/widget", 7, OLD, "codex", findings=[])
-    run = reviewing.Run()
-    assert carrying.earlier_heads("acme/widget", 7, NEW, run) == [OLD]
-    assert run.notes == ["could not read the pull request's force pushes from GitHub, so only the commits "
-                         "below this head and heads in the ledger were checked for an earlier verdict"]
+    with pytest.raises(gh.GhError, match=said) as stop:
+        carrying.earlier_heads("acme/widget", 7, NEW, reviewing.Run())
+    assert stop.value.exit_code == 3
 
 
 def test_a_pass_is_carried_from_an_earlier_head_with_the_same_diff_and_a_trusted_creator(cfg, fake_gh):

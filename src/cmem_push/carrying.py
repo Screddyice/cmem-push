@@ -11,7 +11,7 @@ review.trusted_reviewers. Anyone with write access can post a status, so the cre
 just the hash.
 
 A verdict that is missed costs more than a review: a blocked change would get a fresh chance to pass. So a
-head is left out only past HEADS, which the run says, and a status that cannot be read stops the review.
+head is left out only past HEADS, which the run says, and a list or status that cannot be read stops the review.
 """
 from . import gh, parking, records, staging, verdicts
 
@@ -26,20 +26,18 @@ _QUERY = """query($owner: String!, $name: String!, $number: Int!, $heads: Int!) 
 
 def earlier_heads(slug, number, sha, run) -> list[str]:
     """Heads this pull request had before sha, newest first: what a force push replaced, then what the
-    ledger holds reviews for. GitHub not answering leaves the ledger's, and the run says so."""
+    ledger holds reviews for. GitHub not answering stops the review: the head it did not name may be blocked."""
     owner, _, name = str(slug).partition("/")
-    pushed = []
+    found = gh.api("graphql", "POST", {"query": _QUERY, "owner": owner, "name": name, "number": int(number),
+                                       "heads": HEADS})
     try:
-        found = gh.api("graphql", "POST", {"query": _QUERY, "owner": owner, "name": name, "number": int(number),
-                                           "heads": HEADS})
         items = found["data"]["repository"]["pullRequest"]["timelineItems"]
         pushed = [node["beforeCommit"]["oid"] for node in items["nodes"] if node and node.get("beforeCommit")]
         if (items.get("pageInfo") or {}).get("hasPreviousPage"):
             run.notes.append(f"only the newest {HEADS} force pushes of this pull request were checked for an earlier "
                              "verdict, not the ones before those")
-    except (gh.GhError, KeyError, TypeError, AttributeError):
-        run.notes.append("could not read the pull request's force pushes from GitHub, so only the commits below this "
-                         "head and heads in the ledger were checked for an earlier verdict")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise gh.GhError(f"gh gave an unexpected answer for the force pushes: {type(exc).__name__} {exc}") from None
     reviewed = [row["sha"] for row in records.reviews(slug, number) if not row["error"]]
     return list(dict.fromkeys(head for head in [*reversed(pushed), *reversed(reviewed)] if head != sha))
 
