@@ -41,12 +41,18 @@ def _applied(conn) -> dict[int, str]:
 def _migrate(conn, folder: Path) -> list[str]:
     done, name = [], "schema_migrations"
     try:
+        if not folder.is_dir():  # a wrong path must not read as "nothing left to apply"
+            raise LedgerError(f"no migrations folder at {folder}")
         conn.execute(_TRACKING)
+        seen: dict[int, str] = {}
         for file in sorted(folder.glob("*.sql")):
             found, name = _NAME.match(file.name), file.stem
             if not found:
                 raise LedgerError(f"bad migration file name: {file.name} (want NNNN_name.sql)")
             version, sql = int(found[1]), file.read_text(encoding="utf-8")
+            if version in seen:
+                raise LedgerError(f"ledger migrations {seen[version]} and {name} have the same number")
+            seen[version] = name
             checksum = hashlib.sha256(sql.encode()).hexdigest()
             was = _applied(conn).get(version)
             if was is not None and was != checksum:
@@ -83,6 +89,8 @@ def _no_transaction_statements(name: str, sql: str) -> None:
             raise LedgerError(f"ledger migration {name} holds a transaction statement ({bare.split()[0].upper()}); "
                               "each migration already runs inside one transaction")
         statement = ""
+    if statement.strip():  # what follows the last semicolon is run too
+        _no_transaction_statements(name, statement.rstrip() + "\n;")
 
 
 def migrate(db=None, migrations=None) -> list[str]:
