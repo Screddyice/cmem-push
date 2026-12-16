@@ -52,6 +52,7 @@ proven:
 cmem-push pr                                   # check, prove, push, open or update the pull request
 cmem-push pr --draft                           # open it as a draft
 cmem-push pr --no-tests-reason "docs build"    # production code changed and no test can cover it
+cmem-push pr --no-split                        # fail a change over the size limit instead of splitting it
 cmem-push pr --check                           # CI: the diff gates and the cmem-push/size status only
 ```
 
@@ -62,7 +63,8 @@ every step passed.
    commit, which is what the pull request will show. The base is `--base`, else the base of the
    branch's open pull request, else the repo's base.
 2. Run the diff gates (see [Diff checks and size](#diff-checks-and-size)). A failed gate ends the
-   run before any test.
+   run before any test. Size is the exception: a change over the limit goes on, and after step 4
+   it is split into a stack of pull requests (see [Splitting a big change](#splitting-a-big-change)).
 3. Check the commit out into a clean folder and run `lint`, `typecheck`, `test` and `e2e` there.
 4. Run the red-first proof: the tests the change touches must fail on the base code.
 5. Push the commit that was checked, then open the pull request, or update the one that is open.
@@ -114,13 +116,17 @@ How each part works:
   | `blocked` | The run could not finish, or no test command is set. Exit code 3. |
 
   A test file is a file in a `test`, `tests`, `__tests__`, `spec`, `e2e` or `testdata` folder, or one
-  named like a test (`test_x.py`, `x_test.go`, `x.test.ts`, `x.spec.ts`, `XTest.java`, `conftest.py`).
-  Settings and workflow files count as production code, because changing them changes what runs.
+  named like a test (`test_x.py`, `x_test.go`, `x.test.ts`, `x.spec.ts`, `x_spec.rb`, `XTest.java`,
+  `conftest.py`). Settings and workflow files count as production code, because changing them
+  changes what runs.
 
   By default the whole test command runs on the base code. To run only the changed tests, set
   `commands.proof` with `{files}` where the test files go, for example
-  `python3 -m pytest -q {files}`. With `commands.failures` set and a baseline, a failure counts only
-  when the base does not already have it.
+  `python3 -m pytest -q {files}`. Only files named like a test are put there. A fixture, a
+  `conftest.py` or a test the change deletes is left out, because the run would fail on it for a
+  reason that proves nothing; when no file is left, the whole test command runs instead. With
+  `commands.failures` set and a baseline, a failure counts only when the base does not already have
+  it.
 - Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
   the reason is its message body, unless you give them. The description has four parts: what
   changes, why, how it was tested (each command, how long it took and the end of its real output,
@@ -141,10 +147,11 @@ How each part works:
 
   A new failure is run again on its own before it counts, so a flaky test does not fail a change.
   Set `commands.rerun` to the command that runs one test, with `{test}` where the name goes (for
-  example `python3 -m pytest -q {test}`). Without it the whole test command runs once more. A base
-  run that fails without naming any test is blocked (exit 3) and nothing is recorded, because
-  nothing would show which failures were already there. The regular expression has to catch every
-  kind of failure your test runner prints: one it misses cannot be told from a pass.
+  example `python3 -m pytest -q {test}`). The name is given exactly as your test runner printed it,
+  even when the ledger keeps a scrubbed form of it. Without `commands.rerun` the whole test command
+  runs once more. A base run that fails without naming any test is blocked (exit 3) and nothing is
+  recorded, because nothing would show which failures were already there. The regular expression has
+  to catch every kind of failure your test runner prints: one it misses cannot be told from a pass.
 
 ### review
 
@@ -356,8 +363,26 @@ out of the history, and `review` will not send that diff to a model.
 ## Splitting a big change
 
 `cmem_push/pieces.py` works out how to split a change that is over the size limit into a stack of
-smaller pull requests, and `cmem_push/splitting.py` puts its steps together for `pr`. `pr` does not
-split yet: a change over the limit still fails the size gate.
+smaller pull requests, and `cmem_push/splitting.py` puts its steps together for `pr`.
+
+`cmem-push pr` does this on its own when the size gate is the only gate that failed. It first proves
+the whole change, then plans the parts, proves each one, pushes `<branch>-part-1`,
+`<branch>-part-2` and so on, and opens them as a stack: part 1 into the base, each later part into
+the part before it, as a draft. Your own branch is not pushed. If it already has an open pull
+request, that one gets a comment listing the parts when a part is first opened; later runs, which
+only update the parts, do not comment again. `pr --no-split` fails the change on its size instead
+(exit code 1).
+
+Each part's description says which part it is, lists its files and shows the commands as they ran
+on that part. The red-first proof is shown on the last part, which is the whole change. A part that
+is still over the limit, because it is one unit or because parts had to be joined, says that review
+will take it in pieces. If no part passes on its own, the change is opened as one pull request
+with a warning. Run `pr` again after a fix and the parts are updated in place; a part left on
+origin by an earlier, longer split is named in a warning so you can close it.
+
+What it does not do yet: the README change stays in the one part that holds `README.md`, so the
+other parts fail the `readme` gate under `pr --check` until someone writes theirs, and nothing
+retargets the next part when a part lands.
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 
@@ -373,6 +398,22 @@ split yet: a change over the limit still fails the size gate.
    is its own part and is flagged.
 5. A part that adds production code and no test is joined to the part after it, because it could
    prove nothing on its own. `--no-tests-reason` switches this rule off.
+
+`splitting.build(...)` turns the plan into commits, one per part, named `<branch>-part-1`,
+`<branch>-part-2` and so on. Part 2's commit holds the base plus parts 1 and 2, so the last part
+holds exactly your change. The commits are made without touching the folder you work in.
+
+Every part but the last is checked out into a clean folder and must pass `setup`, `lint`,
+`typecheck` and `test` there (the last part is the whole change, which `pr` has already run). A
+part that fails is joined to the next one and tried again, and the plan says which and why. A part
+that cannot be checked, because a command timed out or could not start, stops the split with exit
+code 3. `e2e` runs on the whole change only.
+
+Running it again is safe. A part that origin already has and that did not change keeps its commit.
+A part that changed gets a new commit on top of the old one, so pushing it never needs a force.
+A commit someone made straight on a part branch is never dropped: if your branch does not hold
+its change, the build stops before any test runs (exit code 3) and prints the `git cherry-pick`
+command that brings it in.
 
 The pieces it is built from:
 

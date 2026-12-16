@@ -52,6 +52,7 @@ def prove(args, git_repo, made, **more):
     ("README.md", "other"), ("docs/guide.rst", "other"), ("LICENSE", "other"), ("logo.png", "other"),
     ("package-lock.json", "other"), ("sub/yarn.lock", "other"), ("dist/app.js", "other"),
     ("requirements.txt", "production"), ("CMakeLists.txt", "production"), ("dist/app.test.js", "other"),
+    ("app/user_spec.rb", "tests"), ("src/app-test.js", "tests"), ("src/inspector.py", "production"),
 ])
 def test_every_changed_file_is_a_test_production_code_or_neither(name, kind):
     found = proof.kinds([name], generated=["dist/"])
@@ -101,10 +102,10 @@ def test_without_a_test_command_the_proof_is_blocked(args, git_repo, branch):
 
 def test_a_proof_command_runs_only_the_changed_tests(args, git_repo, branch):
     one = "sh -c 'for t in \"$@\"; do echo ran \"$t\"; sh \"$t\" || exit 1; done' -- {files}"
-    made = branch({"value.txt": "2\n", "tests/test value.sh": WANTS_TWO}, seed={"tests/test_slow.sh": "true\n"},
+    made = branch({"value.txt": "2\n", "tests/my dir/test_value.sh": WANTS_TWO}, seed={"tests/test_slow.sh": "true\n"},
                   proof=one)
     found = prove(args, git_repo, made)
-    assert found.status == "proved" and found.ran.output.strip() == "ran tests/test value.sh"
+    assert found.status == "proved" and found.ran.output.strip() == "ran tests/my dir/test_value.sh"
 
 
 def test_a_failure_the_base_already_has_is_not_the_proof(args, git_repo, branch):
@@ -158,3 +159,21 @@ def test_a_proof_command_without_the_files_placeholder_is_a_config_error(args, g
     with pytest.raises(Exception) as stopped:
         prove(args, git_repo, made)
     assert stopped.value.exit_code == 2 and "commands.proof" in str(stopped.value)
+
+
+ONE = "sh -c 'echo given \"$@\"; for t in \"$@\"; do sh \"$t\" || exit 1; done' -- {files}"
+
+
+def test_the_proof_command_is_given_only_test_files_it_can_run(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO, "tests/helpers/data.txt": "fixture\n",
+                   "tests/conftest.py": "# shared set-up\n"}, removed=["tests/test_gone.sh"],
+                  seed={"tests/test_gone.sh": "true\n"}, proof=ONE)
+    found = prove(args, git_repo, made)
+    assert found.ran.output.strip() == "given tests/test_value.sh", "a deleted test or a fixture would fail for the wrong reason"
+    assert found.status == "proved" and "tests/helpers/data.txt" in found.tests
+
+
+def test_when_no_changed_test_file_can_be_run_alone_the_whole_test_command_runs(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/helpers/data.txt": "fixture\n"}, seed={"tests/test_old.sh": "true\n"}, proof=ONE)
+    found = prove(args, git_repo, made)
+    assert found.ran.command == "sh run-tests.sh" and found.status == "not_red"

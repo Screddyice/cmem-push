@@ -157,3 +157,26 @@ def test_a_whole_suite_rerun_that_passes_clears_every_name_with_one_run(args, re
     rerun = baseline.rerunner(args, cfg, tmp_path)
     assert rerun("test_a") is False and rerun("test_b") is False
     assert (tmp_path / "runs").read_text() == "run\n"
+
+
+def test_a_new_failure_is_run_again_under_the_name_the_runner_printed(args, tmp_path):
+    asked = []
+    judge = baseline.Judge(PATTERN, lambda: [], lambda name: asked.append(name) or True)
+    ran = proof.run(args, "test", "echo 'FAILED test_mail[someone@example.com]'; exit 1", tmp_path, judge=judge)
+    assert asked == ["test_mail[someone@example.com]"], "the scrubbed name would not find the test"
+    assert judge.new == ["test_mail[[email removed]]"] and "[email removed]" in ran.why, "what is kept and shown is scrubbed"
+
+
+def test_the_whole_suite_rerun_matches_names_the_way_the_ledger_keeps_them(args, repo, tmp_path):
+    cfg, _ = repo("", test="echo 'FAILED test_mail[someone@example.com]'; exit 1")
+    rerun = baseline.rerunner(args, cfg, tmp_path)
+    assert rerun("test_mail[someone@example.com]") is True and rerun("test_other") is False
+
+
+def test_two_failures_the_ledger_would_keep_under_one_name_are_both_run_again(args, tmp_path):
+    asked = []
+    judge = baseline.Judge(PATTERN, lambda: [], lambda name: asked.append(name) or "two@" in name)
+    ran = proof.run(args, "test", "echo 'FAILED test_mail[one@example.com]'; echo 'FAILED test_mail[two@example.com]'; exit 1",
+                    tmp_path, judge=judge)
+    assert asked == ["test_mail[one@example.com]", "test_mail[two@example.com]"]
+    assert ran.outcome == "failed" and len(judge.new) == 1, "the first one passing again does not clear the second"

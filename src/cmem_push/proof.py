@@ -91,23 +91,25 @@ def run(args, name: str, command: str, cwd, timeout: float | None = None, judge=
     return ran
 
 
-def run_all(args, cfg, cwd, judges=None, timeout: float | None = None) -> list[Ran]:
+def run_all(args, cfg, cwd, judges=None, timeout: float | None = None, only=ORDER, label: str = "") -> list[Ran]:
     """Run the configured commands in order and stop at the first that does not pass.
 
     A command that is not set is recorded as skipped, and so is everything after a failure. judges maps
-    a command name to the judge run() gives it.
+    a command name to the judge run() gives it. only names the commands to run; label goes in front of
+    each step's name, to tell the runs of one command apart.
     """
     ran, stopped = [], ""
-    for name in ORDER:
+    for name in (name for name in ORDER if name in only):
         command = cfg.commands.get(name, "")
         if not command and name == "setup":
             continue
         why = f"no {name} command is set" if not command else f"{stopped} did not pass" if stopped else ""
         if why:
-            steps.skip(args, name, why)
+            steps.skip(args, label + name, why)
             ran.append(Ran(name, command, "skipped", why=why))
             continue
-        ran.append(run(args, name, command, cwd, timeout, (judges or {}).get(name)))
+        ran.append(run(args, label + name, command, cwd, timeout, (judges or {}).get(name)))
+        ran[-1].name = name
         stopped = "" if ran[-1].outcome == "ok" else name
     return ran
 
@@ -118,7 +120,7 @@ def passed(ran: list[Ran]) -> bool:
 
 
 _TEST_FOLDERS = frozenset({"test", "tests", "__tests__", "spec", "specs", "e2e", "testdata"})
-_TEST_NAME = re.compile(r"^(?:test_.*|.*_test\.\w+|.*\.(?:test|spec)\.\w+|.*(?:Test|Tests|Spec)\.\w+|conftest\.py)$")
+_TEST_NAME = re.compile(r"^(?:test_.*|.*[._-](?:test|spec)\.\w+|.*(?:Test|Tests|Spec)\.\w+|conftest\.py)$")
 _NOT_CODE = frozenset({".md", ".mdx", ".rst", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
                        ".ico", ".pdf"})
 _NOT_CODE_NAMES = frozenset({"license", "licence", "notice", "authors", "changelog", "codeowners", ".gitignore",
@@ -166,14 +168,16 @@ class Proof:
                 "command": ran.get("command", ""), "output": ran.get("output", "")}
 
 
-def _overlay(repo, tree, head: str, tests: list) -> None:
-    """Put head's version of each changed test file into the work tree of the base code."""
+def _overlay(repo, tree, head: str, tests: list) -> list:
+    """Put head's version of each changed test file into the work tree of the base code. Returns the
+    ones head still has."""
     listed = gitio.git(repo, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", head, "--", *tests)
     there = [name for name in listed.split("\0") if name]
     for name in set(tests) - set(there):  # a test the change deletes is not run against the base code
         (tree / name).unlink(missing_ok=True)
     if there:
         gitio.git(tree, "--literal-pathspecs", "checkout", "--quiet", head, "--", *there)
+    return there
 
 
 def _generated(cfg) -> list[str]:
@@ -181,10 +185,16 @@ def _generated(cfg) -> list[str]:
 
 
 def _command(cfg, tests: list) -> str:
+    """The command the proof runs: commands.proof with the test files in it, else the whole test command.
+
+    Only files named like a test go into commands.proof. A fixture, a conftest.py or a test the change
+    deletes would make it fail for a reason that proves nothing; with none left, the whole suite runs.
+    """
     single = cfg.commands.get("proof", "")
     if single and "{files}" not in single:
         raise CmemError('"commands.proof" must hold {files}, the place for the changed test files', exit_code=2)
-    return single.replace("{files}", " ".join(shlex.quote(name) for name in tests)) or cfg.commands.test
+    runnable = [name for name in tests if _TEST_NAME.match(PurePosixPath(name).name) and not name.endswith("conftest.py")]
+    return single.replace("{files}", " ".join(shlex.quote(name) for name in runnable)) if single and runnable else cfg.commands.test
 
 
 def before(cfg, names, reason: str = "") -> Proof | None:
@@ -222,7 +232,6 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
     if settled:
         return settled
     tests = kinds(names, _generated(cfg))["tests"]
-    command = _command(cfg, tests)
     from . import baseline  # baseline imports this module
     proof = Proof("proved", tests=tests)
 
@@ -249,7 +258,8 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
                                "does anything. Add a test that fails without it, or use --no-tests-reason.")
 
     with worktree(repo, base) as tree:
-        _overlay(repo, tree, gitio.head_sha(repo, head), tests)  # a name such as HEAD means another commit in there
+        there = _overlay(repo, tree, gitio.head_sha(repo, head), tests)  # a name such as HEAD is another commit in there
+        command = _command(cfg, there)
         if cfg.commands.get("setup"):
             setup = run(args, "red-first:setup", cfg.commands.setup, tree)
             if setup.outcome != "ok":

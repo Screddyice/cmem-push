@@ -7,12 +7,15 @@
 The change is everything from where the branch left its base (the merge base with origin/<base>) to
 the commit. The base is --base, else the base of the branch's open pull request, else the repo's.
 Nothing is pushed or opened unless every check passed, and nothing at all in advisory mode.
+
+A change over the size limit is not turned back: it is split into a stack of pull requests
+(<branch>-part-1, -part-2, ...), each proven on its own, unless --no-split is given.
 """
 import functools
 import time
 from dataclasses import dataclass
 
-from .. import CmemError, baseline, cli, config, gates, gh, gitio, modes, opening, proof, steps
+from .. import CmemError, baseline, cli, config, gates, gh, gitio, modes, opening, proof, splitting, steps
 
 SIZE_STATUS = "cmem-push/size"
 
@@ -28,6 +31,10 @@ def register(subparsers) -> None:
     parser.add_argument("--draft", action="store_true", help="open the pull request as a draft")
     parser.add_argument("--no-tests-reason", default="", metavar="WHY", help="why this change needs no test; "
                         "it waives the red-first proof and goes into the pull request")
+    split = parser.add_mutually_exclusive_group()
+    split.add_argument("--split", action="store_true", help="split a change over the size limit into a stack of "
+                       "pull requests (the default)")
+    split.add_argument("--no-split", action="store_true", help="fail a change over the size limit instead")
     parser.add_argument("--title", default="", help="the title (default: the oldest commit's subject)")
     parser.add_argument("--what", default="", help="what changes (default: the commit subjects)")
     parser.add_argument("--why", default="", help="why (default: the oldest commit's message body)")
@@ -131,11 +138,15 @@ def _prove(args, target: Target, change) -> tuple[int, list, dict]:
     if early and not early.ok:  # no test at all, or no way to run one: said before the suite is run
         return (3 if early.status == "blocked" else 1), [f"red-first proof: {early.why}"], {"proof": early}
     known = functools.cache(lambda: baseline.on_base(args, cfg, args.slug, repo, target.start))
-    with proof.worktree(repo, target.head) as tree:
+
+    def judges(tree):  # the baseline's judge for a test run in that folder, when the baseline is on
         if cfg.commands.baseline and cfg.commands.test:
-            judge = baseline.Judge(cfg.commands.failures, known, baseline.rerunner(args, cfg, tree))
+            return {"test": baseline.Judge(cfg.commands.failures, known, baseline.rerunner(args, cfg, tree))}
+
+    with proof.worktree(repo, target.head) as tree:
+        judge = (judges(tree) or {}).get("test")
         ran = proof.run_all(args, cfg, tree, judges={"test": judge} if judge else None)
-    found = {"ran": ran, "baseline": judge.to_dict() if judge else None, "proof": early}
+    found = {"ran": ran, "baseline": judge.to_dict() if judge else None, "proof": early, "judges": judges}
     stopped = next((one for one in ran if one.outcome in ("failed", "blocked")), None)
     if stopped:
         return (3 if stopped.outcome == "blocked" else 1), [f"{stopped.name} did not pass: {stopped.why}",
@@ -144,6 +155,47 @@ def _prove(args, target: Target, change) -> tuple[int, list, dict]:
                                      known if judge else None)
     said = [f"red-first proof: {found['proof'].why}"]
     return (0 if found["proof"].ok else 3 if found["proof"].status == "blocked" else 1), said, found
+
+
+def _stack(args, target: Target, mode: str, change, found: dict, title: str, wording: tuple) -> tuple | None:
+    """Split a change over the limit: plan it, prove each part, and (in full mode) push and open the
+    stack. Returns (what to say, the answer's "split"), or None when it could not be split at all."""
+    cfg, repo, (what, why) = args.config, args.repo, wording
+    with steps.step(args, "split"):
+        plan = splitting.plan(cfg, repo, change, needs_tests=not args.no_tests_reason)
+    parts = splitting.build(args, cfg, repo, change, plan, target.branch, title, found["ran"], found["judges"])
+    if len(parts) < 2:
+        return None
+    said, shown, total = [], [], len(parts)
+    for part in parts:
+        base = target.base if part.number == 1 else parts[part.number - 2].branch
+        entry = {"number": part.number, "branch": part.branch, "base": base, "commit": part.commit, "files": part.files,
+                 "bytes": part.bytes, "count": part.count, "over": part.over, "pull_request": None}
+        shown.append(entry)
+        if mode != modes.FULL:
+            continue
+        report = gates.run(cfg, gates.read(cfg, repo, part.parent, part.commit), author=target.author)
+        listed = "\n".join(f"- {name}" for name in part.files)
+        text = opening.block(
+            f"Part {part.number} of {total} of `{target.branch}`, which was over the size limit and was split.\n\n"
+            f"{what}\n\nFiles in this part:\n\n{listed}"
+            + ("\n\nThis part is over the size limit on its own, so review will take it in pieces." if part.over else ""),
+            why, part.ran, found["proof"] if part.number == total else None, report)
+        with steps.step(args, "open"):
+            entry["pull_request"] = opening.publish(repo, args.slug, part.branch, part.commit, base,
+                                                    f"{title} (part {part.number} of {total})", text,
+                                                    draft=args.draft or part.number > 1)
+        said.append(f"part {part.number} of {total}: {entry['pull_request']['url']} ({part.branch} into {base})")
+    if mode != modes.FULL:
+        said.append(f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "
+                    f"with write permission would push {' and '.join(part.branch for part in parts)} and open them as "
+                    f"a stack into {target.base}")
+    elif target.pr and any(entry["pull_request"]["created"] for entry in shown):
+        # The pull request that was too big is told where its change went: when a part is first opened, not every run.
+        gh.pr_comment(args.slug, target.pr["number"], "This pull request is over the size limit, so `cmem-push pr` "
+                      "split it into a stack. Review and merge the parts instead:\n\n" + "\n".join(f"- {line}" for line in said))
+    args.detail["split"] = [{"branch": entry["branch"], "pull_request": entry["pull_request"]} for entry in shown]
+    return said + [f"note: {note}" for note in plan.notes], {"parts": shown, "notes": plan.notes, "asked": plan.asked}
 
 
 def run(args) -> int:
@@ -157,17 +209,28 @@ def run(args) -> int:
     if gitio.is_dirty(args.repo):
         report.warnings.append("this folder has changes that are not committed. They are not part of this pull "
                                "request and were not tested.")
-    if not report.passed:
-        return _end(args, target, mode, report, 1, ["The diff gates failed, so nothing was run, pushed or opened."])
+    too_big = bool(report.gates["size"]) and len(report.blocking) == len(report.gates["size"])  # size, nothing else
+    if not report.passed and (args.no_split or not too_big):
+        why = "The change is over the size limit and --no-split was given" if too_big else "The diff gates failed"
+        return _end(args, target, mode, report, 1, [f"{why}, so nothing was run, pushed or opened."])
     code, said, found = _prove(args, target, change)
-    shown = {**found, "ran": [one.to_dict() for one in found.get("ran", [])],
-             "proof": found["proof"].to_dict() if found.get("proof") else None}
+    shown = {"ran": [one.to_dict() for one in found.get("ran", [])], "baseline": found.get("baseline"),
+             "proof": found["proof"].to_dict() if found.get("proof") else None, "split": None}
     if code:
         return _end(args, target, mode, report, code, [*said, "Nothing was pushed or opened."], **shown)
     log = opening.commits(args.repo, target.start, target.head)
-    title = opening.title(log, args.title)
-    text = opening.block(opening.what(log, args.what), opening.why(log, args.why), found["ran"], found["proof"],
-                         report, found["baseline"])
+    title, wording = opening.title(log, args.title), (opening.what(log, args.what), opening.why(log, args.why))
+    if too_big:
+        stale = sorted(splitting.on_origin(args.repo, target.branch))
+        stack = _stack(args, target, mode, change, found, title, wording)
+        if stack:
+            now = {part["branch"] for part in stack[1]["parts"]}
+            report.warnings += [f"origin still has {name} from an earlier split of {target.branch}. It is not part of "
+                                "this stack: close its pull request." for name in stale if name not in now]
+            return _end(args, target, mode, report, 0, said + stack[0], **{**shown, "split": stack[1]})
+        report.warnings.append("the change is over the size limit and could not be split into parts that pass on "
+                               "their own, so it is one pull request. Review will take it in pieces.")
+    text = opening.block(*wording, found["ran"], found["proof"], report, found["baseline"])
     if mode != modes.FULL:
         would = (f"advisory mode: {config.actor()} cannot write to {args.slug}, so nothing was pushed or opened. A run "
                  f"with write permission would push {target.branch} and "
