@@ -18,6 +18,8 @@ hub.set(**keys)       top-level state: user (who gh is signed in as, default "ci
                       merge_as and squash_author (make a merge go wrong), merge_then_fail (gh reports this error
                       after a merge that was done), fail ([{"match", "stderr", "times"}]).
 hub.checks(sha, runs), hub.status(sha, context, state, creator)   set what a commit carries
+hub.actions(sha, file, event, conclusion, job="stage") -> check run   one finished GitHub Actions run on a commit,
+                      with its only job as a check run beside the ones the commit has
 hub.state() -> the whole state; hub.pr(number) -> one PR; hub.calls(match=None) -> logged calls
 hub.tip(branch) -> the SHA of a branch in the origin
 """
@@ -87,6 +89,18 @@ class Hub:
         state = self.state()
         state["checks"][sha] = runs
         self._write(state)
+
+    def actions(self, sha, file, event="schedule", conclusion="failure", job="stage") -> dict:
+        state = self.state()
+        runs = state.setdefault("actions_runs", {}).setdefault(sha, [])
+        run = 100 * (len(runs) + 1)
+        runs.append({"id": run, "path": f".github/workflows/{file}", "event": event})
+        check = {"id": run + 1, "name": job, "status": "completed", "conclusion": conclusion,
+                 "app": {"slug": "github-actions"},
+                 "details_url": f"https://github.example/acme/widget/actions/runs/{run}/job/{run + 1}"}
+        state["checks"].setdefault(sha, []).append(check)
+        self._write(state)
+        return check
 
     def status(self, sha, context, state_="success", creator="boss", description="") -> None:
         state = self.state()

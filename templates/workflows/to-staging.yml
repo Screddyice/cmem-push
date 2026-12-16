@@ -15,21 +15,23 @@ permissions:
   pull-requests: write  # merge, retarget and comment
   statuses: write  # set cmem-push/staging
   checks: read  # read the checks on each head
-  actions: read  # list runs that wait for a maintainer, and the saved ledgers
+  actions: read  # list workflow runs, runs that wait for a maintainer, and the saved ledgers
 
 concurrency:
   # One group for both scheduled workflows, named for the ledger they share. Each run restores the
   # newest ledger and saves its own copy last, so two runs at once would lose the rows of whichever
   # saved first (an open incident or an unfinished deploy among them). The second run waits instead.
   # GitHub keeps at most one waiting run per group; that is enough for an hourly and a daily job that
-  # each stop within 30 minutes. A run started by hand while another waits takes the waiting one's place.
+  # each stop within the hour. A run started by hand while another waits takes the waiting one's place.
   group: cmem-push-ledger
   cancel-in-progress: false  # a run that is merging or promoting is never cut off halfway
 
 jobs:
   stage:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Each pull request that is behind the base runs commands.test, one after the other. Keep this under
+    # an hour: a longer run lets the next one take the place of a promotion that waits.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:

@@ -2,7 +2,7 @@
 the staging commit may not go."""
 import re
 
-from . import gh, gitio, ledger, paths, records, staging
+from . import gh, gitio, ledger, paths, records, staging, workflows
 
 
 def pin(repo, cfg) -> tuple[str, str]:
@@ -93,7 +93,7 @@ def why_not(repo, slug, cfg, candidate: str, production: str, trust) -> list[str
     reasons = [f"open incident on #{row['pr']}: {row['note']}" for row in records.open_incidents(slug)]
     statuses, short = gh.statuses(slug, candidate), candidate[:8]
     reasons += staging._status_reasons(staging.verdict(statuses, staging.STAGING, trust), staging.STAGING, short)
-    return reasons + staging.check_reasons(staging.checks(gh.check_runs(slug, candidate), statuses), short)
+    return reasons + staging.check_reasons(staging.checks(workflows.checks_of_code(slug, candidate), statuses), short)
 
 
 def commands(cfg) -> list[tuple[str, str]]:

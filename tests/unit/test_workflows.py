@@ -1,0 +1,73 @@
+"""Which checks on a commit are this tool's own scheduled jobs."""
+import pytest
+
+from cmem_push import assets, gh, staging, workflows
+from fakes.stage_fakes import GREEN, hub  # noqa: F401
+
+SLUG = "acme/widget"
+OWN = ("to-staging.yml", "staging-to-production.yml")
+
+
+def names(sha):
+    return [check["name"] for check in workflows.checks_of_code(SLUG, sha)]
+
+
+def test_the_files_it_knows_as_its_own_are_the_scheduled_ones_it_ships():
+    for folder in (assets.ROOT / "templates" / "workflows", assets.ROOT / ".github" / "workflows"):
+        assert sorted(path.name for path in folder.glob("*.yml") if "\n  schedule:" in path.read_text()) == sorted(OWN)
+    assert sorted(workflows.OWN) == sorted(OWN)
+
+
+@pytest.mark.parametrize("file", OWN)
+@pytest.mark.parametrize("event", ("schedule", "workflow_dispatch"))
+def test_a_scheduled_run_of_its_own_is_no_check_of_the_code(hub, file, event):
+    sha = hub.tip("staging")
+    hub.checks(sha, GREEN)
+    hub.actions(sha, file, event)
+    assert names(sha) == ["tests"]
+
+
+@pytest.mark.parametrize("file, event", (
+    ("ci.yml", "schedule"), ("ci.yml", "push"), ("other.yml", "schedule"),
+    ("to-staging.yml", "pull_request"),  # a pull request may put anything in a file of that name
+    ("to-staging.yml", "pull_request_target"), ("to-staging.yml", "push")))
+def test_every_other_run_counts_whatever_its_job_is_called(hub, file, event):
+    sha = hub.tip("staging")
+    hub.checks(sha, [])
+    hub.actions(sha, file, event, job="stage")
+    assert names(sha) == ["stage"]
+
+
+@pytest.mark.parametrize("change", (
+    {"app": {"slug": "another-ci"}}, {"app": None}, {"id": 7}, {"details_url": None},
+    {"details_url": "https://github.example/acme/widget/runs/101"}))
+def test_a_check_that_only_claims_to_be_a_job_of_such_a_run_counts(hub, change):
+    """A workflow may make a check run through the API, with any name and any link."""
+    sha = hub.tip("staging")
+    hub.checks(sha, [])
+    real = hub.actions(sha, "to-staging.yml")
+    hub.checks(sha, [{**real, "name": "made up", **change}])
+    assert names(sha) == ["made up"]
+
+
+def test_a_commit_with_nothing_but_its_own_runs_has_no_checks(hub):
+    sha = hub.tip("staging")
+    hub.checks(sha, [])
+    hub.actions(sha, "to-staging.yml", conclusion="success")
+    found = staging.checks(workflows.checks_of_code(SLUG, sha), [])
+    assert staging.check_reasons(found, "abc") == ["has no checks on abc"]
+
+
+def test_runs_that_cannot_be_read_in_full_are_an_error_not_a_guess(fake_gh):
+    fake_gh.rule(r"actions/runs", {"total_count": 2, "workflow_runs": [
+        {"id": 1, "path": ".github/workflows/ci.yml", "event": "push"}]})
+    with pytest.raises(gh.GhError, match="1 of 2"):
+        workflows.on_commit(SLUG, "abc")
+
+
+@pytest.mark.parametrize("answer", ({"message": "Not Found"}, [], {"workflow_runs": [{"id": 1}]},
+                                    {"workflow_runs": [1]}))
+def test_runs_in_a_shape_github_does_not_send_are_an_error(fake_gh, answer):
+    fake_gh.rule(r"actions/runs", answer)
+    with pytest.raises(gh.GhError, match="unexpected answer"):
+        workflows.on_commit(SLUG, "abc")
