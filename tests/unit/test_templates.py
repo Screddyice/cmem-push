@@ -1,0 +1,109 @@
+"""The workflow files: this repo's two schedules and the three templates `init` copies into another repo.
+
+There is no YAML library here (standard library only), so these are checks on the text: the keys a
+workflow needs, the schedule the contract states, the command each one runs, and what it may write.
+"""
+import re
+
+import pytest
+
+from cmem_push import assets
+
+OURS = assets.ROOT / ".github" / "workflows"
+TEMPLATES = assets.ROOT / "templates" / "workflows"
+SCHEDULED = {"to-staging.yml": ("stage", r"\d{1,2} \* \* \* \*"),  # hourly
+             "staging-to-production.yml": ("promote", r"\d{1,2} \d{1,2} \* \* \*")}  # every 24 hours
+FILES = [*(OURS / name for name in SCHEDULED), *(TEMPLATES / name for name in SCHEDULED), TEMPLATES / "pr-check.yml"]
+PLACEHOLDERS = ("__CMEM_PUSH_REPO__", "__CMEM_PUSH_REF__")
+names = pytest.mark.parametrize("path", FILES, ids=lambda path: f"{path.parent.parent.name}/{path.name}")
+
+
+def code(path) -> list[str]:
+    """The lines that are not blank and not a comment."""
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def runs(path) -> list[str]:
+    """Every cmem-push command line the workflow runs, with what follows the module name."""
+    return re.findall(r"python -P -m cmem_push (.+)", path.read_text(encoding="utf-8"))
+
+
+def test_the_templates_folder_holds_exactly_the_three_workflows():
+    assert sorted(path.name for path in TEMPLATES.iterdir()) == ["pr-check.yml", "staging-to-production.yml",
+                                                                "to-staging.yml"]
+
+
+@names
+def test_it_has_the_shape_of_a_workflow(path):
+    text, lines = path.read_text(encoding="utf-8"), code(path)
+    assert "\t" not in text and text.endswith("\n") and lines[0] == f"name: {path.stem}"
+    for key in ("on:", "permissions:", "concurrency:", "jobs:"):
+        assert lines.count(key) == 1, f"{path.name} needs one top-level `{key}`"
+    assert all((len(line) - len(line.lstrip(" "))) % 2 == 0 for line in lines), "indent by two spaces"
+    assert text.count("${{") == text.count("}}") and not re.search(r"\$\{\{[^}]*\n", text)
+    assert re.search(r"^    runs-on: \S+$", text, re.M) and re.search(r"^    timeout-minutes: \d+$", text, re.M)
+    uses = re.findall(r"^ +(?:- )?uses: (\S+)", text, re.M)
+    assert uses and all(re.fullmatch(r"actions/[a-z-]+@v\d+", used) for used in uses), uses
+
+
+@names
+def test_it_writes_only_what_its_command_needs_and_never_calls_a_model(path):
+    text = path.read_text(encoding="utf-8")
+    granted = dict(re.findall(r"^  ([a-z-]+): (read|write)\b", text.split("\npermissions:\n")[1].split("\n\n")[0], re.M))
+    assert granted and "write-all" not in text
+    assert {command.split()[0] for command in runs(path)} <= {"stage", "promote", "pr"}, "CI never calls a model"
+    if path.name == "pr-check.yml":
+        assert granted == {"contents": "read", "pull-requests": "read", "statuses": "write"}
+    else:
+        assert granted["contents"] == granted["statuses"] == "write"
+    assert "GH_TOKEN:" in text and not re.search(r"(ghp|github_pat)_\w+", text)
+    assert "cancel-in-progress: false" in text or path.name == "pr-check.yml", "a run that merges is never cut off"
+
+
+@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
+@pytest.mark.parametrize("name", SCHEDULED)
+def test_a_scheduled_workflow_runs_its_command_on_the_contracts_schedule(folder, name):
+    command, cron = SCHEDULED[name]
+    text = (folder / name).read_text(encoding="utf-8")
+    found = re.findall(r'^    - cron: "([^"]+)"', text, re.M)
+    assert len(found) == 1 and re.fullmatch(cron, found[0]), found
+    minute, hour = (found[0].split() + ["0"])[:2]
+    assert 0 < int(minute) < 60 and (hour == "*" or 0 <= int(hour) < 24), "a real time, off the top of the hour"
+    assert re.search(r"^  schedule:$", text, re.M) and re.search(r"^  workflow_dispatch:$", text, re.M)
+    assert "pull_request" not in "\n".join(code(folder / name))
+    assert [ran.split()[0] for ran in runs(folder / name)] == [command] * len(runs(folder / name)) and runs(folder / name)
+    assert "fetch-depth: 0" in text, "stage and promote need the branches and their history"
+
+
+@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
+def test_a_run_started_by_hand_promotes_as_manual_and_the_schedule_does_not(folder):
+    text = (folder / "staging-to-production.yml").read_text(encoding="utf-8")
+    assert sorted(runs(folder / "staging-to-production.yml")) == ["promote", "promote --manual"]
+    assert re.search(r'if \[ "\$EVENT" = "workflow_dispatch" \]; then\n\s+python -P -m cmem_push promote --manual\n', text)
+    assert "EVENT: ${{ github.event_name }}" in text
+    assert runs(folder / "to-staging.yml") == ["stage"]
+
+
+def test_the_pull_request_check_reacts_to_the_pull_request_and_has_no_schedule():
+    text = "\n".join(code(TEMPLATES / "pr-check.yml"))
+    assert re.search(r"^  pull_request:$", text, re.M) and "schedule" not in text and "cron" not in text
+    assert "pull_request_target" not in text, "a fork's code must never run with a token that can write"
+    assert runs(TEMPLATES / "pr-check.yml") == ['pr --check --base "$BASE" --head "$HEAD"']
+    assert "BASE: ${{ github.base_ref }}" in text and "HEAD: ${{ github.event.pull_request.head.sha }}" in text
+    assert "persist-credentials: false" in text
+
+
+@pytest.mark.parametrize("name", [*SCHEDULED, "pr-check.yml"])
+def test_a_template_gets_the_tool_from_placeholders_that_init_fills_in(name):
+    text = (TEMPLATES / name).read_text(encoding="utf-8")
+    for placeholder in PLACEHOLDERS:
+        assert text.count(placeholder) == 1, f"{name} needs {placeholder} once"
+    assert "PYTHONPATH: ${{ github.workspace }}/.cmem-push-tool/src" in text
+    assert ".cmem-push-tool/" in text.split("info/exclude")[0], "the tool's folder must not show up as a change"
+
+
+@pytest.mark.parametrize("name", SCHEDULED)
+def test_this_repos_own_workflows_run_the_code_they_checked_out(name):
+    text = (OURS / name).read_text(encoding="utf-8")
+    assert "PYTHONPATH: src" in text and not any(placeholder in text for placeholder in PLACEHOLDERS)
+    assert ".cmem-push-tool" not in text
