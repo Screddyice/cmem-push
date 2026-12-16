@@ -6,15 +6,16 @@ ASK_SECONDS.
 
     run = jury.Run()                                 one per command run; it remembers who is out
     order = jury.reviewers(author, run)              who can review this author's work, in order
-    result = jury.ask(peer, instructions, content, author)
+    result = jury.ask(peer, instructions, content, author, run=run)
         -> Answer(peer, model, verdict, summary, findings, seconds)
         -> Failure(peer, model, kind, reason, seconds)
 
 A Failure's kind says what the caller does next:
     skipped    signed out, out of credits, over a quota or usage limit, in an outage, or not
-               installed. Leave it out for the rest of the run: run.skip(peer, reason).
-    timed_out  the reviewer is there but the input was too big for the time allowed. Record it and
-               ask again with less.
+               installed. It is out for the rest of the run: ask(run=run) records it in run.skipped
+               and does not ask that reviewer again.
+    timed_out  the reviewer is there but the input was too big for the time allowed. ask(run=run)
+               adds it to run.timed_out; ask again with less.
     failed     anything else. Try the next reviewer.
 None of the three is a pass. A jury that cannot be run at all raises JuryError (exit 3).
 """
@@ -99,10 +100,11 @@ def family(name: str | None) -> str | None:
 
 
 def classify(reason: str) -> str:
-    """The kind of failure a reason describes."""
-    if _SKIP.search(reason or ""):
-        return SKIPPED
-    return TIMED_OUT if _TIMED_OUT.search(reason or "") else FAILED
+    """The kind of failure a reason describes. A timeout wins over a skip word in the same reason:
+    a skip takes the reviewer out for the whole run, and one that really is out says so when asked again."""
+    if _TIMED_OUT.search(reason or ""):
+        return TIMED_OUT
+    return SKIPPED if _SKIP.search(reason or "") else FAILED
 
 
 def reviewers(author: str, run: Run | None = None) -> list[str]:
@@ -126,10 +128,24 @@ def reviewers(author: str, run: Run | None = None) -> list[str]:
             and (mine is None or family(models.get(peer) or peer) != mine)]
 
 
-def ask(peer: str, instructions: str, content: str, author: str, timeout: float = ASK_SECONDS) -> Answer | Failure:
-    """One reviewer's answer to instructions + content, or how it failed."""
+def ask(peer: str, instructions: str, content: str, author: str, timeout: float = ASK_SECONDS,
+        run: Run | None = None) -> Answer | Failure:
+    """One reviewer's answer to instructions + content, or how it failed. Given the run, this keeps
+    its books: a reviewer the run already skipped is not asked again, a skip is recorded for the rest
+    of the run and each timeout is added to run.timed_out."""
     if has_secret(instructions) or has_secret(content):
         raise JuryError(f"the text for reviewer {peer} matches a secret pattern; nothing was sent")
+    if run is not None and peer in run.skipped:
+        return Failure(peer, None, SKIPPED, run.skipped[peer], 0.0)
+    result = _ask(peer, instructions, content, author, timeout)
+    if run is not None and isinstance(result, Failure) and result.kind == SKIPPED:
+        run.skip(peer, result.reason)
+    elif run is not None and isinstance(result, Failure) and result.kind == TIMED_OUT:
+        run.timed_out.append(peer)
+    return result
+
+
+def _ask(peer: str, instructions: str, content: str, author: str, timeout: float) -> Answer | Failure:
     started = time.monotonic()
     said = _bridge({"op": "ask", "peer": peer, "author": author, "instructions": instructions,
                     "content": content}, timeout)
@@ -173,7 +189,9 @@ def _bridge(request: dict, timeout: float) -> dict | None:
 
 def _availability(run: Run) -> dict[str, str]:
     """Providers the router's availability file marks as out, each with the reason: every model
-    listed for it is not ok, and each mark is recent and not a passing rate limit."""
+    listed for it is not ok, and each mark is recent and not a passing rate limit. The file is
+    {provider CLI: {model: mark}}, and the router's name for a provider CLI (codex, cursor, devin)
+    is the jury's name for that reviewer, so its keys are compared with reviewer names as they are."""
     path = Path(os.environ.get("CMEM_PUSH_AVAILABILITY") or "~/.local/state/model-routing/availability.json")
     path, out = path.expanduser(), {}
     if not path.is_file():

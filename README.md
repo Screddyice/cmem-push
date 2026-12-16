@@ -181,7 +181,7 @@ from cmem_push import jury
 
 run = jury.Run()                              # one per command run
 for peer in jury.reviewers("claude", run):    # "claude" wrote the change
-    result = jury.ask(peer, instructions, content, "claude")
+    result = jury.ask(peer, instructions, content, "claude", run=run)
     if isinstance(result, jury.Answer):
         break
 ```
@@ -191,11 +191,15 @@ for peer in jury.reviewers("claude", run):    # "claude" wrote the change
 - `ask` returns an `Answer` (`peer`, `model`, `verdict`, `summary`, `findings`, `seconds`) or a
   `Failure` whose `kind` says what to do next.
 - `skipped`: the reviewer is signed out, out of credits, over a quota or usage limit, in a jury
-  outage, or not installed. Call `run.skip(peer, reason)` and leave it out for the rest of the run.
+  outage, or not installed. Given `run=run`, `ask` records it in `run.skipped` and never asks that
+  reviewer again in the run; it answers with the recorded skip instead.
   `reviewers` also skips a reviewer before it is asked when the router's availability file
   (`CMEM_PUSH_AVAILABILITY`, default `~/.local/state/model-routing/availability.json`) marked every
-  one of its models unavailable in the last 24 hours.
-- `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a skip.
+  one of its models unavailable in the last 24 hours. That file is keyed by the provider CLI's
+  name, which is the reviewer's name in the jury.
+- `timed_out`: the reviewer is there, but the input was too big for the time allowed. It is not a
+  skip, also when the same message names a limit or an error code. Given `run=run`, `ask` adds it to
+  `run.timed_out`.
 - `failed`: anything else. Try the next reviewer.
 - No failure is a pass. A jury that cannot run, or that lost one of the four functions the bridge
   uses, raises `JuryError` (exit 3).

@@ -105,6 +105,42 @@ def test_a_timeout_inside_the_jury_is_timed_out_not_skipped(fake_jury):
     assert jury.ask("devin", "i", "c", "claude").kind == "timed_out"
 
 
+@pytest.mark.parametrize("reason", ["timed out after 403 seconds", "timed out; the usage limit may be near"])
+def test_a_timeout_that_also_names_a_code_or_a_limit_is_still_a_timeout(fake_jury, reason):
+    fake_jury.set(peers={"devin": {"fail": reason}})
+    assert jury.ask("devin", "i", "c", "claude").kind == "timed_out"  # a skip would take it out for the whole run
+
+
+def test_ask_with_a_run_records_the_skip_and_never_asks_that_reviewer_again(fake_jury):
+    fake_jury.set(peers={"devin": {"fail": "usage limit, resets 5pm"}})
+    run = jury.Run()
+    first = jury.ask("devin", "i", "c", "claude", run=run)
+    assert first.kind == "skipped" and run.skipped == {"devin": "usage limit, resets 5pm"}
+    fake_jury.set(peers={"devin": APPROVE})  # even an answer now would come from a model the run gave up on
+    again = jury.ask("devin", "i", "c", "claude", run=run)
+    assert isinstance(again, jury.Failure) and (again.kind, again.reason, again.seconds) == (
+        "skipped", "usage limit, resets 5pm", 0.0)
+    assert len(fake_jury.calls("ask_peer")) == 1 and run.timed_out == []
+
+
+def test_ask_with_a_run_records_each_timeout_and_may_ask_again(fake_jury):
+    fake_jury.set(peers={"devin": {"fail": "timed out after 150s"}, "codex": {"sleep": 30}})
+    run = jury.Run()
+    assert jury.ask("devin", "i", "c", "claude", run=run).kind == "timed_out"
+    assert jury.ask("devin", "i", "c", "claude", run=run).kind == "timed_out"
+    assert jury.ask("codex", "i", "c", "claude", timeout=0.5, run=run).kind == "timed_out"
+    assert run.timed_out == ["devin", "devin", "codex"] and run.skipped == {}
+    assert len(fake_jury.calls("ask_peer")) == 3
+
+
+def test_ask_with_a_run_leaves_it_alone_on_an_answer_or_a_plain_failure(fake_jury):
+    fake_jury.set(peers={"devin": APPROVE, "codex": {"fail": "reply was not a valid review"}})
+    run = jury.Run()
+    assert isinstance(jury.ask("devin", "i", "c", "claude", run=run), jury.Answer)
+    assert jury.ask("codex", "i", "c", "claude", run=run).kind == "failed"
+    assert (run.skipped, run.timed_out, run.notes) == ({}, [], [])
+
+
 def test_a_reviewer_over_the_limit_is_stopped_and_timed_out(fake_jury):
     fake_jury.set(peers={"devin": {"sleep": 30}})
     started = time.monotonic()
