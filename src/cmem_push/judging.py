@@ -127,7 +127,7 @@ def digest(piece) -> str:
     return changes.digest(piece["prefix"] + piece["diff"])
 
 
-class _Unanswered(reviewing.ReviewBlocked):
+class Unanswered(reviewing.ReviewBlocked):
     """No reviewer answered on what was sent. The diff may be cut smaller and asked again."""
 
 
@@ -212,7 +212,7 @@ def judge(run, cfg, order, subject: Subject, earlier=(), on_round=None, prove=No
                 parts = _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) if cut.pieces else \
                     [_whole(run, cfg, number, ask, subject, said, prove, missed)]
                 break
-            except _Unanswered:
+            except Unanswered:
                 was = cut.what()
                 if all(peer in run.skipped for peer in ask) or not cut.smaller():
                     raise
@@ -256,7 +256,7 @@ def _ask(run, cfg, ask, instructions, content, missed) -> reviewing.Review:
         return review
     except reviewing.ReviewBlocked as stop:
         missed(stop.tried)
-        raise _Unanswered(str(stop), stop.tried, stop.timed_out) from None
+        raise Unanswered(str(stop), stop.tried, stop.timed_out) from None
 
 
 def _items(review, number, piece=0) -> list:

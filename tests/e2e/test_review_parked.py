@@ -99,3 +99,46 @@ def test_no_publish_says_it_would_park_and_changes_nothing(run_cli, scene, fake_
     assert (code, data["outcome"], data["published"]) == (1, "unsure", False), err
     assert data["parked"] == "the score was 0.60 after round 1 and no other reviewer is left to ask"
     assert scene.gh.calls(r"^pr edit |^label create ") == [] and records.last_pr_action("acme/widget", 7) is None
+
+
+SILENT = {"codex": {"fail": "codex timed out after 200s"}, "devin": {"none": True}}
+
+
+def test_a_head_nobody_answers_on_is_parked_after_max_silent_runs_and_a_new_head_starts_again(
+        run_cli, scene, fake_jury, fake_jev):
+    gh_parks(scene)
+    fake_jury.set(chain=["codex", "devin"], peers=SILENT)
+    fake_jev.set(answers={"reviewer": {"choice": "needs_review", "confidence": 0.3, "probabilities": {}}})
+    sha = scene.head()
+    for _ in range(2):
+        code, data, err = review(run_cli, scene)
+        assert code == 3 and "no reviewer answered" in data["error"] and scene.statuses() == [], err
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["parked"]) == (1, "unsure", "no reviewer answered 3 runs in a row"), err
+    status, = scene.statuses()
+    assert (status["sha"], status["state"], status["description"].split(" diff:")[0]) == (
+        sha, "failure", "parked: no reviewer answered 3 runs in a row")
+    assert [c["argv"][-2:] for c in scene.gh.calls(r"^pr edit ")] == [["--add-label", "parked"]]
+    last = records.last_pr_action("acme/widget", 7)
+    assert (last["action"], last["sha"], last["note"]) == ("blocked", sha, "parked: no reviewer answered 3 runs in a row")
+    assert "No reviewer gave an answer on this head" in scene.comments()[0]
+
+    scene.head("app.py", "two\n")
+    code, data, err = review(run_cli, scene)
+    assert code == 3 and "no reviewer answered" in data["error"], "a new head starts the count again"
+
+
+def test_a_run_that_got_an_answer_breaks_the_silent_count(run_cli, scene, fake_jury, fake_jev):
+    gh_parks(scene)
+    (scene.repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"max_silent_runs": 2}}))
+    scene.head()
+    fake_jury.set(chain=["codex", "devin"], peers=SILENT)
+    fake_jev.set(answers={"reviewer": {"choice": "needs_review", "confidence": 0.3, "probabilities": {}}})
+    assert review(run_cli, scene)[0] == 3
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(mode="rpc_error")  # an answer, then no score: blocked, but somebody answered
+    assert review(run_cli, scene)[0] == 3
+    fake_jury.set(chain=["codex", "devin"], peers=SILENT)
+    fake_jev.set(answers={"reviewer": {"choice": "needs_review", "confidence": 0.3, "probabilities": {}}})
+    code, data, err = review(run_cli, scene)
+    assert code == 3 and scene.statuses() == [], err

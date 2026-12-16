@@ -25,6 +25,7 @@ DEFAULTS = {
                "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
                "context_files": [], "context_chars": 40000,
                "max_heads": 4,  # heads of one PR that get a review before the PR is parked
+               "max_silent_runs": 3,  # runs in a row nobody answered on one head before the PR is parked
                "calibration": []},  # [raw score, probability] points; empty compares the raw score
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
                  "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL",
@@ -66,7 +67,7 @@ ITEMS = {
 }
 _FREE_LISTS = ("review.calibration",)  # lists checked on their own in load(), not as names
 _PLAIN_GLOB = ("paths.generated", "paths.forbidden")  # an entry of these may also be a plain glob string
-_AT_LEAST_ONE = ("review.max_rounds", "review.max_heads", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
+_AT_LEAST_ONE = ("review.max_rounds", "review.max_heads", "review.max_silent_runs", "limits.diff_bytes", "limits.files", "limits.piece_bytes",
                  "resolve.max_attempts", "policy.min_cases", "bench.escape_days")  # zero would switch each off
 _SHARES = ("policy.max_unsafe_pass", "policy.max_clean_blocked", "policy.max_error_rate")
 _WEIGHTS = ("policy.false_alarm_weight", "policy.seconds_weight")

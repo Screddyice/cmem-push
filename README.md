@@ -269,7 +269,10 @@ code.
 | 3 | The review could not run: no reviewer answered, every reviewer was skipped, JEV could not be reached or gave no number, or the head could not be fetched. No status is set. |
 
 - A head that already has a `cmem-push/review` status is not reviewed again; the command exits with
-  what that status says. A new commit is a new head and gets a new review.
+  what that status says. Only a status set by an account `stage` would trust counts: an admin of the
+  repo or a login in `review.trusted_reviewers`. One set by anyone else is passed over, the head is
+  reviewed, and the report names whose status was not counted. A new commit is a new head and gets a
+  new review.
 - A change that was blocked is not asked about again until it changes. When the newest verdict on the
   same lines (see the hash below), on this head or an earlier one, was a blocking finding, the new
   head gets the same failure, with the open finding listed and no reviewer, proof or scorer asked. It
@@ -281,8 +284,8 @@ code.
   anything is posted. A later run on this machine that finds no status on the same head tells that
   verdict again and asks no reviewer and no scorer: an hourly run in advisory mode or with
   `--no-publish` costs one review per head, and a verdict that could not be posted is posted by the
-  next run. A pass under today's `review.threshold` is not reused, and `--force` reviews the head
-  again. `--json` has `repeat_of`.
+  next run. A pass under today's `review.threshold` (held against the same number `review` compares,
+  see `review.calibration`) is not reused, and `--force` reviews the head again. `--json` has `repeat_of`.
 - `--all` reviews every open PR into the base branch, lowest number first, with one set of model
   facts for the whole run: a model found signed out for one PR is not asked again for the next.
   Drafts are skipped. A PR that cannot be reviewed (its head cannot be fetched, nobody answered)
@@ -316,7 +319,9 @@ code.
 - A new head is checked against what earlier reviews found (`src/cmem_push/history.py`). Each
   finding from an earlier head that is still open is put to JEV once, ten to a call, with what
   changed since that review: does it address the finding? A yes of 0.80 or more marks the finding
-  `fixed` in the ledger; anything else leaves it `open`. Every earlier finding and its outcome is
+  `fixed` in the ledger; anything else leaves it `open`. When JEV gives no number for one finding
+  of a call, the answers it did give still count, and only the findings without one stay `open`; the
+  report says how many. Every earlier finding and its outcome is
   shown to the next reviewer as already raised and to the scorer. A new head starts its rounds
   from one.
 - `--dismiss ID "why"` marks one finding of this repo as `dismissed` with the reason. Only the
@@ -350,7 +355,11 @@ code.
   for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
-  ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
+  ask), when `review.max_heads` heads (default 4) were reviewed and none passed, and when no
+  reviewer answered on the same head in `review.max_silent_runs` (default 3) review runs in a row,
+  with the reason "no reviewer answered N runs in a row". The count comes from the ledger rows a
+  reviewer that gave no answer leaves; a run that got an answer, a new head, or the label taken off
+  starts it again. Until then such a run is exit 3 and sets no status. Parking is a
   failure status that starts `parked:`, the label `parked`, a `blocked` record in the ledger, and
   the one review comment, which then says what is still open, earlier heads' findings included, and
   what was tried. No hosted review
@@ -447,7 +456,8 @@ instructions, content = briefing.build(
   exit 3.
 
 `review.max_heads` (default 4) is how many heads of one PR get a review before the PR is parked.
-It must be a whole number of 1 or more.
+`review.max_silent_runs` (default 3) is how many review runs in a row may get no answer on one head
+before the PR is parked. Both must be whole numbers of 1 or more.
 
 **Rounds.** `src/cmem_push/judging.py` judges one head of one PR:
 `judging.judge(run, cfg, order, Subject(pr_text=..., diff=..., stat=..., checks=...), earlier)`.
@@ -1493,6 +1503,15 @@ pass mark
   recommended pass mark: 0.75, the lowest cut with unsafe passes at or under 10% and clean cases blocked at or under 25%
   configured pass mark 0.80: unsafe passes 0/36 (0%), clean blocked 4/18 (22%)
 
+calibration (eval run 2, 48 scored answers; a case is safe when it is clean or a minor defect)
+  raw cut  cases  safe  share safe, (safe + 1) / (cases + 2)
+  0.05     48     16    0.34
+  0.35     16     16    0.94
+  0.95     0      0     -, no case
+  ready to paste: "calibration": [[0.05, 0.34], [0.35, 0.94]]
+  each point is no higher than any share at a higher cut, rounded down, so none says more than its rows show
+  configured review.calibration: none, so the raw score is what is compared
+
 recommended size limit: 20,000 bytes, the largest size at which at least 90% of the asks were answered
   stopped at up to 35,000 bytes: 10 of 14 asks answered (71%)
   configured: limits.diff_bytes 35,000, limits.piece_bytes 28,000
@@ -1506,13 +1525,21 @@ solvers: swe-2 verifies most often
   opus      not enough data: 1 of 16 attempts (1 verified)
 ```
 
-- Pass mark. The table covers every cut from 0.50 to 0.95 on the newest eval answers of all
-  reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
+- Pass mark. The table covers every cut from 0.05 to 0.95 (the measured separation between defects
+  and correct changes sits under 0.50) on the newest eval answers of all reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
   cut and no blocking finding. A clean case is blocked by a blocking finding or by a score under the
   cut. The recommendation is the lowest cut whose unsafe-pass share is at or under
   `policy.max_unsafe_pass` (0.10) and whose clean-blocked share is at or under
   `policy.max_clean_blocked` (0.25). When no cut meets both, it says so and recommends none. It needs
-  `policy.min_cases` (16) scored answers of each kind.
+  `policy.min_cases` (16) scored answers of each kind. With `review.calibration` set, the configured
+  pass mark is held against the probability, as `review` holds it.
+- Calibration. From the scored answers of the newest `review` eval run, for every raw cut from 0.05
+  to 0.95: how many cases scored at or over it, how many of those were safe to merge (labelled clean,
+  or a defect of severity minor), and the smoothed share (safe + 1) / (cases + 2). A cut with no case
+  shows no share. The ready-to-paste `review.calibration` is built from the rows where the share
+  changes, each point lowered to the smallest share at any higher cut and rounded down, so no point
+  says more than its rows show and the list always passes the config check. With fewer than
+  `policy.min_cases` (16) scored answers it prints the table and says no calibration is recommended.
 - Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
   in which at least 9 asks in 10 were answered. If even the largest diffs were answered, it says no

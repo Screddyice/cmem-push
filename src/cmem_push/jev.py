@@ -31,11 +31,13 @@ QUESTION_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 class JevError(CmemError):
     """JEV could not be asked or did not answer. Blocked (exit 3), never a pass. refused is True when
     the request was stopped before sending, which decide() never turns into a None. answered is True
-    when JEV replied and the reply could not be used; cost is then what that reply said it cost, or None."""
+    when JEV replied and the reply could not be used; cost is then what that reply said it cost, or None,
+    and usable holds the answers of that reply that could be used, by question id."""
 
-    def __init__(self, message: str, refused: bool = False, answered: bool = False, cost: float | None = None):
+    def __init__(self, message: str, refused: bool = False, answered: bool = False, cost: float | None = None,
+                 usable: dict | None = None):
         super().__init__(message, exit_code=3)
-        self.refused, self.answered, self.cost = refused, answered, cost
+        self.refused, self.answered, self.cost, self.usable = refused, answered, cost, dict(usable or {})
 
 
 def decide(text, questions, context=None, timeout=30) -> dict | None:
@@ -79,7 +81,8 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     broken = [name for name, asked in questions.items()  # a score that is not a number must not look answered
               if isinstance(asked, dict) and asked.get("type") == "noul" and probability(answers[name]) is None]
     if broken:  # the call was made and may have been billed, so the error carries what it cost
-        raise JevError(f"JEV gave no usable answer for: {', '.join(broken)}", answered=True, cost=cost)
+        raise JevError(f"JEV gave no usable answer for: {', '.join(broken)}", answered=True, cost=cost,
+                       usable={name: answers[name] for name in questions if name not in broken})
     return {"answers": answers, "cost": cost, "clipped": clipped}
 
 

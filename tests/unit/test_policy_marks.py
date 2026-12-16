@@ -1,6 +1,6 @@
 import pytest
 
-from cmem_push import config, policymarks
+from cmem_push import calibration, config, policymarks
 
 SETTINGS = config.DEFAULTS["policy"]
 
@@ -24,19 +24,20 @@ def rows(missed=(), clean_scores=(), caught=16, more=()):
 def test_an_unsafe_pass_is_a_blocking_defect_at_or_over_the_cut_with_no_blocking_finding():
     data = rows(missed=[0.55, 0.72, 0.9, 0.9], clean_scores=[0.95] * 12 + [0.58] * 2 + [0.77] * 2)
     table = policymarks.thresholds(SETTINGS, data, configured=0.8)
-    assert [cut["cut"] for cut in table["cuts"]] == [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
-    assert table["cuts"][0] == {"cut": 0.5, "unsafe": 4, "unsafe_share": 0.2, "clean_blocked": 0,
+    assert [cut["cut"] for cut in table["cuts"]] == [round(0.05 * step, 2) for step in range(1, 20)]
+    assert table["cuts"][9] == {"cut": 0.5, "unsafe": 4, "unsafe_share": 0.2, "clean_blocked": 0,
                                 "clean_blocked_share": 0.0, "meets": False}
-    assert [(cut["unsafe"], cut["clean_blocked"]) for cut in table["cuts"]] == [
+    assert table["cuts"][1]["unsafe"] == 4 and table["cuts"][1]["clean_blocked"] == 0, "the scan starts at 0.05"
+    assert [(cut["unsafe"], cut["clean_blocked"]) for cut in table["cuts"][9:]] == [
         (4, 0), (4, 0), (3, 2), (3, 2), (3, 2), (2, 2), (2, 4), (2, 4), (2, 4), (0, 4)]
     assert (table["defects"], table["clean"], table["enough"]) == (20, 16, True)
-    assert table["recommended"] == 0.75 and table["configured"] == {**table["cuts"][6], "cut": 0.8}
+    assert table["recommended"] == 0.75 and table["configured"] == {**table["cuts"][15], "cut": 0.8}
 
 
 def test_a_blocking_finding_keeps_a_defect_from_merging_whatever_its_score():
     data = rows(missed=[], clean_scores=[0.95] * 16, caught=14, more=[defect(0.99, alarm=True), defect(0.99, caught=True)])
     table = policymarks.thresholds(SETTINGS, data, 0.8)
-    assert all(cut["unsafe"] == 0 for cut in table["cuts"]) and table["recommended"] == 0.5
+    assert all(cut["unsafe"] == 0 for cut in table["cuts"]) and table["recommended"] == 0.05
 
 
 def test_a_blocking_finding_on_a_clean_case_blocks_it_at_every_cut():
@@ -57,7 +58,7 @@ def test_no_cut_that_meets_both_limits_recommends_none_and_says_so():
     table = policymarks.thresholds(SETTINGS, data, 0.8)
     assert table["recommended"] is None and table["enough"] is True and not any(cut["meets"] for cut in table["cuts"])
     lenient = policymarks.thresholds({**SETTINGS, "max_unsafe_pass": 0.2, "max_clean_blocked": 1.0}, data, 0.8)
-    assert lenient["recommended"] == 0.5
+    assert lenient["recommended"] == 0.05
 
 
 def test_too_few_answers_is_not_enough_data_with_both_counts():
@@ -121,3 +122,45 @@ def test_the_solver_whose_resolutions_verify_most_often_is_named_with_the_counts
     assert found["best"] == "swe-2" and found["needed"] == 16 and found["no_solver"] == 2, "three attempts prove nothing"
     none = policymarks.solvers(SETTINGS, [resolution("opus", True)] * 3)
     assert none["best"] is None and policymarks.solvers(SETTINGS, [])["solvers"] == {}
+
+
+def scored(label, score, minor=False, error=""):
+    """An eval answer as the calibration reads it. A minor defect has no false_alarm, as eval stores it."""
+    return {"label": label, "error": error, "score": None if error else score, "caught": None,
+            "false_alarm": None if label == "clean" or minor or error else False}
+
+
+def test_the_calibration_table_counts_the_safe_cases_at_or_over_each_raw_cut_and_smooths_the_share():
+    data = ([scored("defect", 0.02)] * 6 + [scored("defect", 0.12)] * 2 + [scored("defect", 0.3, minor=True)] * 2
+            + [scored("clean", 0.3)] * 4 + [scored("clean", 0.6)] * 4 + [scored("clean", 0.0, error="timed out")])
+    found = policymarks.calibration(SETTINGS, data)
+    assert (found["cases"], found["needed"], found["enough"]) == (18, 16, True), "the error is not a scored case"
+    assert [row["cut"] for row in found["rows"]] == [round(0.05 * step, 2) for step in range(1, 20)]
+    first, = (row for row in found["rows"] if row["cut"] == 0.05)
+    assert first == {"cut": 0.05, "cases": 12, "safe": 10, "share": 11 / 14}
+    at_15, = (row for row in found["rows"] if row["cut"] == 0.15)
+    assert (at_15["cases"], at_15["safe"], at_15["share"]) == (10, 10, 11 / 12), "a minor defect is safe"
+    top, = (row for row in found["rows"] if row["cut"] == 0.65)
+    assert top == {"cut": 0.65, "cases": 0, "safe": 0, "share": None}, "no probability for a row with no case"
+    assert found["recommended"] == [[0.05, 0.78], [0.15, 0.83]], "11/12 at 0.15 is capped by 5/6 above it"
+    assert config_ok(found["recommended"])
+
+
+def config_ok(points) -> bool:
+    return calibration.check(points) is None
+
+
+def test_a_share_that_falls_at_a_higher_cut_lowers_the_points_under_it_so_none_overstates():
+    data = [scored("clean", 0.2)] * 10 + [scored("defect", 0.5)] * 4 + [scored("clean", 0.5)] * 2
+    found = policymarks.calibration(SETTINGS, data)
+    shares = {row["cut"]: row["share"] for row in found["rows"]}
+    assert shares[0.2] == 13 / 18 and shares[0.5] == 3 / 8
+    assert found["recommended"] == [[0.05, 0.37]], "3/8 at 0.50 caps every point under it"
+    assert config_ok(found["recommended"])
+
+
+def test_too_few_cases_recommend_no_calibration_and_say_how_many():
+    found = policymarks.calibration(SETTINGS, [scored("clean", 0.5)] * 5)
+    assert (found["enough"], found["cases"], found["needed"], found["recommended"]) == (False, 5, 16, None)
+    assert found["rows"][0] == {"cut": 0.05, "cases": 5, "safe": 5, "share": 6 / 7}
+    assert policymarks.calibration(SETTINGS, [])["rows"][0]["share"] is None

@@ -81,6 +81,30 @@ def test_a_head_that_already_has_a_status_is_not_reviewed_again_unless_forced(ru
     assert (code, data["outcome"], data["already"]) == (0, "pass", False) and len(scene.statuses()) == 1, err
 
 
+def test_a_status_stage_would_not_trust_does_not_count_as_reviewed(run_cli, scene, fake_jury, fake_jev):
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/mallory/permission", {"permission": "write"})
+    sha = scene.head(statuses=[{"context": "cmem-push/review", "state": "success", "description": "passed: trust me",
+                                "creator": {"login": "mallory"}}])
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers=SAFE)
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["already"]) == (0, "pass", False), err
+    assert len(fake_jury.calls("ask_peer")) == 1 and scene.statuses()[0]["sha"] == sha
+    assert any("set by mallory was not counted" in note for note in data["notes"]), data["notes"]
+    assert "set by mallory was not counted" in scene.comments()[0]
+
+
+def test_a_trusted_status_under_an_untrusted_newer_one_still_counts(run_cli, scene, fake_jury, fake_jev):
+    scene.gh.rule(r"^api repos/acme/widget/collaborators/mallory/permission", {"permission": "write"})
+    scene.head(statuses=[{"context": "cmem-push/review", "state": "success", "description": "passed: trust me",
+                          "creator": {"login": "mallory"}},
+                         {"context": "cmem-push/review", "state": "failure", "description": "failed: 1 blocking",
+                          "creator": {"login": "octo"}}])
+    code, data, err = review(run_cli, scene)
+    assert (code, data["outcome"], data["already"]) == (1, "fail", True), err
+    assert "(failure: failed: 1 blocking)" in data["reason"] and fake_jury.calls() == []
+
+
 def test_no_publish_computes_and_records_but_sets_no_status_and_posts_nothing(run_cli, scene, fake_jury, fake_jev):
     scene.head()
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})

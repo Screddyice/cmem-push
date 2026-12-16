@@ -132,7 +132,9 @@ or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ### `review`: adversarial review with a merge score
 
-1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`.
+1. Skip a head SHA that already has a `cmem-push/review` status unless `--force`. Only a status whose
+   creator `stage` would trust counts (an admin, or a login in `review.trusted_reviewers`); a head with
+   only an untrusted one is reviewed, and the note names whose status was not counted.
 2. Route: one JEV `choice` picks the reviewer from the jury's available reviewers by their
    strengths. The author's own model family is never the reviewer. An unsure JEV answer
    (confidence under 0.80 or top-two gap under 0.20) keeps the jury's default order.
@@ -673,7 +675,11 @@ of six pieces had still not passed.
   comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
   the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
   Removing the label puts it back in the queue: `review` treats a parked head whose label is gone as
-  having no status. A new commit does the same.
+  having no status. A new commit does the same. A head no reviewer answers on is not asked every
+  hour for ever: after `review.max_silent_runs` (3) runs in a row in which every reviewer asked gave
+  no answer on the same head, counted from the ledger rows review writes for a reviewer with no
+  answer, the PR is parked with the reason "no reviewer answered N runs in a row". A run that got an
+  answer, a new head, or the label taken off starts the count again.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff
@@ -785,11 +791,18 @@ never merges and never closes anything.
    (hits + 1) / (cases + 2). A reviewer needs `policy.min_cases` (16) scored cases to be ranked,
    and one whose error rate is over `policy.max_error_rate` (0.30) is not ranked at all.
 2. Threshold. An unsafe pass is a `blocking` defect case that would have merged: a score at or
-   over the cut and no blocking finding. For each cut from 0.50 to 0.95 it prints the unsafe-pass
+   over the cut and no blocking finding. For each cut from 0.05 to 0.95 (the measured separation sits
+   below 0.50) it prints the unsafe-pass
    share and the share of clean cases that would have been blocked. It recommends the lowest cut
    whose unsafe-pass share is at or under `policy.max_unsafe_pass` (0.10) and whose clean-blocked
    share is at or under `policy.max_clean_blocked` (0.25), beside what the configured threshold
    does on the same data. When no cut meets both it says so and recommends none.
+   Calibration. From the newest review eval run's scored cases, for each raw cut from 0.05 to 0.95 in
+   steps of 0.05: the cases at or over the cut, how many are safe (labelled clean, or a defect of
+   severity minor), and the smoothed share (safe + 1) / (cases + 2), never a share for a cut with no
+   case. It prints a ready-to-paste `review.calibration` from the rows where the share changes, each
+   point capped by the shares at higher cuts so the list never rises past what was measured, and with
+   fewer than `policy.min_cases` cases it says so and recommends none.
 3. Extra rounds and solvers: whether rounds two and three pay for themselves, and which model's
    resolutions verify most often.
 
