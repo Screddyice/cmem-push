@@ -232,3 +232,15 @@ def test_a_link_that_points_nowhere_is_a_config_error_not_an_absent_file(git_rep
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert name in str(caught.value)
+
+
+def test_a_method_name_inside_a_list_of_objects_is_refused_too(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text('{"deploy": {"targets": [{"name": "a"}, [{"items": "prod"}]]}}')
+    with pytest.raises(config.ConfigError, match=r"deploy\.targets\[1\]\[0\]\.items"):
+        config.load(git_repo.path)
+
+
+@pytest.mark.parametrize("name", ["AHEAD", "OVERHEAD", "release-HEAD"])
+def test_a_branch_that_only_ends_in_head_is_a_branch(git_repo, name):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": name}))
+    assert config.load(git_repo.path).base == name
