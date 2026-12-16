@@ -473,6 +473,13 @@ Order. `review` asks `policy.rank(config, ledger, reviewers, change)` for the re
 returns a `Ranking` (`order`, `basis`, `detail`) or `None` when there is not enough data, and
 `None` keeps the JEV choice, so a fresh install behaves as before. `policy` is imported lazily.
 
+Skipped models. A model that is signed out or has no credits is skipped for that run: `review`,
+`triage`, `resolve` and `eval` do not wait on it, do not retry it and move to the next one. What
+counts: the jury lists it as in an outage, the router's availability file marks it unavailable, or
+its answer is an authentication, credit, quota or usage-limit error. The first such error skips
+that model for the rest of the run. The report names each skipped model with the reason. A skipped
+model is never a pass and never a miss, and a run in which every model was skipped is exit 3.
+
 Unsettled. A score still under the threshold after `review.max_rounds` sets a failure status and
 records the PR `blocked` with its open findings. It asks nobody. `resolve` can take the blocking
 findings as a gap list.
