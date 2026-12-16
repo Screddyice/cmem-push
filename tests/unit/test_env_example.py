@@ -1,10 +1,11 @@
-"""Every environment setting the tool reads is named in .env.example, so nobody has to read the
-source to learn what can be overridden."""
+"""The settings named in the source are named in .env.example, so nobody has to read the source to
+learn what can be overridden. The check reads the source as text: it sees a setting whose name is
+written out as one quoted string under src/, which is how every setting is read today."""
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-READ = re.compile(r"""["'](CMEM_PUSH_[A-Z]+(?:_[A-Z]+)*|GITHUB_[A-Z_]+)["']""")
+READ = re.compile(r"""["'](CMEM_PUSH_[A-Z0-9]+(?:_[A-Z0-9]+)*|GITHUB_[A-Z0-9_]+|GH_[A-Z0-9_]+)["']""")
 
 
 def test_every_setting_the_source_reads_is_named_in_the_example_file():
