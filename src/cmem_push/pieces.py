@@ -13,13 +13,19 @@ from . import CmemError, paths
 
 _PY, _JS = {"py", "pyi"}, {"ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"}
 # Code whose imports order() does not read. Two units with any of these in them have no known order.
-_UNREAD = {"go", "rs", "java", "kt", "rb", "php", "cs", "swift", "c", "h", "cc", "cpp", "hpp", "m", "scala",
-           "ex", "exs", "sh", "lua", "dart", "vue", "svelte"}
+# Docs, data, styles and SQL are not here: they import nothing a test run would miss.
+_UNREAD = {"go", "rs", "java", "kt", "kts", "groovy", "gradle", "rb", "php", "cs", "fs", "swift", "c", "h", "cc",
+           "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm", "scala", "ex", "exs", "erl", "hs", "ml", "clj", "cljs",
+           "elm", "jl", "r", "pl", "pm", "zig", "nim", "sol", "sh", "bash", "zsh", "ps1", "lua", "dart", "vue",
+           "svelte", "proto", "tf", "hcl", "graphql", "gql"}
 _TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs", "unit", "e2e", "integration"}
 # What a test file's name says it tests: test_foo, foo_test, foo.test, foo.spec, foo-spec, FooTest, TestFoo.
-_TEST_NAMES = [re.compile(text) for text in (
-    r"test_(.+)", r"(.+)[._-](?:test|spec)", r"(.+[a-z0-9])Tests?", r"Test([A-Z].*)")]
-_JS_IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1""")
+# The capital T is what sets FooTest and JSONTest apart from latest and contest.
+_TEST_NAMES = [re.compile(r"test_(.+)", re.I), re.compile(r"(.+)[._-](?:test|spec)", re.I),
+               re.compile(r"(.+)Tests?"), re.compile(r"Test([A-Z].*)")]
+# from "x", import "x", import("x"), require("x"), and the mock calls of jest and vitest.
+_JS_IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock|doMock|requireActual|importActual)"""
+                        r"""\s*\(\s*)(['"])([^'"\n]+)\1""")
 _NOT_A_SUMMARY = re.compile(r"!|-\*-|coding[:=]|eslint|pylint|noqa|mypy:|type:|@ts-|vim:|SPDX|copyright", re.I)
 
 
@@ -28,7 +34,7 @@ def _config(message: str) -> CmemError:
 
 
 def _ext(name: str) -> str:
-    return name.rpartition("/")[2].rpartition(".")[2] if "." in name.rpartition("/")[2] else ""
+    return name.rpartition("/")[2].rpartition(".")[2].lower() if "." in name.rpartition("/")[2] else ""
 
 
 def _family(name: str):
@@ -69,7 +75,7 @@ def units(names, pairs=()) -> list[list[str]]:
             leader[name] = name = leader[leader[name]]
         return name
 
-    if isinstance(pairs, (str, bytes, dict)):
+    if pairs is not None and not isinstance(pairs, (list, tuple)):
         raise _config(f"split.pairs: expected a list of pairs, got {pairs!r}")
     for pair in pairs or []:
         globs = [glob for key, value in pair.items() if key not in ("why", "name")
@@ -112,29 +118,33 @@ def _python_imports(name: str, text: str, by_module: dict, owner: dict, unclear:
             wanted += [f"{node.module}.{alias.name}" for alias in node.names]
     for module in wanted:
         files = by_module.get(module, ())
-        if len(files) == 1:
-            found |= set(files)
-        elif files:
+        found |= set(files)
+        if len(files) > 1:
             unclear.add(f"{name} imports {module}, which could be {' or '.join(sorted(files))}")
     return found
 
 
 def _js_key(path: str) -> str:
+    """What an import has to say to mean this file: no ending, no .d of a declaration file, no /index."""
     stem, _, ext = path.rpartition(".")
-    return (stem if ext in _JS else path).removesuffix("/index")
+    return (stem if ext.lower() in _JS else path).removesuffix(".d").removesuffix("/index")
 
 
-def _js_imports(name: str, text: str, by_key: dict, owner: dict) -> set:
+def _js_imports(name: str, text: str, by_key: dict, owner: dict, unclear: set) -> set:
     found = set()
     for _, spec in _JS_IMPORT.findall(text):
-        if spec.startswith("."):
+        if spec.startswith("."):  # the file with that very name, or else every file the name could mean
             path = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
-            found |= {path} & set(owner) | set(by_key.get(_js_key(path), ()))
-        elif spec.startswith(("@/", "~/")):  # a path alias: the one changed file whose path ends like it
+            files = {path} & set(owner) or set(by_key.get(_js_key(path), ()))
+        elif spec.startswith(("@/", "~/")):  # a path alias: the changed files whose path ends like it
             rest = _js_key(spec[2:])
             files = {file for key, files in by_key.items() if key == rest or key.endswith("/" + rest)
                      for file in files}
-            found |= files if len(files) == 1 else set()
+        else:
+            continue
+        found |= files
+        if len(files) > 1:
+            unclear.add(f"{name} imports {spec}, which could be {' or '.join(sorted(files))}")
     return found
 
 
@@ -142,17 +152,24 @@ def order(units, read_file) -> dict:
     """Units ordered so none comes before a unit it imports from: {"units", "sure", "notes", "cycles"}.
 
     read_file(name) returns the file's text, or None for a file the change deletes. Python imports are
-    read with ast and import/require lines in JS and TS with a regex; only imports of other changed
-    files count. Ties keep the order given. "sure" is False, with the reason in "notes", when units
-    import each other in a cycle, when a file could not be read or parsed, when an import could mean two
-    changed files, or when two or more units hold code in a language not read here. A cycle is listed
-    in "cycles" by each unit's first file; its units stay in the order given as far as the rest of the
-    imports allow, and everything outside it is still ordered. A test that imports widely can tie its
-    unit to another: such units pass their tests only when they land in the same part.
+    read with ast and import, require and mock lines in JS and TS with a regex; only imports of other
+    changed files count, and a Python test or conftest.py also needs each changed conftest.py above it.
+    Ties keep the order given. Units that import each other, directly or in a longer ring, only pass
+    their tests together, so they come back merged into one unit at the place of the first; each ring
+    is listed in "cycles" by its units' first files and in "notes". "sure" is False, with the reason in
+    "notes", when a file could not be read or parsed, when an import could mean two changed files (the
+    unit then waits for both), or when two or more units hold code in a language not read here: the
+    order is then a guess.
+
+    The reading is a heuristic. An import that only shares its name with a changed file (import json
+    beside a changed json.py) is taken to mean that file, which can hold a unit back or join two units
+    but never lets one go too early. An import made some other way (a plugin name in a config file, a
+    module built from a string) is not seen, and "sure" does not vouch for it: the caller still has to
+    run each part's tests before it opens anything.
     """
     units = [list(unit) for unit in units]
     owner = {name: at for at, unit in enumerate(units) for name in unit}
-    by_module, by_key, notes, unclear, unread = {}, {}, [], set(), set()
+    by_module, by_key, doubts, unclear, unread = {}, {}, [], set(), set()
     for name in owner:
         if _family(name) == "py":
             parts = name.rpartition(".")[0].split("/")
@@ -172,31 +189,41 @@ def order(units, read_file) -> dict:
             if text is None:
                 continue
             found = (_python_imports(name, text, by_module, owner, unclear) if _family(name) == "py"
-                     else _js_imports(name, text, by_key, owner))
+                     else _js_imports(name, text, by_key, owner, unclear))
         except Exception as exc:  # unreadable or not valid code: the order is then a guess, and says so
-            notes.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
+            doubts.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
             continue
+        *folder, last = name.split("/")
+        if _family(name) == "py" and (_subject(name) is not None or last == "conftest.py"):
+            # pytest hands a test, and a conftest, every conftest.py in the folders above it
+            above = {"/".join([*folder[:depth], "conftest.py"]) for depth in range(len(folder) + 1)}
+            found |= above & set(owner)
         needs[at] |= {owner[file] for file in found} - {at}
-    done, out, cycles = set(), [], []
-    while len(out) < len(units):
-        left = [at for at in range(len(units)) if at not in done]
-        pick = next((at for at in left if needs[at] <= done), None)
-        if pick is None:  # every unit left waits on another, so follow the waiting until it comes round
-            walk, at = [], left[0]
-            while at not in walk:
-                walk.append(at)
-                at = min(needs[at] - done)
-            ring = sorted(walk[walk.index(at):])
-            pick = ring[0]
-            cycles.append([units[at][0] for at in ring])
-            notes.append(f"import cycle between {' and '.join(cycles[-1])}: the first in the order given "
-                         "goes first")
-        done.add(pick)
-        out.append(units[pick])
-    notes += sorted(unclear)
+    reach = []  # every unit a unit needs, directly or through others
+    for at in range(len(units)):
+        seen, todo = set(), list(needs[at])
+        while todo:
+            other = todo.pop()
+            if other not in seen:
+                seen.add(other)
+                todo += needs[other]
+        reach.append(seen)
+    # Units that need each other only pass their tests together: each such ring becomes one unit, at
+    # the place of its first member.
+    first = [min([at, *(other for other in reach[at] if at in reach[other])]) for at in range(len(units))]
+    rings = {lead: [at for at in range(len(units)) if first[at] == lead] for lead in sorted(set(first))}
+    cycles = [[units[at][0] for at in ring] for ring in rings.values() if len(ring) > 1]
+    doubts += sorted(unclear)
     if unread and len(units) > 1:
-        notes.append(f"imports are not read in {', '.join(sorted(unread))} files, so their order is not known")
-    return {"units": out, "sure": not notes, "notes": notes, "cycles": cycles}
+        doubts.append(f"imports are not read in {', '.join(sorted(unread))} files, so their order is not known")
+    notes = [f"{' and '.join(cycle)} import each other, so they are one unit" for cycle in cycles] + doubts
+    done, out = set(), []
+    while len(out) < len(rings):  # no ring waits on itself any more, so one is always ready
+        pick = next(lead for lead, ring in rings.items() if lead not in done
+                    and {first[need] for at in ring for need in needs[at]} - {lead} <= done)
+        done.add(pick)
+        out.append([name for at in rings[pick] for name in units[at]])
+    return {"units": out, "sure": not doubts, "notes": notes, "cycles": cycles}
 
 
 def pack(units, sizes: dict, limit_bytes: int, limit_files: int) -> list[dict]:

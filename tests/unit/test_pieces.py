@@ -17,6 +17,14 @@ def test_a_source_file_travels_with_its_tests_by_name():
         ["web/bar.spec.tsx", "web/bar.ts"], ["web/baz.js", "web/baz.test.js"]]
 
 
+def test_a_test_named_after_an_acronym_or_in_capitals_still_finds_its_source():
+    names = ["java/JSON.java", "java/JSONTest.java", "java/HTTPClient.java", "java/HTTPClientTests.java",
+             "SRC/APP.PY", "TESTS/TEST_APP.PY", "java/Latest.java", "java/Contest.java"]
+    assert pieces.units(names) == [
+        ["SRC/APP.PY", "TESTS/TEST_APP.PY"], ["java/Contest.java"], ["java/HTTPClient.java",
+        "java/HTTPClientTests.java"], ["java/JSON.java", "java/JSONTest.java"], ["java/Latest.java"]]
+
+
 def test_a_test_goes_with_the_source_in_the_matching_folder_and_language():
     names = ["src/a/foo.py", "src/b/foo.py", "src/b/foo.ts", "tests/b/test_foo.py"]
     assert pieces.units(names) == [["src/a/foo.py"], ["src/b/foo.py", "tests/b/test_foo.py"], ["src/b/foo.ts"]]
@@ -29,9 +37,11 @@ def test_pairs_join_everything_their_globs_match_and_chain_with_name_pairs():
     assert pieces.units(names, pairs=[{"source": "src/other.py", "with": ["docs/**"], "why": "docs"}])[0] == [
         "docs/guide.md", "src/other.py"]
     assert pieces.units(["b", "a", "b"]) == [["a"], ["b"]]
+    assert pieces.units(["b", "a"], pairs=None) == [["a"], ["b"]]  # split.pairs not set
 
 
-@pytest.mark.parametrize("pairs", [["migrations/**"], [[""]], [7], "x"])
+@pytest.mark.parametrize("pairs", [["migrations/**"], [[""]], [7], "x", 7, {"source": "a", "tests": "b"}, [[]],
+                                   [{"why": "no globs"}], [{"source": 7}]])
 def test_a_broken_pair_is_a_config_error(pairs):
     with pytest.raises(CmemError) as caught:
         pieces.units(["a.py"], pairs=pairs)
@@ -68,18 +78,39 @@ def test_order_puts_a_file_after_what_it_imports():
     assert flat[0] == "notes.md"  # nothing forces a move, so path order stays
 
 
-def test_order_keeps_path_order_and_says_so_on_a_cycle():
+def test_units_that_import_each_other_become_one_unit():
     files = {"a.py": "import b\n", "b.py": "import a\n", "c.py": "import a\n", "0.py": "x = 1\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
-    assert found["units"] == [["0.py"], ["a.py"], ["b.py"], ["c.py"]]
-    assert not found["sure"] and "cycle" in found["notes"][0] and "a.py" in found["notes"][0]
+    assert found["units"] == [["0.py"], ["a.py", "b.py"], ["c.py"]]  # they only pass their tests together
     assert found["cycles"] == [["a.py", "b.py"]]
+    assert found["sure"] and "a.py and b.py" in found["notes"][0] and "one unit" in found["notes"][0]
 
 
 def test_a_unit_that_only_waits_on_a_cycle_still_comes_after_it():
     files = {"a_main.py": "import m\n", "m.py": "import z\n", "z.py": "import m\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
-    assert found["units"] == [["m.py"], ["a_main.py"], ["z.py"]] and found["cycles"] == [["m.py", "z.py"]]
+    assert found["units"] == [["m.py", "z.py"], ["a_main.py"]] and found["cycles"] == [["m.py", "z.py"]]
+
+
+def test_a_ring_of_three_and_a_second_cycle_are_each_merged_and_still_ordered():
+    files = {
+        "a.py": "import b\n", "b.py": "import c\n", "c.py": "import a\nimport y\n",  # a ring, after x and y
+        "test_a.py": "import a\n", "lone.py": "import c\n", "first.py": "",
+        "x.py": "import y\n", "y.py": "import x\n",
+    }
+    units = [["a.py", "test_a.py"], ["b.py"], ["c.py"], ["first.py"], ["lone.py"], ["x.py"], ["y.py"]]
+    found = pieces.order(units, _reader(files))
+    assert found["units"] == [["first.py"], ["x.py", "y.py"], ["a.py", "test_a.py", "b.py", "c.py"], ["lone.py"]]
+    assert found["cycles"] == [["a.py", "b.py", "c.py"], ["x.py", "y.py"]] and found["sure"]
+    assert len(found["notes"]) == 2
+    assert sorted(name for unit in found["units"] for name in unit) == sorted(files)
+
+
+def test_a_cycle_does_not_hide_that_the_order_is_a_guess():
+    files = {"a.py": "import b\n", "b.py": "import a\n", "bad.py": "def broken(:\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["a.py", "b.py"], ["bad.py"]] and not found["sure"]
+    assert any("bad.py" in note for note in found["notes"])
 
 
 def test_order_says_so_when_it_cannot_read_the_imports():
@@ -99,7 +130,115 @@ def test_order_says_so_when_it_cannot_read_the_imports():
 def test_order_does_not_guess_between_two_files_an_import_could_mean():
     files = {"one/util.py": "", "two/util.py": "", "main.py": "import util\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
-    assert not found["sure"] and "util" in found["notes"][0]
+    assert found["notes"] == ["main.py imports util, which could be one/util.py or two/util.py"]
+    assert not found["sure"]
+    assert found["units"] == [["one/util.py"], ["two/util.py"], ["main.py"]]  # it waits for both all the same
+
+
+def test_order_does_not_guess_between_two_files_a_js_alias_could_mean():
+    files = {"web/a/types.ts": "", "web/b/types.ts": "", "main.ts": "import type { T } from '@/types'\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert not found["sure"]
+    assert found["notes"] == ["main.ts imports @/types, which could be web/a/types.ts or web/b/types.ts"]
+    assert found["units"] == [["web/a/types.ts"], ["web/b/types.ts"], ["main.ts"]]  # it waits for both
+
+
+def test_a_relative_js_import_that_two_files_answer_to_waits_for_both_and_says_so():
+    files = {"web/a.ts": "import { b } from './b'\n", "web/b.ts": "", "web/b.tsx": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["web/b.ts"], ["web/b.tsx"], ["web/a.ts"]] and not found["sure"]
+    assert found["notes"] == ["web/a.ts imports ./b, which could be web/b.ts or web/b.tsx"]
+    exact = {"web/a.ts": "import './b.tsx'\n", "web/b.ts": "", "web/b.tsx": ""}  # the ending settles it
+    found = pieces.order([["web/a.ts"], ["web/b.ts"], ["web/b.tsx"]], _reader(exact))
+    assert found["units"] == [["web/b.ts"], ["web/b.tsx"], ["web/a.ts"]] and found["sure"]
+
+
+def test_an_import_that_only_shares_a_name_with_a_changed_file_can_only_hold_a_unit_back():
+    files = {"app.py": "import json\n", "tools/json.py": "", "zed.py": ""}  # json here is the standard library
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["tools/json.py"], ["app.py"], ["zed.py"]] and found["sure"]
+
+
+@pytest.mark.parametrize("name", ["api.proto", "main.tf", "Build.kts", "lib.zig", "run.bash", "q.graphql", "a.mm"])
+def test_code_whose_imports_are_not_read_makes_the_order_a_guess(name):
+    found = pieces.order([[name], ["b.py"]], _reader({"b.py": ""}))
+    assert not found["sure"] and name.rpartition(".")[2] in found["notes"][0]
+
+
+def test_docs_data_and_styles_have_no_imports_to_read():
+    names = ["a.md", "b.json", "c.yaml", "d.css", "e.toml", "f.txt", "g.html", "h.sql", "i.png", "LICENSE"]
+    assert pieces.order([[name] for name in names], _reader({}))["sure"]
+
+
+def test_a_declaration_file_is_what_an_import_of_its_plain_name_means():
+    files = {"web/a.ts": "import type { T } from './types'\nimport './globals'\n", "web/types.d.ts": "",
+             "web/globals.d.mts": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["web/globals.d.mts"], ["web/types.d.ts"], ["web/a.ts"]] and found["sure"]
+
+
+def test_a_mocked_module_is_needed_like_an_imported_one():
+    files = {"web/a.test.ts": "jest.mock('./zeta')\nvi.mock(\"./yota\", () => ({}))\n"
+                              "const real = jest.requireActual('./xi')\n",
+             "web/xi.ts": "", "web/yota.ts": "", "web/zeta.ts": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"][-1] == ["web/a.test.ts"] and found["sure"]
+
+
+def test_a_python_test_waits_for_the_conftest_files_above_it():
+    files = {"tests/conftest.py": "", "tests/unit/conftest.py": "", "tests/unit/a/test_x.py": "def test(): pass\n",
+             "other/test_y.py": ""}
+    units = [["other/test_y.py"], ["tests/unit/a/test_x.py"], ["tests/unit/conftest.py"], ["tests/conftest.py"]]
+    found = pieces.order(units, _reader(files))
+    assert found["units"] == [["other/test_y.py"], ["tests/conftest.py"], ["tests/unit/conftest.py"],
+                              ["tests/unit/a/test_x.py"]] and found["sure"]
+
+
+def test_a_file_ending_in_capitals_is_read_or_reported_like_any_other():
+    found = pieces.order([["MAIN.GO"], ["b.py"]], _reader({"b.py": ""}))
+    assert not found["sure"] and ".go" in found["notes"][0]
+    files = {"A.PY": "import b\n", "b.py": ""}
+    assert pieces.order([["A.PY"], ["b.py"]], _reader(files))["units"] == [["b.py"], ["A.PY"]]
+
+
+def test_a_deleted_test_needs_no_conftest_and_a_kept_one_still_does():
+    files = {"tests/conftest.py": "", "tests/test_gone.py": None, "tests/test_kept.py": ""}
+    units = [["tests/test_gone.py"], ["tests/test_kept.py"], ["tests/conftest.py"]]
+    found = pieces.order(units, _reader(files))
+    assert found["units"] == [["tests/test_gone.py"], ["tests/conftest.py"], ["tests/test_kept.py"]]
+    assert found["sure"]
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_order_of_a_random_import_graph_never_puts_a_file_before_what_it_imports(seed):
+    rng = random.Random(seed)
+    names = [f"m{n}.py" for n in range(rng.randint(1, 12))]
+    imports = {name: rng.sample(names, rng.randint(0, min(3, len(names)))) if rng.random() < 0.7 else []
+               for name in names}
+    files = {name: "".join(f"import {other[:-3]}\n" for other in imports[name]) for name in names}
+    units = [[name] for name in names]
+    rng.shuffle(units)
+    found = pieces.order(units, _reader(files))
+    assert found["sure"] and sorted(name for unit in found["units"] for name in unit) == sorted(names)
+    place = {name: at for at, unit in enumerate(found["units"]) for name in unit}
+    for name in names:
+        for other in imports[name]:
+            assert place[other] <= place[name], (name, other)
+
+    def reaches(start):
+        seen, todo = set(), [start]
+        while todo:
+            for other in imports[todo.pop()]:
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+        return seen
+
+    for one in names:  # two files share a unit exactly when each imports the other, directly or not
+        for two in names:
+            together = one == two or (two in reaches(one) and one in reaches(two))
+            assert (place[one] == place[two]) == together, (one, two)
+    assert sorted(map(sorted, found["cycles"])) == sorted(sorted(unit) for unit in found["units"] if len(unit) > 1)
 
 
 def test_order_of_one_unit_or_of_files_with_no_imports_is_sure():
