@@ -271,3 +271,22 @@ def test_asking_for_help_is_not_recorded_as_a_failed_run(capsys):
     assert cli.main(["--help"]) == 0
     assert cli.main(["doctor", "--help"]) == 0
     assert ledger.last("(usage)") is None and ledger.last("doctor") is None
+
+
+@pytest.mark.parametrize("body", [
+    "    subparsers.add_parser('bad', help='x')\n    raise RuntimeError('boom at register')\n",
+    "    raise RuntimeError('boom at register')\n",
+])
+def test_a_command_whose_register_raises_stops_only_itself(tmp_path, monkeypatch, hello, git_repo, capsys, body):
+    extra = tmp_path / "bad_commands"
+    extra.mkdir()
+    (extra / "bad.py").write_text("def register(subparsers):\n" + body)
+    monkeypatch.setattr(commands, "__path__", [*commands.__path__, str(extra)])
+    monkeypatch.delitem(sys.modules, "cmem_push.commands.bad", raising=False)
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--json"]) == 0
+    assert "bad.py" in capsys.readouterr().err
+    assert cli.main(["bad", "--json"]) == 3
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["exit_code"] == 3 and "boom at register" in answer["error"]
+    assert ledger.last("bad")["outcome"] == "blocked"
