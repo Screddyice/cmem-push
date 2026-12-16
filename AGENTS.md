@@ -426,7 +426,7 @@ release skill is next).
 |---|---|---|
 | `paths.generated` | Built output that must not land from a PR | Left out of every size count. `pr` fails if the diff touches them. `resolve` restores them from the base. |
 | `paths.forbidden` | Files no PR may change, each `{"glob", "why"}` | `pr`, `review` and `stage` fail. |
-| `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's state in `triage` step 1 is `approved`. |
+| `paths.protected` | Files only an owner may change, each `{"glob", "why", "owners"}` | `triage` gives the verdict in `triage.protected_verdict`. `stage` merges only when the author is an owner or the PR's state in `triage` step 1 is `approved`. The approval counts only for the commit it was given on. |
 | `paths.flagged` | Files that need a judgement, each `{"glob", "why"}` | `triage` and `review` tell the reviewer which rule applies. |
 
 Globs are anchored at the repo root. `**` is any number of folders, `*` stays inside one, and a
@@ -540,7 +540,7 @@ size at which reviewers still answered at least nine times in ten.
 1. Take stock. Each open PR into the base branch, and into production in the two-branch model,
    gets a state from its last `pr_actions` row (a `triaged`, `finished`, `skipped` or `incident` row
    keeps the state the row before it gave, and `landed` or `closed` is `done`):
-   `new` (no row); `blocked` (looked at again only if the author pushed or replied since); `held`
+   `new` (no row); `blocked` (looked at again only if the head moved or the author replied since); `held`
    (left alone, new activity reported); `approved` (triaged afresh, protected paths allowed);
    `done` (the ledger says merged or closed but it is open, so say why). `triage.import` names a
    tab-separated ledger to read as well (Claude Mem's `.scratch/community/ledger.tsv`). It is

@@ -2,6 +2,8 @@
 and in a repo with one branch the preflight status for a change to what the database watches."""
 import json
 
+import pytest
+
 from cmem_push import config, records, rules, staging
 
 SLUG = "acme/widget"
@@ -55,6 +57,17 @@ def test_with_its_own_verdicts_only_a_last_verdict_that_lands_will_do(git_repo):
                                                          "triage.verdicts no longer names"]
 
 
+def test_a_verdict_that_does_not_land_does_not_hide_a_forbidden_path(git_repo):
+    facts = pr(git_repo, {"LICENSE": "mine now\n"})
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({
+        "triage": {"verdicts": VERDICTS, "protected_verdict": "HOLD"},
+        "paths": {"forbidden": [{"glob": "LICENSE", "why": "no"}]}}))
+    records.add_pr_action(SLUG, 7, facts["sha"], "triaged", verdict="REWORK")
+    assert rules.check(git_repo.path, SLUG, config.load(git_repo.path), facts) == [
+        "its last triage verdict is REWORK (next: finish), not one that lands",
+        "forbidden path (paths.forbidden): LICENSE matches LICENSE: no"]
+
+
 def test_with_no_path_rule_set_nothing_is_fetched(git_repo):
     git_repo.git("remote", "set-url", "origin", "/nonexistent")
     assert rules.paths_rules(git_repo.path, SLUG, cfg(git_repo), {"number": 7, "sha": "a" * 40}) == []
@@ -77,8 +90,49 @@ def test_a_protected_path_lands_from_an_owner_or_once_the_pull_request_is_approv
     assert rules.paths_rules(git_repo.path, SLUG, loaded, {**facts, "author": "Boss"}) == []
     records.add_pr_action(SLUG, 7, facts["sha"], "approved", note="boss said yes")
     assert rules.paths_rules(git_repo.path, SLUG, loaded, facts) == []
-    records.add_pr_action(SLUG, 7, facts["sha"], "triaged", verdict="HOLD")
-    assert len(rules.paths_rules(git_repo.path, SLUG, loaded, facts)) == 1, "approved has to be the last action"
+
+
+@pytest.mark.parametrize("later", ["triaged", "finished", "skipped", "incident"])
+def test_an_approval_stands_until_a_row_that_gives_another_state(git_repo, later):
+    facts = pr(git_repo, {"ci/deploy.yml": "steps\n"})
+    loaded = cfg(git_repo, paths__protected=[{"glob": "ci/**", "why": "release machinery", "owners": ["boss"]}])
+    records.add_pr_action(SLUG, 7, facts["sha"], later)
+    assert len(rules.paths_rules(git_repo.path, SLUG, loaded, facts)) == 1, "nothing approved it yet"
+    records.add_pr_action(SLUG, 7, facts["sha"], "approved", note="boss said yes")
+    records.add_pr_action(SLUG, 7, facts["sha"], later)
+    records.add_pr_action(SLUG, 8, "b" * 40, "blocked")  # another pull request's row says nothing about this one
+    assert rules.paths_rules(git_repo.path, SLUG, loaded, facts) == []
+    for action in ("blocked", "held", "landed", "closed"):
+        records.add_pr_action(SLUG, 7, facts["sha"], action)
+        assert len(rules.paths_rules(git_repo.path, SLUG, loaded, facts)) == 1, f"{action} ends the approval"
+        records.add_pr_action(SLUG, 7, facts["sha"], "approved")
+
+
+def test_an_approval_counts_only_for_the_commit_it_was_given_on(git_repo):
+    first = pr(git_repo, {"ci/deploy.yml": "steps\n"})
+    loaded = cfg(git_repo, paths__protected=[{"glob": "ci/**", "why": "release machinery", "owners": ["boss"]}])
+    records.add_pr_action(SLUG, 7, first["sha"], "approved", note="boss said yes")
+    records.add_pr_action(SLUG, 7, first["sha"], "triaged", verdict="MERGE")
+    assert rules.check(git_repo.path, SLUG, loaded, first) == []
+    git_repo.git("checkout", "-q", "feat/7")
+    moved = {**first, "sha": git_repo.commit("ci/deploy.yml", "other steps\n", "pushed after the approval")}
+    git_repo.git("push", "-q", "origin", "HEAD:refs/pull/7/head")
+    refused = rules.check(git_repo.path, SLUG, loaded, moved)
+    assert len(refused) == 2 and refused[0].startswith("protected path (paths.protected): ci/deploy.yml")
+    assert refused[1] == (f"its approval was given on {first['sha'][:8]}, not on its head {moved['sha'][:8]}: "
+                          "an owner has to approve it again")
+    assert rules.check(git_repo.path, SLUG, loaded, {**moved, "author": "boss"}) == [], "an owner needs no approval"
+    records.add_pr_action(SLUG, 7, moved["sha"], "approved")
+    assert rules.check(git_repo.path, SLUG, loaded, moved) == []
+
+
+def test_an_approval_that_names_no_commit_does_not_count(git_repo):
+    facts = pr(git_repo, {"ci/deploy.yml": "steps\n"})
+    loaded = cfg(git_repo, paths__protected=[{"glob": "ci/**", "why": "release machinery", "owners": ["boss"]}])
+    records.add_pr_action(SLUG, 7, "", "approved")
+    refused = rules.check(git_repo.path, SLUG, loaded, facts)
+    assert len(refused) == 2 and refused[1] == (
+        f"its approval was given on no named commit, not on its head {facts['sha'][:8]}: an owner has to approve it again")
 
 
 def test_a_head_that_is_not_the_checked_commit_is_refused_before_its_files_are_read(git_repo):

@@ -24,15 +24,25 @@ def test_a_pr_with_no_row_is_new_and_gets_a_verdict():
     assert (found.state, found.judge, found.approved) == ("new", True, False)
 
 
-def test_a_blocked_pr_is_looked_at_again_only_when_the_author_pushed_or_replied():
+def test_a_blocked_pr_is_looked_at_again_only_when_the_head_moved_or_the_author_replied():
     quiet = take(row("blocked", note="needs a test"), comments=[comment("someone-else", "2026-12-05T00:00:00Z"),
                                                                  comment(AUTHOR, "2026-11-20T00:00:00Z")])
     assert (quiet.state, quiet.judge) == ("blocked", False) and "nothing new from the author" in quiet.why
     assert "needs a test" in quiet.why
     pushed = take(row("blocked"), head=NEW)
-    assert pushed.judge and "pushed" in pushed.why
+    assert pushed.judge and pushed.why.endswith("; the head moved since")
     replied = take(row("blocked"), comments=[comment("Octo", "2026-12-02T00:00:00Z")])
-    assert replied.judge and "replied" in replied.why
+    assert replied.judge and replied.why.endswith("; the author replied since")
+    both = take(row("blocked"), head=NEW, comments=[comment(AUTHOR, "2026-12-02T00:00:00Z")])
+    assert both.judge and both.why.endswith("; the head moved and the author replied since")
+
+
+def test_a_moved_head_is_never_put_down_to_the_author():
+    """Anyone who may edit the branch can move it, and take() is not told who did."""
+    others = [comment("a-maintainer", "2026-12-03T00:00:00Z")]
+    for last, pushed_at in ((row("blocked"), "2026-11-30T00:00:00Z"), (row("blocked", sha=""), "2026-12-02T00:00:00Z")):
+        found = take(last, head=NEW, pushed_at=pushed_at, comments=others)
+        assert found.judge and "the head moved" in found.why and "author" not in found.why
 
 
 def test_a_row_without_a_sha_tells_a_push_by_the_head_commit_date():
@@ -137,3 +147,27 @@ def test_the_newest_row_wins_between_this_ledger_and_the_import(tmp_path, sandbo
     assert (last[1]["action"], last[1]["verdict"], last[1]["source"]) == ("triaged", "MERGE", "ledger")
     assert (last[2]["action"], last[2]["note"]) == ("approved", "newer import")
     assert last[3]["action"] == "held" and 4 not in last
+
+
+@pytest.mark.parametrize("later", ["finished", "skipped"])
+def test_a_finished_or_skipped_row_keeps_the_state_the_row_before_it_gave(sandbox, later):
+    for number, action in enumerate(("approved", "held", "blocked"), 1):
+        records.add_pr_action("acme/widget", number, SHA, action, note="why")
+        records.add_pr_action("acme/widget", number, NEW, later)
+    records.add_pr_action("acme/widget", 4, NEW, later)
+    last = stock.last_rows("acme/widget")
+    assert take(last[1], head=NEW).approved
+    assert take(last[2], head=NEW).state == "held"
+    assert take(last[3], head=NEW).judge and take(last[3], head=NEW).state == "blocked"
+    assert take(last[4], head=NEW).state == "new", "there is no row before it"
+
+
+def test_an_imported_skipped_row_keeps_the_state_before_it_too(tmp_path, sandbox):
+    name = ledger_file(tmp_path,
+                       "2026-11-01T10:00:00Z\t1\trun1\theld\t-\to\t-\twaits",
+                       "2026-11-02T10:00:00Z\t1\trun2\tskipped\t-\to\t-\t",
+                       "2099-01-01T00:00:00Z\t2\trun2\tskipped\t-\to\t-\t")
+    records.add_pr_action("acme/widget", 2, SHA, "approved")
+    last = stock.last_rows("acme/widget", stock.imported(tmp_path, name)[0])
+    assert (last[1]["action"], last[1]["note"]) == ("held", "waits")
+    assert last[2]["action"] == "approved"

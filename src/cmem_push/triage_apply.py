@@ -13,16 +13,22 @@ MARK = "<!-- cmem-push:triage-close {} -->"  # in the comment, so a close that f
 
 
 def _people(repo, *log_args) -> list[tuple[str, str]]:
-    """(email, name) of the authors, and after them of the Co-authored-by lines, in the commits log_args names."""
-    out = gitio.git(repo, "log", "--format=%ae%x09%an%n%(trailers:key=Co-authored-by,valueonly,unfold)", *log_args)
+    """(who, name) per commit log_args names: its author, then its Co-authored-by lines. who is the email,
+    or the name when there is none. Git may hold an empty author line: that author is listed as ("", "")."""
+    out = gitio.git(repo, "log", "--format=author <%ae> %an%n%(trailers:key=Co-authored-by,valueonly,unfold)", *log_args)
     people = []
     for line in filter(None, map(str.strip, out.splitlines())):
-        if "\t" in line:
-            email, _, name = line.partition("\t")
+        if line.startswith("author <"):
+            email, _, name = line.removeprefix("author <").partition(">")
         else:
             name, _, email = line.rstrip(">").rpartition("<")
-        people.append((email.strip().lower(), name.strip()))
+        people.append(((email.strip() or name.strip()).lower(), name.strip()))
     return people
+
+
+def _named(people) -> set[str]:
+    """Who these are, without the empty ones: two empty author lines are not the same person."""
+    return {who for who, _ in people if who}
 
 
 def credit(repo, row, mine, shapes) -> tuple[str, str, str]:
@@ -31,16 +37,16 @@ def credit(repo, row, mine, shapes) -> tuple[str, str, str]:
     if landed["there"] and landed["commit"]:
         commit = landed["commit"]
         people = _people(repo, "-1", commit)
-        authors = {email for email, _ in _people(repo, "--no-merges", f"{mine['fork']}..{mine['head']}")}
+        authors = _named(_people(repo, "--no-merges", f"{mine['fork']}..{mine['head']}"))
         subject = gitio.git(repo, "log", "-1", "--format=%s", commit)
         cited = f"commit {commit[:7]} ({subject}) on {base}"
         if people[0][0] in authors:
             how = "You are credited as the author of that commit."
-        elif authors & {email for email, _ in people[1:]}:
+        elif authors & _named(people[1:]):
             how = "You are credited as a co-author of that commit (Co-authored-by)."
         else:
-            how = (f"That commit names {people[0][1]} as its author and no author of this pull request as "
-                   "co-author. You are not credited in it.")
+            named = f"names {people[0][1]} as its author and" if people[0][1] else "has no author name and names"
+            how = f"That commit {named} no author of this pull request as co-author. You are not credited in it."
         return f"Replaced by {cited}.", how, f"carried by commit {commit[:7]}"
     if landed["there"] and landed["how"] in ("ancestor", "cherry"):
         return (f"{base} already has every commit of this pull request.",
@@ -53,8 +59,8 @@ def credit(repo, row, mine, shapes) -> tuple[str, str, str]:
         marks = [line[:1] for line in gitio.git(repo, "cherry", other["head"], mine["head"]).splitlines() if line]
         # git cherry lists nothing when every commit is in the other PR itself, so that is checked directly
         contained = set(marks) == {"-"} if marks else gitio.is_ancestor(repo, mine["head"], other["head"])
-        authors = {email for email, _ in _people(repo, "--no-merges", f"{mine['fork']}..{mine['head']}")}
-        theirs = {email for email, _ in _people(repo, "--no-merges", f"{other['fork']}..{other['head']}")}
+        authors = _named(_people(repo, "--no-merges", f"{mine['fork']}..{mine['head']}"))
+        theirs = _named(_people(repo, "--no-merges", f"{other['fork']}..{other['head']}"))
         if contained and authors & theirs:
             how = f"Your commits are part of #{other['number']}, so they keep you as their author."
         elif contained:
