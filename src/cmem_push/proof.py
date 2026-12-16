@@ -184,6 +184,10 @@ def _generated(cfg) -> list[str]:
     return [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated]
 
 
+def _runnable(names) -> list:
+    return [name for name in names if _TEST_NAME.match(PurePosixPath(name).name) and not name.endswith("conftest.py")]
+
+
 def _command(cfg, tests: list) -> str:
     """The command the proof runs: commands.proof with the test files in it, else the whole test command.
 
@@ -193,7 +197,7 @@ def _command(cfg, tests: list) -> str:
     single = cfg.commands.get("proof", "")
     if single and "{files}" not in single:
         raise CmemError('"commands.proof" must hold {files}, the place for the changed test files', exit_code=2)
-    runnable = [name for name in tests if _TEST_NAME.match(PurePosixPath(name).name) and not name.endswith("conftest.py")]
+    runnable = _runnable(tests)
     return single.replace("{files}", " ".join(shlex.quote(name) for name in runnable)) if single and runnable else cfg.commands.test
 
 
@@ -217,6 +221,58 @@ def before(cfg, names, reason: str = "") -> Proof | None:
     return None
 
 
+def _alike(tests: list, older: list) -> list:
+    """The test files that show commands.proof works on the base code: the changed ones the base has and,
+    for each kind of file (its suffix) without one, the nearest older test. Empty when a kind has none."""
+    chosen = [name for name in tests if name in older]
+    for name in tests:
+        kind, folders = PurePosixPath(name).suffix, PurePosixPath(name).parents
+        if kind not in [PurePosixPath(one).suffix for one in chosen]:
+            same = [one for one in older if PurePosixPath(one).suffix == kind]
+            if not same:
+                return []
+            chosen.append(max(same, key=lambda one: len(set(folders) & set(PurePosixPath(one).parents))))
+    return chosen
+
+
+def _settle(now: list, fresh: list, old: list, base: str, stops: str, pattern: str) -> tuple[str, str, list]:
+    """What a red run of the changed tests on the base code shows: (status, why, the failures that count).
+
+    now names the tests that failed in it, and fresh those of them in a test file the change adds. old names
+    the tests that fail on the base without the change's tests, and base is how the same run ends there:
+    "green", "idle" (green, but there was no test to run), "red" or "unknown". stops is the flag that ends a
+    run at its first failure, which leaves old incomplete.
+
+    A non-zero exit alone is no evidence: the runner may have stopped before any test. What counts is a
+    failure with a name that is not an old one or, when nothing is named, a run that is green on an older test
+    and red only with the changed files. The second also covers a test that cannot be loaded on the base.
+    """
+    told = base in ("green", "idle") or bool(old and not stops)  # every old failure is known by its name
+    new = [name for name in now if name not in old]
+    count = new if told else fresh
+    if count:
+        return "proved", "the changed tests failed on the base code, as they should", count
+    if now and told:
+        return "not_red", ("the changed tests add no failure on the base code: every test that fails there already "
+                           "failed before the change"), []
+    if not now and base == "green":
+        return "proved", ("the changed tests failed on the base code or could not be loaded there, as they should: "
+                          "the same run passes without them"), []
+    if now:
+        why = (f"the test command stops at its first failure ({stops}), so an old failure may have hidden others, and "
+               "nothing" if old else "the run on the base code fails without the changed tests too and names no test "
+               "there, so nothing" if base == "red" else "the base has no other test to try the same run on, so nothing")
+        return "blocked", (f"{why} shows that the failures are new: {', '.join((new or now)[:5])}. A failure counts then "
+                           "only when its name starts with a test file the change adds. Make the base pass, or use "
+                           "--no-tests-reason"), []
+    why = ("it fails without the changed tests too" if base == "red" else
+           "the base has no other test to show that the runner works there")
+    how = ("Make the base pass, let commands.failures also name a test file that cannot be loaded," if pattern else
+           "Set commands.failures to a pattern that names failing tests,")
+    return "blocked", (f"the run on the base code failed{' and named no test' if pattern else ''}, and {why}, so nothing "
+                       f"shows that a changed test failed there. {how} or use --no-tests-reason"), []
+
+
 def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", known=None) -> Proof:
     """The base half of the red-first proof: the tests the change touches, run on the base code, must fail.
 
@@ -228,11 +284,10 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
     The run is commands.proof when set, with "{files}" standing for the changed test files, each quoted
     for the shell. Without it the whole test command runs.
 
-    A red run alone does not show that a changed test failed: the base may be red without them. Unless
-    known() says what fails there, the same run is made once more without the change's tests. Only a failure
-    that is not in that run counts, and when the failures cannot be told apart the proof is blocked. A run
-    that is red and names no test may have hidden an old failure, so then only a failure named in a test
-    file the change adds counts.
+    A red run alone does not show that a changed test failed: the base may be red without them, or the runner
+    may not work there. When no failure is named in a test file the change adds and known() does not settle it,
+    the run is made once more without the change's tests: the whole test command or, with commands.proof, an
+    older test of the same kind. _settle() says what the two runs show together.
     """
     settled = before(cfg, names, reason)
     if settled:
@@ -248,57 +303,51 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
     def red_before(ran) -> None:  # a red base is a fact about the base, not a failed step of this change
         ran.outcome, ran.why = "ok", "the base code fails without the changed tests too"
 
-    def brought(failures: list) -> list:
+    def fresh(failures: list) -> list:
         """The failures whose name starts with a test file the change adds. A moved or edited file may hold old tests."""
         added = gitio.git(repo, "diff", "-M", "--diff-filter=A", "--name-only", "-z", base, head).split("\0")
         files = "|".join(re.escape(name) for name in there if name in added)
         return [one for one in failures if files and re.match(rf"(?:\./)?(?:{files})(?:[:\s]|$)", one)]
 
-    def without() -> Ran | None:
-        """The same run with each changed test file as the base has it, or None when it has none to run."""
+    def without() -> tuple[Ran | None, bool]:
+        """The same run without the change's tests, and whether the base has an older test for it. No run when
+        commands.proof has no older test to take."""
         held = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", base).split("\0")
-        if not set(kinds(held, _generated(cfg))["tests"]) - (set(tests) - set(there)):
-            return None  # no older test: a runner that finds no test to run fails too
+        gone = set(tests) - set(there)  # deleted by the change, so not in the first run either
+        older = [name for name in kinds(held, _generated(cfg))["tests"] if name not in gone]
+        older = _runnable(older) if _runnable(there) else older  # a helper is no test, where tests have a test's name
+        again = cfg.commands.test
+        if command != again:
+            alike = _alike(_runnable(there), older)
+            if not alike:
+                return None, False
+            again = _command(cfg, alike)
         with worktree(repo, base) as tree:
-            for name in set(tests) - set(there):  # deleted by the change, so not in the first run either
+            for name in gone:
                 (tree / name).unlink(missing_ok=True)
-            again = _command(cfg, [name for name in there if (tree / name).is_file()])
-            if again != command and again == cfg.commands.test:
-                return None
             if cfg.commands.get("setup"):
                 setup = run(args, "red-first:without:setup", cfg.commands.setup, tree)
                 if setup.outcome != "ok":
-                    return setup
-            return run(args, "red-first:without", again, tree, judge=red_before)
+                    return setup, bool(older)
+            return run(args, "red-first:without", again, tree, judge=red_before), bool(older)
 
     def failed(ran) -> None:
-        names_now = named(ran)
-        old, plain = (set(known()), None) if known and pattern else (set(), without())
-        if plain and plain.outcome != "ok":
-            proof.status, ran.outcome = "blocked", "blocked"
-            ran.why = proof.why = f"the run on the base code without the changed tests did not finish: {plain.why}"
-            return
-        red = bool(old or (plain and plain.code))
-        old = old or set(named(plain) if plain else [])
-        new = [name for name in names_now if name not in old]
-        proof.failures = new if old or not red else brought(new)
-        if names_now and not new:
-            proof.status = "not_red"
-            ran.why = proof.why = ("the changed tests add no failure on the base code: every test that fails "
-                                   "there already failed before the change")
-        elif red and not proof.failures:
-            proof.status, ran.outcome = "blocked", "blocked"
-            ran.why = proof.why = (
-                "the run on the base code failed and named no test, and the base has failing tests of its own, so "
-                "nothing shows the failure is new" if known and pattern else
-                "the run on the base code fails without the changed tests too and names no test there, so nothing "
-                f"shows that the failures are new: {', '.join(new[:5])}. A failure counts then only when its name starts "
-                "with a test file the change adds. Make the base pass, or use --no-tests-reason" if new else
-                "the run on the base code fails without the changed tests too, so nothing shows that a changed test "
-                "failed there. Set commands.failures to a pattern that names failing tests, or use --no-tests-reason")
-        else:
-            ran.outcome = "ok"
-            ran.why = proof.why = "the changed tests failed on the base code, as they should"
+        now = named(ran)
+        mine, old, ended, stops = fresh(now), [], "unknown", ""
+        if now and known:
+            old, stops = known(), baseline.failfast(cfg.commands.test)
+            ended = "red" if old else "green"
+        elif not mine:
+            plain, older = without()
+            if plain and plain.outcome != "ok":
+                proof.status, ran.outcome = "blocked", "blocked"
+                ran.why = proof.why = f"the run on the base code without the changed tests did not finish: {plain.why}"
+                return
+            if plain:
+                old, stops = named(plain), baseline.failfast(plain.command)
+                ended = "red" if plain.code else "green" if older else "idle"
+        proof.status, proof.why, proof.failures = _settle(now, mine, old, ended, stops, pattern)
+        ran.why, ran.outcome = proof.why, {"proved": "ok", "blocked": "blocked"}.get(proof.status, ran.outcome)
 
     def passed(ran) -> None:
         proof.status, ran.outcome = "not_red", "failed"

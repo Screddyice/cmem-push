@@ -16,7 +16,7 @@ done
 echo "ran $count test files"
 exit $status
 """
-TEST = {"test": "sh run-tests.sh", "lint": "", "e2e": ""}
+TEST = {"test": "sh run-tests.sh", "lint": "", "e2e": "", "failures": r"^FAILED (\S+)"}
 GOOD = {"value.txt": "2\n", "tests/test_value.sh": "grep -q 2 value.txt\n", "README.md": "# widget\n\nThe value is 2.\n"}
 
 
