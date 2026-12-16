@@ -506,7 +506,7 @@ before the PR is parked. Both must be whole numbers of 1 or more.
 
 **Pieces.** A diff over `limits.diff_bytes`, or one no reviewer answered on, is cut into pieces of
 at most `limits.piece_bytes` (`pieces.cut`, a source file with its tests) and `judging.py` takes
-them one at a time.
+up to `review.lanes` (4) of them at the same time.
 
 - Each piece leads with its scope note (piece N of M, the others are reviewed separately, report
   nothing outside the piece as missing) and carries the list of every changed file with a line on
@@ -517,8 +517,14 @@ them one at a time.
   file's piece, before it counts. Seen again, it stands. Not seen there, it is `disputed` and does
   not block.
 - A later round asks a different reviewer only about the pieces that did not pass.
-- A reviewer that gave no answer on one piece is asked last about the next, so a slow one costs its time
-  limit once and not once per piece.
+- A reviewer that gave no answer on one piece is asked last by the pieces that start after that, so a
+  slow one costs its time limit once per lane and not once per piece.
+- While every reviewer answers, the same answers give the same outcome with any number of lanes. After
+  a reviewer gives no answer, timing decides which pieces had already started and so who is asked first
+  about the rest. That can change the outcome. Each proof gets its own work tree. No reviewer or no score in one lane still stops
+  the review with exit 3 and no status; the lanes in flight finish first, and no new piece starts.
+  Ctrl-C stops the commands every lane runs. A lane's progress lines name the piece and the finding
+  (`piece 3, finding 1: proving blocking finding 1 of 1`). `review.lanes` 1 is one piece at a time.
 - Only what changed is reviewed again. A piece that passed is remembered by the same kind of
   hash of its own lines, in the run row of the ledger (`pulls[].pieces`). A piece that did not pass
   is kept there as 0, which forgets an older pass. On a new head, a piece
@@ -799,7 +805,7 @@ its own review. It needs models, so run it on your machine; CI never runs it.
 - The report names the pull requests, the files more than one of them changed (see
   `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
   `--to` do not go with `--review` (exit 2).
-- A big diff is reviewed in pieces. The run remembers which pieces passed, even when the review
+- A big diff is reviewed in pieces, up to `review.lanes` at a time. The run remembers which pieces passed, even when the review
   fails, so the next `preflight --review` only asks about pieces that are new or changed. A piece
   that had a blocking finding is asked again, and a run that stopped with exit 3 remembers nothing.
   The report says how many pieces were asked and how many were carried from an earlier run, so a
@@ -1713,7 +1719,8 @@ are the defaults:
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
+             "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
@@ -1739,6 +1746,9 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
 - `commands.proof`, when set, must hold `{files}`, the place for the test files it runs. It is used by
   the red-first proof of `pr` and by the proof of a blocking finding in `review`.
+- `review.lanes`, 1 or more, is how many pieces of a big diff are reviewed and proven at once. Proofs
+  then run your test command in several work trees at once: a suite that cannot run twice side by side
+  (a fixed port, one shared database) wants 1.
 - `triage.verdicts` maps a name to `{"means", "next"}`, with `next` one of `land`, `finish`, `close`,
   `hold` or `block`. Left empty, the five defaults apply: `MERGE`, `REWORK`, `SUPERSEDED`, `DECLINE`
   and `HOLD`. `triage.protected_verdict` must be one of the names.
@@ -2126,7 +2136,7 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Four of its settings need a
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Five of its settings need a
 word:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
@@ -2141,6 +2151,9 @@ word:
 - `commands.failures` is `^FAILED (.+?)(?: - .*)?$`, the test name in each `FAILED` line pytest
   prints. A proof confirms a finding only when a test fails by name, so a model's test file pytest
   cannot collect (an `ERROR` line) leaves the finding `unproven`.
+- `review.lanes` is 6. The combined review of this repo cut 2.4 MB into 102 pieces and took 2 hours
+  47 minutes one piece at a time. A proof here runs only the test files it added (`commands.proof`), in
+  its own work tree, so proofs can run side by side.
 - `commands.test` is `python3 -m pytest -q`, the whole suite with the end-to-end tests, and
   `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
   stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`

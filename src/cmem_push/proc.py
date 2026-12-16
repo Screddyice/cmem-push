@@ -3,7 +3,11 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
+
+# Children running now, so halt() can stop the ones other threads started: Ctrl-C reaches only the main one.
+_LIVE, _LIVE_LOCK, _HALTED = set(), threading.Lock(), threading.Event()
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,20 @@ def _stop(child) -> None:
         os.killpg(child.pid, signal.SIGKILL)
     except OSError:
         child.kill()
+
+
+def halt() -> None:
+    """Stop every command run() has running now, in any thread, and start no new one until resume().
+    For Ctrl-C while lanes run: each lane is then at most one quick step from its end."""
+    with _LIVE_LOCK:
+        _HALTED.set()
+        for child in list(_LIVE):
+            if child.returncode is None:  # one already reaped may have handed its number on
+                _stop(child)
+
+
+def resume() -> None:
+    _HALTED.clear()
 
 
 def _text(raw) -> str:
@@ -50,10 +68,14 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
             return _text(out_file.read()), _text(err_file.read())
 
         try:
-            child = subprocess.Popen(cmd, cwd=cwd, shell=shell,  # bytes: text mode would rewrite \r\n as \n
-                                     stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
-                                     stdout=out_file, stderr=err_file, start_new_session=True,
-                                     env={**os.environ, **env} if env else None)
+            with _LIVE_LOCK:  # a halt cannot fall between the check and the start
+                if _HALTED.is_set():
+                    return Result(130, "", "stopped: the run was interrupted, so this command was not started")
+                child = subprocess.Popen(cmd, cwd=cwd, shell=shell,  # bytes: text mode would rewrite \r\n as \n
+                                         stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                                         stdout=out_file, stderr=err_file, start_new_session=True,
+                                         env={**os.environ, **env} if env else None)
+                _LIVE.add(child)
         except OSError as exc:
             if cwd is not None and not os.path.isdir(cwd):  # the folder is gone, not the binary
                 return Result(126, "", f"cannot run in {cwd}: no such directory")
@@ -71,5 +93,8 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
             except BaseException:  # Ctrl-C reaches only this process, so pass it on by hand
                 _stop(child)
                 raise
+            finally:
+                with _LIVE_LOCK:
+                    _LIVE.discard(child)
         out, err = said()
     return Result(child.returncode, out, err, missing=shell and child.returncode == 127 and "not found" in err.lower())  # the shell says so

@@ -15,12 +15,18 @@ limits.piece_bytes and each piece is reviewed and scored on its own. The head's 
 piece score, a blocking finding in any piece fails it, and a later round asks again only about the
 pieces that did not pass. When nobody answers on a piece either, the pieces are cut once more, to half
 the size, before the review gives up.
+
+Up to review.lanes pieces are in flight at once. A piece's review, second looks, proofs and score stay in
+its lane, and the parts come back in piece order, so while every reviewer answers, the same
+answers give the same outcome with any number of lanes. After a miss, timing decides who is asked first.
 """
 import dataclasses
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from . import briefing, calibration, changes, jury, pieces, progress, reviewing
+from . import briefing, calibration, changes, jury, pieces, proc, progress, reviewing
 
 PASS, FAIL, UNSURE = "pass", "fail", "unsure"
 CONFIRMED, DISPUTED, UNPROVEN = "confirmed", "disputed", "unproven"
@@ -275,35 +281,83 @@ def _whole(run, cfg, number, ask, subject, said, prove, missed) -> Part:
 
 
 def _pieces(run, cfg, number, ask, subject, said, cut, todo, prove, missed) -> list:
-    """Review and score the pieces in todo, one at a time. A reviewer that gave no answer on one piece is
-    asked last about the next, so that a slow one costs its time limit once and not once per piece."""
-    ask = list(ask)
-    raised, parts, total = briefing.raised_text(subject.threads, said, subject.threads_cut), [], cut.total
-    for index in todo:
+    """Review and score the pieces in todo, up to review.lanes at a time, and return them in piece order.
+    A reviewer that gave no answer on a piece is asked last by the pieces that start after that, so that a
+    slow one costs its time limit once per lane and not once per piece. When a lane is blocked, no new piece
+    starts, the lanes in flight finish, and the error of the lowest-numbered piece that failed is raised."""
+    ask, lock, stop, queue, done, failed = list(ask), threading.Lock(), threading.Event(), iter(todo), {}, {}
+    raised, total = briefing.raised_text(subject.threads, said, subject.threads_cut), cut.total
+
+    def heard(tried) -> None:  # on_miss may write to the ledger: one lane at a time
+        with lock:
+            missed(tried)
+
+    def one(index) -> Part:
         piece = cut.pieces[index - 1]
         instructions, content = briefing.build(subject.pr_text, piece["prefix"] + piece["diff"], subject.rules, raised,
                                                subject.lessons, subject.flagged, cut.files,
                                                briefing.scope_note(index, total))
-        review = _ask(run, cfg, ask, instructions, content, missed, f"piece {index} of {total}")
-        ask.sort(key=[one["peer"] for one in review.tried if one["outcome"] != "answered"].__contains__)
+        with lock:
+            order = list(ask)
+        review = _ask(run, cfg, order, instructions, content, heard, f"piece {index} of {total}")
+        with lock:
+            ask.sort(key=[one["peer"] for one in review.tried if one["outcome"] != "answered"].__contains__)
+            order = list(ask)
         items = _items(review, number, index)
-        for item in items:
+        for at, item in enumerate(items, 1):
             if item.severity == "blocking":
-                _second_look(run, cfg, ask, subject, cut, item, piece, missed)
-        _proofs(items, prove)
+                with progress.about(f"piece {index}, finding {at}"):
+                    _second_look(run, cfg, order, subject, cut, item, piece, heard)
+        _proofs(items, prove, index)
         note = f"\n\nThis is piece {index} of {total} ({', '.join(piece['files'])}); the others are scored on their own."
         scored = dataclasses.replace(subject, pr_text=subject.pr_text + note)
-        parts.append(Part(review, _score(run, cfg, scored, review, items, said), items, index, total))
-    return parts
+        return Part(review, _score(run, cfg, scored, review, items, said), items, index, total)
+
+    def lane() -> None:
+        while True:
+            with lock:
+                index = None if stop.is_set() else next(queue, None)
+            if index is None:
+                return
+            try:
+                done[index] = one(index)
+            except BaseException as error:  # Unanswered, ReviewBlocked and the rest: raised below, in piece order
+                with lock:
+                    failed[index] = error
+                stop.set()
+                return
+
+    lanes = min(cfg.review.lanes, len(todo))
+    if lanes <= 1:
+        lane()
+    else:
+        pool = ThreadPoolExecutor(lanes, thread_name_prefix="cmem-push-piece")
+        try:
+            for running in [pool.submit(lane) for _ in range(lanes)]:
+                running.result()
+        except BaseException:  # Ctrl-C reaches only this thread: stop what the lanes run, so they end at once
+            stop.set()
+            proc.halt()
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+            finally:
+                proc.resume()
+            raise
+        pool.shutdown(wait=True)
+    if failed:
+        raise failed[min(failed)]
+    return [done[index] for index in todo]
 
 
-def _proofs(items, prove) -> None:
-    """Put each finding that would block to the proof. One already disputed needs none."""
-    blocking = [item for item in items if item.blocks] if prove else []
-    for at, item in enumerate(blocking, 1):
-        progress.say(f"proving blocking finding {at} of {len(blocking)}")
-        why = item.why
-        prove(item)
+def _proofs(items, prove, index=0) -> None:
+    """Put each finding that would block to the proof. One already disputed needs none. With pieces, the
+    progress lines name the piece and the finding, because lanes interleave them."""
+    blocking = [(at, item) for at, item in enumerate(items, 1) if item.blocks] if prove else []
+    for count, (at, item) in enumerate(blocking, 1):
+        with progress.about(f"piece {index}, finding {at}" if index else ""):
+            progress.say(f"proving blocking finding {count} of {len(blocking)}")
+            why = item.why
+            prove(item)
         item.why = "; ".join(filter(None, [why, item.why]))
 
 

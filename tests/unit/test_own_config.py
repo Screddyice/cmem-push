@@ -23,6 +23,10 @@ def test_the_pass_mark_compares_a_measured_probability():
     assert not calibration.passes(marks, 0.03), "a score like a blocked change's gets another review"
 
 
+def test_six_pieces_of_a_big_diff_are_reviewed_at_the_same_time():
+    assert OWN["review"]["lanes"] == 6
+
+
 def test_pr_runs_the_end_to_end_tests_once():
     """`test` is the whole suite, end-to-end tests included, so a separate `e2e` command would run them a
     second time on every `pr`. The whole suite stays in `test` because the trial merge in `stage`, the

@@ -29,12 +29,17 @@ only the files it added are run.
 A proof runs the pull request's own code. For a head on a fork that is somebody else's code on a
 machine that holds this tool's credentials, so it is not run unless CMEM_PUSH_PROVE_FORKS=1 says this
 runner may: the finding stays unproven, which blocks, and the report says why.
+
+Lanes (review.lanes) share one Prover. Each proof takes a work tree no other proof is using, and every
+tree is removed on exit, also after an error. Kept tests are numbered under a lock, and whether the
+head is red without a new test is asked once, under a lock.
 """
 import os
 import re
 import shlex
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from . import config, gitio, jury, proc, progress, router
@@ -58,23 +63,34 @@ class Prover:
         self.run, self.cfg, self.repo, self.sha, self.seconds = run, cfg, repo, sha, seconds
         self.barred = fork and os.environ.get(FORKS) != "1"
         self.kept = config.home() / "proofs" / str(slug).replace("/", "__") / str(number) / sha[:12]
-        self.tree, self.count = None, 0
+        self.trees, self.free, self.count = [], [], 0  # every work tree made; those no proof is using now
         self.red, self.known = None, set()  # do the head's tests fail without any new test, and which
+        self._here, self._lock, self._red_lock = threading.local(), threading.Lock(), threading.Lock()
+
+    @property
+    def tree(self):
+        """The work tree of the proof this thread is making, None until it needs one."""
+        return getattr(self._here, "tree", None)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc) -> None:
-        if self.tree is not None:
-            gitio.run(self.repo, "worktree", "remove", "--force", self.tree)
-            shutil.rmtree(self.tree.parent, ignore_errors=True)
+        for tree in self.trees:
+            gitio.run(self.repo, "worktree", "remove", "--force", tree)
+            shutil.rmtree(tree.parent, ignore_errors=True)
 
     def prove(self, item) -> None:
+        self._here.tree = None
         try:
             item.state, item.why, item.test = self._prove(item)
         finally:
-            if self.tree is not None:
+            tree = self.tree
+            if tree is not None:
                 self._clean()  # nothing of one proof is left for the next
+                self._here.tree = None
+                with self._lock:
+                    self.free.append(tree)  # a tree that could not be cleaned is not handed on, only removed
 
     def _prove(self, item) -> tuple:
         only = self.cfg.commands.get("proof", "")  # holds {files}: runs just the files the model added
@@ -119,8 +135,9 @@ class Prover:
                               f"test {model} wrote was not run"), ""
         if only:  # only the new files ran, so no older failing test can be in this run
             return self._failed("proof", tree, added, model, done)
-        if self.red is None:  # asked once: would the command fail on this head anyway?
-            self._without(tree, added, command)
+        with self._red_lock:  # asked once, for every lane: would the command fail on this head anyway?
+            if self.red is None:
+                self._without(tree, added, command)
         if self.red:
             return self._beside(tree, added, command, model, done)
         return self._failed("test", tree, added, model, done)
@@ -183,12 +200,14 @@ class Prover:
         return {(hit[1] if found.groups else hit[0] or "").strip() for hit in found.finditer(done.out + done.err)} - {""}
 
     def _keep(self, tree, added) -> str:
-        self.count += 1
+        with self._lock:
+            self.count += 1
+            folder = self.kept / str(self.count)
         for name in added:
-            target = self.kept / str(self.count) / name
+            target = folder / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / name, target)
-        return str(self.kept / str(self.count) / added[0])
+        return str(folder / added[0])
 
     def _setup(self, tree) -> str:
         """Run commands.setup, as `pr` does in its clean work tree. Returns why it did not pass, or ""."""
@@ -206,9 +225,15 @@ class Prover:
         return [name for name in gitio.git(tree, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if name]
 
     def _clean(self) -> Path:
-        """The work tree of the head, with nothing in it the head does not have."""
+        """This proof's work tree of the head, with nothing in it the head does not have."""
         if self.tree is None:
-            self.tree = gitio.worktree_add(self.repo, Path(tempfile.mkdtemp(prefix="cmem-prove-")) / "head", self.sha)
+            with self._lock:  # one free tree, or a new one: git adds work trees one at a time
+                if self.free:
+                    self._here.tree = self.free.pop()
+                else:
+                    self._here.tree = gitio.worktree_add(
+                        self.repo, Path(tempfile.mkdtemp(prefix="cmem-prove-")) / "head", self.sha)
+                    self.trees.append(self.tree)
         gitio.git(self.tree, "reset", "-q", "--hard", self.sha)
         gitio.git(self.tree, "clean", "-fdqx")
         return self.tree
@@ -223,6 +248,7 @@ class Prover:
             self._clean()
             written = router.run(host, task, tree, escalate=True, timeout=WRITE_SECONDS)
             if written.ok and jury.family(written.model) == own:
-                self.run.notes.append(f"the test for a finding of {item.reviewer} was written by {written.model}, the "
-                                      "same model family: no other model could be asked")
+                with jury.BOOKS:
+                    self.run.notes.append(f"the test for a finding of {item.reviewer} was written by "
+                                          f"{written.model}, the same model family: no other model could be asked")
         return written

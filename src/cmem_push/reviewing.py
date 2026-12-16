@@ -110,7 +110,8 @@ def ask_review(run: Run, reviewers, instructions: str, content: str, author: str
     if not reviewers and not run.skipped:
         raise ReviewBlocked("no reviewer to ask: the jury listed none for this author")
     # jury.reviewers leaves a skipped reviewer out of its list, so the reasons come from the whole run
-    why = [f"{peer}: {reason}" for peer, reason in run.skipped.items()]
+    with jury.BOOKS:  # another lane may add a skip while this one reads them
+        why = [f"{peer}: {reason}" for peer, reason in run.skipped.items()]
     why += [f"{t['peer']}: {t['reason']}" for t in tried if t["outcome"] != jury.SKIPPED]
     every = all(peer in run.skipped for peer in reviewers)
     raise ReviewBlocked(("every reviewer was skipped" if every else "no reviewer answered") + ": " + "; ".join(why),
@@ -172,7 +173,8 @@ def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float:
         if exc.answered:  # JEV replied without a number from 0 to 1: the call is counted with what it cost
             run.count_jev(exc.cost)
             raise ReviewBlocked(f"no score: {exc}") from exc
-        run.jev_calls += 0 if exc.refused else 1
+        with jury.BOOKS:
+            run.jev_calls += 0 if exc.refused else 1
         raise
     run.count_jev(result["cost"])
     return jev.probability(result["answers"]["safe_to_merge"])

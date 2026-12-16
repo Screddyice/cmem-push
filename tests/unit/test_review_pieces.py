@@ -16,8 +16,10 @@ DIFF = "".join(file_diff(name) for name in NAMES)
 
 @pytest.fixture
 def cfg(git_repo):
-    """A whole diff of up to 5,000 bytes; pieces of at most 2,000, which is one of the three files each."""
-    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}}')
+    """A whole diff of up to 5,000 bytes; pieces of at most 2,000, which is one of the three files each. One
+    lane, so the pieces are asked and scored in order (test_review_lanes.py has more than one)."""
+    (git_repo.path / ".cmem-push.json").write_text(
+        '{"limits": {"diff_bytes": 5000, "piece_bytes": 2000}, "review": {"lanes": 1}}')
     return config.load(git_repo.path)
 
 
