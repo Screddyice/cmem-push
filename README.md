@@ -223,6 +223,32 @@ score = reviewing.merge_score(run, reviewing.evidence(pr_text, checks, stat, rev
   means JEV answered without a number, which is no score.
 - Evidence longer than JEV reads is refused, not cut, because a cut could hide a finding.
 
+## Model router
+
+`src/cmem_push/router.py` hands one task to the model router and reports which model did it.
+`resolve` uses it to diagnose and fix a conflict or a failing gate.
+
+```python
+from cmem_push import router
+
+result = router.run("claude", brief, worktree, read_only=True)
+result.ok, result.model, result.output, result.attempts, result.reason
+```
+
+- The router is the binary named by `CMEM_PUSH_ROUTER`. Without that it is `route-model` on the
+  PATH, then `~/.local/bin/route-model`. No router raises `RouterError` (exit 3).
+- It is called once as `route-model run --host H --cwd DIR [--read-only] [--escalate]`, with the
+  task on stdin. The router picks the model and moves to the next one when a provider is out.
+- `ok` is true when a model served the task, and `model` names it. When every model failed, `ok`
+  is false and `reason` lists each one with why. The caller treats that as blocked.
+- `output` is the start of the model's reply. The router keeps only the first 400 characters, so
+  ask the model to write anything longer into a file in the folder.
+- A router that runs past `timeout` (one hour by default), prints no result, or prints one that
+  does not agree with its exit code raises `RouterError`. Nothing is retried here.
+- A task that matches a secret pattern is never sent.
+
+Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fixture.
+
 ## Development
 
 Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.

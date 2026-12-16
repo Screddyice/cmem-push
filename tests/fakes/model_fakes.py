@@ -13,6 +13,11 @@ fake_jury
     (the keys are explained at the top of jury_module.py). fake_jury.calls(name=None) returns the
     logged calls. fake_jury.availability(data) writes the router's availability file.
     APPROVE and CHANGES are two ready reviews.
+fake_router
+    Points CMEM_PUSH_ROUTER at tests/fakes/router. fake_router.set(entry=None, code=0, **more) says
+    what it prints and how it exits (the keys are explained at the top of tests/fakes/router).
+    fake_router.calls() returns each call as {"argv", "stdin", "cwd"}. SERVED is the entry the real
+    router prints when the first model served the task.
 """
 import json
 import sys
@@ -75,3 +80,30 @@ def fake_jury(sandbox, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_FAKE_JURY_STATE", str(state))
     monkeypatch.setenv("CMEM_PUSH_AVAILABILITY", str(sandbox / "availability.json"))
     return FakeJury(state, sandbox / "availability.json")
+
+
+SERVED = {"host": "claude", "task_class": "implementation", "via": "claude", "model": "opus", "mode": "run",
+          "ok": True, "exhausted": False, "exit": 0, "served_models": ["claude-opus-5-5"], "fallbacks": 0,
+          "attempts": [{"via": "claude", "model": "opus", "ok": True, "exit": 0, "kind": None,
+                        "served_models": ["claude-opus-5-5"], "seconds": 41.2}],
+          "reply": "Resolved the conflict in app.py by keeping both guards."}
+
+
+class FakeRouter:
+    def __init__(self, state: Path):
+        self.state, self.log = state, Path(str(state) + ".log")
+        self.set(entry=SERVED)
+
+    def set(self, entry=None, code=0, **more):
+        self.state.write_text(json.dumps({"entry": entry or {}, "code": code, **more}))
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+@pytest.fixture
+def fake_router(sandbox, monkeypatch):
+    state = sandbox / "fake-router.json"
+    monkeypatch.setenv("CMEM_PUSH_ROUTER", str(FAKES / "router"))
+    monkeypatch.setenv("CMEM_PUSH_FAKE_ROUTER_STATE", str(state))
+    return FakeRouter(state)
