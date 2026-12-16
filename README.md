@@ -1048,13 +1048,17 @@ Before it starts, `eval` prints how many reviewer calls and JEV calls the run wi
 is then asked each case once. The results go to the ledger (`eval_runs`, `eval_results`) and are
 printed one per line: caught, seen but not stopped, missed, false alarm, or the error.
 
-- A reviewer that is signed out, out of credits or listed as out by the jury is skipped for the rest
-  of the run. It is named in the output with the reason and gets no result, so it is never counted as
-  a miss.
+- `eval` skips a reviewer that is signed out, out of credits or listed as out by the jury for the
+  rest of the run. The output names it with the reason. It gets no result, so it never counts as a
+  miss.
 - A reviewer that timed out or gave no usable reply gets a result with the error. An error is never
   a pass.
-- An answer that JEV could not judge is not stored. Three in a row end the run. Either way the
-  command exits 3, because the measurement is not complete; `--resume` asks those again.
+- When JEV does not answer, `eval` stores nothing for that reviewer answer. Three in a row end the
+  run. Either way the command exits 3, because the measurement is not complete, and `--resume` asks
+  those again.
+- When an answer may not go to JEV at all, because it matches the secret pattern or is too long for
+  JEV to read whole, `eval` stores it as that reviewer's error. Live `review` could not use such an
+  answer either, and asking again would not change it.
 - With no jury, no JEV or no reviewer that answered, the command exits 3. JEV is checked before the
   first reviewer is asked.
 
@@ -1133,8 +1137,8 @@ Everything else is counted without a model. `evidence_match` says whether a find
 case's evidence phrases. On a clean case, `false_alarm` is any `[blocking]` finding and `noise` is the
 number of `[minor]` ones. On a `blocking` defect case, `false_alarm` means a `[blocking]` finding was
 raised and none of them names the defect: the change would have been stopped for another reason.
-`policy` needs that to tell which defects would have merged. When JEV gives no usable answer the
-result is not stored and the run is blocked (exit 3).
+`policy` needs that to tell which defects would have merged. When JEV gives no usable answer, `judge`
+raises and the caller stores nothing for that answer.
 
 ### bench
 
@@ -1224,14 +1228,20 @@ file the PR changed. Markdown files and lockfiles are not counted as shared code
 PR touches them. It cannot tell a fix for the PR from a fix that happens to touch the same file. When
 the base branch is not in the checkout the section says "not read" and why, never "none".
 
-A flag is raised by rule and carries its numbers. "runs too often" is a command with 20 or more
-scheduled runs of which more than 80 percent had nothing to do. "never fires" is a step with 20 or
-more runs, no failures and a median over 30 seconds. "drop from the order" is a reviewer asked 20 times or more
-that timed out more than 30 percent of the time. "duplicate work" is a round answered more than once
-on one unchanged commit, with the seconds the repeats took. A command or step with fewer than 20 runs is listed under "not
-enough data" with the count it has, and no flag is raised on it. Too little data is never printed as a
-clean result. A step record that cannot be read is counted and named in the output. A ledger that
-cannot be read is exit 3, and a `--since` value that is not a span is exit 2.
+`bench` raises a flag by rule and prints the numbers behind it:
+
+- "runs too often": a command with 20 or more scheduled runs, of which more than 80 percent had
+  nothing to do.
+- "never fires": a step with 20 or more runs, no failures and a median over 30 seconds.
+- "drop from the order": a reviewer asked 20 times or more that timed out more than 30 percent of the
+  time.
+- "duplicate work": a round answered more than once on one unchanged commit, with the seconds the
+  repeats took.
+
+`bench` lists a command, step, reviewer or schedule with fewer than 20 runs under "not enough data"
+with the count it has, and raises no flag on it. Too little data is never printed as a clean result.
+`bench` counts every step record it cannot read and says so in the output. A ledger it cannot read is
+exit 3, and a `--since` value that is not a span is exit 2.
 
 ### policy
 
@@ -1240,8 +1250,8 @@ cmem-push policy
 ```
 
 `policy` prints what the measurements recommend and the evidence behind each answer. It never edits
-the config, never merges and never closes anything. It reads the ledger only: no reviewer, JEV or
-GitHub call is made.
+the config, never merges and never closes anything. It reads the ledger only and calls no reviewer, no JEV
+and no GitHub.
 
 ```text
 acme/widget: what the measurements recommend. Nothing is changed.
@@ -1272,25 +1282,25 @@ solvers: swe-2 verifies most often
   opus      not enough data: 1 of 16 attempts (1 verified)
 ```
 
-- **Pass mark.** The table covers every cut from 0.50 to 0.95 on the newest eval answers of all
+- Pass mark. The table covers every cut from 0.50 to 0.95 on the newest eval answers of all
   reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
   cut and no blocking finding. A clean case is blocked by a blocking finding or by a score under the
   cut. The recommendation is the lowest cut whose unsafe-pass share is at or under
   `policy.max_unsafe_pass` (0.10) and whose clean-blocked share is at or under
   `policy.max_clean_blocked` (0.25). When no cut meets both, it says so and recommends none. It needs
   `policy.min_cases` (16) scored answers of each kind.
-- **Size limit.** It uses the same size bands as `bench`, from this repo's review runs. A band with
+- Size limit. It uses the same size bands as `bench`, from this repo's review runs. A band with
   fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
   in which at least 9 asks in 10 were answered. If even the largest diffs were answered, it says no
   limit was seen and recommends none.
-- **Extra rounds.** For round two, round three and so on, from this repo's reviews: how many heads
+- Extra rounds. For round two, round three and so on, from this repo's reviews: how many heads
   reached the round and on how many it changed the result, by raising the head's first blocking
   finding or by turning the head's result around. A round "pays" when it changed a result at least
   once, and the line gives the seconds it cost per change. It "never pays" when `policy.min_cases`
   heads or more reached it and it changed none.
-- **Solvers.** For each solver model in the `resolutions` table: attempts and how many verified. The
+- Solvers. For each solver model in the `resolutions` table: attempts and how many verified. The
   one that verifies most often is named, among the solvers with `policy.min_cases` attempts.
-- **Too little data.** Each answer then reads "not enough data" with the count it has and the count
+- Too little data. Each answer then reads "not enough data" with the count it has and the count
   it needs, and recommends nothing.
 
 The reviewer order comes from `policy.rank`, which `review` also asks:
@@ -1322,7 +1332,7 @@ order it had. Otherwise `order` holds every reviewer it was given: the ranked on
 ones with too little data in the order they came, then the ones over the error limit. No reviewer is
 dropped, so `review` never ends up with fewer reviewers than it started with. `detail` gives each
 reviewer's numbers and its status: `ranked`, `not enough data` (with the cases it has and the cases it
-needs) or `error rate over the limit`. Nothing in `policy` changes a setting.
+needs) or `error rate over the limit`.
 
 ## Records
 

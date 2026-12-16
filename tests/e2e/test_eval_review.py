@@ -231,3 +231,17 @@ def test_resume_needs_a_run_and_the_same_selection_of_cases(bench):
     code, answer, _ = bench("review", "--resume", "--limit", "1")
     assert code == 2 and "3 cases" in answer["error"] and "selects 1" in answer["error"]
     assert len(peers_asked(bench)) == 3
+
+
+def test_an_answer_that_may_not_be_sent_to_jev_is_that_reviewers_error_and_is_not_asked_again(bench):
+    leaky = {**CHANGES, "findings": ["[blocking] app.py:3 the diff adds the key sk-" + "a" * 30]}
+    bench.jury.set(chain=["codex", "devin"], peers={"codex": APPROVE, "devin": leaky}, models={"devin": "swe-2"})
+    code, answer, err = bench("review")
+    assert code == 0, err
+    row = rows()["tenant-a", "devin"]
+    assert "secret pattern" in row["error"] and row["error"].startswith("the answer could not be judged")
+    assert "sk-" not in row["error"] and (row["caught"], row["score"], row["model"]) == (None, None, "swe-2")
+    assert answer["unscored"] == [] and answer["summary"]["reviewers"]["devin"]["catch_all"] == 0.0
+    assert len(rows()) == 6 and answer["jev"]["calls"] == 3, "codex's three scores; nothing of devin's reached JEV"
+    before = len(peers_asked(bench))
+    assert bench("review", "--resume")[0] == 0 and len(peers_asked(bench)) == before

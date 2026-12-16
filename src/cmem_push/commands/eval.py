@@ -172,11 +172,15 @@ def _one(models, lock, eval_run, case, reviewer, author, into):
         review = None
     with lock:  # JEV's counters and the ledger take one writer at a time
         if review is not None:
+            result.update(model=review.model or "", verdict=review.verdict, seconds=review.seconds)
             try:
-                scored = evalscore.judge(models, case, review, into)
+                result.update(asdict(evalscore.judge(models, case, review, into)))
             except (jev.JevError, reviewing.ReviewBlocked) as exc:
-                return str(exc)
-            result.update(model=review.model or "", verdict=review.verdict, seconds=review.seconds, **asdict(scored))
+                if not (isinstance(exc, reviewing.ReviewBlocked) or exc.refused):
+                    return str(exc)  # JEV did not answer: asking again later can work
+                # The answer itself may not go to JEV (a secret pattern, or too long to read whole). Live review
+                # could not use it either, and asking again would not change that, so it is this reviewer's error.
+                result["error"] = f"the answer could not be judged: {exc}"
         stored = {key: value for key, value in result.items() if key != "unsure"}
         records.add_eval_result(eval_run, stored.pop("case_id"), stored.pop("label"), stored.pop("reviewer"), **stored)
     return result
