@@ -46,6 +46,8 @@ def render(found: dict) -> str:
     if found["prs"]:
         lines.append(f"takes {', '.join(f'#{number}' for number in found['prs'])} to {production}" + (
             "" if found["overlap"] else "; no two of them touch the same file, so no combined review is needed"))
+    if found["combined"]:
+        lines.append(found["combined"])
     if found["would_run"]:
         lines.append("would also run: " + ", ".join(found["would_run"]))
     if found["backup"]:
@@ -103,7 +105,7 @@ def run(args) -> int:
     args.detail.update(dry_run=bool(dry))  # bench reads this, nothing_to_do, and scheduled (set by cli)
     found = {"repo": slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(dry),
              "manual": bool(args.manual), "nothing": "", "refused": [], "would_promote": None, "promoted": None,
-             "preflight": None, "prs": [], "overlap": {}, "issues": [], "would_run": [], "backup": "", "tag": "",
+             "preflight": None, "prs": [], "overlap": {}, "combined": "", "issues": [], "would_run": [], "backup": "", "tag": "",
              "ran": [], "after": "", "failed": [], "warnings": []}
 
     def done(code: int) -> int:
@@ -127,7 +129,8 @@ def run(args) -> int:
             found["refused"] = promotion.why_not(repo, slug, cfg, candidate, production, trust)
             changed, loose = promotion.cargo(repo, slug, production, candidate)
             found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed, promotion.ignored(cfg))
-            found["refused"] += promotion.combined(slug, candidate, found["overlap"], trust)
+            reasons, found["combined"] = promotion.combined(slug, candidate, found["overlap"], trust)
+            found["refused"] += reasons
             if loose:
                 found["warnings"].append(f"no merged pull request was found for {len(loose)} commit{'s' * (len(loose) > 1)} "
                                          f"on {cfg.base}: {', '.join(sha[:8] for sha in loose)}")

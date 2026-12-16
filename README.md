@@ -1067,7 +1067,8 @@ two commits, not about branch names that can move:
 - two pull requests that changed the same file were reviewed together. Each one was reviewed alone, so
   when two or more in this promotion touch one file, the staging commit also needs a
   `cmem-push/integration` success from a trusted account (set by `cmem-push preflight --review`). With
-  `promote.hold_on` `"serious"` that success may carry known findings; its text names their issues.
+  `promote.hold_on` `"serious"` that success may carry known findings. Its text names their issues, and
+  `promote` prints it.
   Files that match `promote.overlap_ignore` (default `["README.md"]`, which every pull request
   updates) or `paths.generated` are not counted as shared. With no overlap the report says it is not
   needed. A commit that came from no merged pull request is named as a warning;
