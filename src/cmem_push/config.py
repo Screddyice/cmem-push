@@ -66,6 +66,15 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
     return out
 
 
+def _no_method_names(data: dict, where: str, path: Path) -> None:
+    """Refuse a key, at any depth, that reads back as a dictionary method (cfg.commands.items)."""
+    for name, value in data.items():
+        if hasattr(dict, name):
+            raise ConfigError(f'{path}: "{where}{name}" cannot be used as a name here; pick another')
+        if isinstance(value, dict):
+            _no_method_names(value, f"{where}{name}.", path)
+
+
 def load(repo) -> Config:
     """The repo's config. Missing keys get defaults; base and commands are detected when not set."""
     root = gitio.root(repo)
@@ -79,10 +88,7 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: invalid JSON ({exc})") from None
         if not isinstance(data, dict):
             raise ConfigError(f"{path}: must be a JSON object")
-    commands = data.get("commands") if isinstance(data.get("commands"), dict) else {}
-    for where, name in [("", name) for name in data] + [("commands.", name) for name in commands]:
-        if hasattr(dict, name):  # cfg.commands.items would read back as the dictionary's own method
-            raise ConfigError(f'{path}: "{where}{name}" cannot be used as a name here; pick another')
+    _no_method_names(data, "", path)
     if "repo" in data:  # cfg.repo is the root this tool found; the file must not offer a second answer
         raise ConfigError(f'{path}: "repo" cannot be set; it is always the repository the command runs in')
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
