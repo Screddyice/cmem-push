@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:  # the oldest Node that runs TypeScript without a flag, and a current one
+          node-version: ${{ matrix.python == '3.11' && '22.18.0' || '24' }}
       - name: Install pytest
         run: python -m pip install "pytest>=8"
       - name: Set a git identity
@@ -42,3 +45,19 @@ jobs:
           files="$(python tests/ci_parts.py ${{ matrix.part }} 4)"
           mapfile -t files <<< "$files"
           python -m pytest -q "${files[@]}"
+
+  types:
+    name: types
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the type checker and nothing else
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the types, and that the wrong code in tests/types does not compile
+        run: npx --no-install tsc

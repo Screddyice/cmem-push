@@ -12,3 +12,4 @@ dist/
 *.db-journal
 .DS_Store
 .tmn-qa-venv/
+node_modules/

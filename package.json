@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Only for type-checking src/cmem_push/decide. cmem-push needs nothing from npm to run.",
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

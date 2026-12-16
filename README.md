@@ -1861,7 +1861,7 @@ the schedule's log, beside the run's own lines, which use the same clock time.
 
 | File | When | Runs |
 |---|---|---|
-| `.github/workflows/ci.yml` | every pull request, pushes to `staging` and `main`, and when `stage` starts it | the tests |
+| `.github/workflows/ci.yml` | every pull request, pushes to `staging` and `main`, and when `stage` starts it | the tests and the type check |
 | `.github/workflows/to-staging.yml` | hourly at minute 17, and on demand | `cmem-push stage` |
 | `.github/workflows/staging-to-production.yml` | every 24 hours at 05:43 UTC, and on demand by an admin | `cmem-push promote` |
 
@@ -2182,6 +2182,7 @@ list it). These environment variables change where things live:
 | `CMEM_PUSH_HOME` | `~/.cmem-push` | Ledgers and channel checkouts |
 | `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
 | `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
+| `CMEM_PUSH_NODE` | `node` | Node, which runs the TypeScript decision |
 | `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary: a path, or a name on the `PATH` |
 | `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV launcher |
 | `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module |
@@ -2211,7 +2212,7 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Five of its settings need a
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Six of its settings need a
 word:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
@@ -2233,6 +2234,8 @@ word:
   `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
   stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
   alone.
+- `commands.typecheck` installs the pinned TypeScript without running any package's scripts, then
+  checks the types. It installs each time because every check runs in a clean work tree.
 
 ## JEV decisions
 
@@ -2428,12 +2431,22 @@ tried again. The guard reads the file from the branch a pull request targets, so
 raise its own limit.
 
 
-Python 3.11 or newer, with no runtime dependencies. `pytest` is the only thing to install.
+Python 3.11 or newer, with no packages at runtime. To develop, install `pytest`, the pinned `typescript`
+and Node.
+
+The decision whether a commit or pull request may move on is written in TypeScript
+(`src/cmem_push/decide/`). Reviews kept finding wrong states in the code that decides what merges, and
+types can make such a state impossible to write: a refusal without a reason does not compile, and neither
+does a status that counts without a check of who set it. `tests/types/wrong.mts` holds one such line for
+each rule. Node runs the files as they are, which takes 22.18 or newer in the 22 line, or 23.6 and later.
+`stage` and `promote` do not use it yet: for now a test gives the same facts to it and to the Python
+version, and every reason must be the same.
 
 ```sh
 python3 -m pip install pytest
 python3 -m pytest -q                 # everything
 python3 -m pytest -q tests/e2e       # only the end-to-end tests
+npm ci --ignore-scripts && npx --no-install tsc   # the type check
 PYTHONPATH=src python3 -m cmem_push doctor
 ```
 
