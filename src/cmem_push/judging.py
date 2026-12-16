@@ -151,10 +151,12 @@ class _Cut:
         return len(self.pieces or [])
 
     def smaller(self) -> bool:
+        sent = [piece["prefix"] + piece["diff"] for piece in self.pieces or []]
         while self.sizes:
             limit = self.sizes.pop(0)
             found = pieces.cut(self.subject.diff, limit, self.subject.pairs)
-            if len(found) > max(self.total, 1):
+            # a smaller limit can give as many pieces and still other ones, so the pieces are compared, not counted
+            if len(found) > 1 and [piece["prefix"] + piece["diff"] for piece in found] != sent:
                 self.pieces, self.limit = found, limit
                 self.files = self.files or (self.subject.file_map() if self.subject.file_map else self.subject.names)
                 return True

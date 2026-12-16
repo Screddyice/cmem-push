@@ -104,6 +104,38 @@ def test_nobody_answering_on_the_smallest_pieces_is_blocked_and_a_skip_is_not_cu
     assert len(fake_jury.calls("ask_peer")) == 3, "one more call: a signed-out model is not asked again with less"
 
 
+def test_a_smaller_cut_with_as_many_pieces_is_still_asked(git_repo, fake_jury, scores, monkeypatch):
+    """At 2,000 bytes a source file goes with its test and the third file is alone. At 1,000 the source file is
+    alone and its test goes with the third file: two pieces again, but the one nobody answered on is smaller."""
+    (git_repo.path / ".cmem-push.json").write_text('{"limits": {"diff_bytes": 1500, "piece_bytes": 2000}, '
+                                                   '"review": {"lanes": 1}}')
+    diff = file_diff("src/widget.py", 19) + file_diff("tests/test_widget.py", 5) + file_diff("src/other.py", 6)
+    real, asked = reviewing.ask_review, []
+
+    def ask_review(run, reviewers, instructions, content, author, where=""):
+        asked.append([name for name in ("src/widget.py", "tests/test_widget.py", "src/other.py")
+                      if f"+{name} line 0" in content])
+        if len(asked[-1]) == 2 and "src/widget.py" in asked[-1]:
+            raise reviewing.ReviewBlocked("no reviewer answered: codex: no answer in 200s", timed_out=["codex"])
+        return real(run, reviewers, instructions, content, author, where)
+    monkeypatch.setattr(reviewing, "ask_review", ask_review)
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    scores(0.9, 0.9)
+    run = reviewing.Run()
+    outcome = judging.judge(run, config.load(git_repo.path), ["codex"], subject(diff))
+    assert (outcome.decision, outcome.pieces) == ("pass", 2)
+    assert asked == [["src/widget.py", "tests/test_widget.py"], ["src/widget.py"], ["tests/test_widget.py", "src/other.py"]]
+    assert run.notes == ["no reviewer answered on a piece of 2,000 bytes, so it was cut into 2 pieces of at most 1,000 bytes"]
+
+
+def test_a_smaller_limit_that_gives_the_very_same_pieces_is_not_asked_again(cfg, fake_jury, scores):
+    fake_jury.set(chain=["codex"], peers={"codex": {"none": True}})  # DIFF: three files of one hunk, never cut
+    run = reviewing.Run()
+    with pytest.raises(reviewing.ReviewBlocked, match="no reviewer answered"):
+        judging.judge(run, cfg, ["codex"], subject())
+    assert len(fake_jury.calls("ask_peer")) == 1 and run.notes == []
+
+
 def test_the_next_round_asks_again_only_about_the_pieces_that_did_not_pass(cfg, fake_jury, scores):
     fake_jury.set(chain=["codex", "devin"], peers={"codex": APPROVE, "devin": APPROVE})
     scores(0.95, 0.5, 0.9, 0.88)

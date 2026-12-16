@@ -537,7 +537,8 @@ up to `review.lanes` (4) of them at the same time.
   The memory is this machine's own ledger: a runner that starts with an empty one reviews every
   piece. When every piece passed before, all are reviewed, because a verdict needs a review.
   `--force` keeps nothing.
-- When nobody answers on a piece either, the diff is cut once more, to half the size. Nobody
+- When nobody answers on a piece either, the diff is cut once more, to half the size, also when that
+  gives as many pieces as before. Only when it gives the very same pieces is nobody asked again. Nobody
   answering on those is exit 3 with no status. A model that is signed out or out of credits is
   never asked again with less: that is a skip, not a size problem.
 
@@ -570,8 +571,10 @@ test it is. Set `commands.proof` to have only the new test run.
 
 A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
 test has to fail under a name that is not among the failures without it, twice in a row. Anything less
-is `unproven`, so a blocking finding there is never dropped on a guess. `commands.setup`, when the repo
-sets it, runs in the work tree first. A link the model adds is not followed.
+is `unproven`, so a blocking finding there is never dropped on a guess. A run that does not finish in
+the time limit is neither a pass nor a failure: the finding is `unproven` and the report says which run
+did not finish. `commands.setup`, when the repo sets it, runs in the work tree first. A link the model
+adds is not followed.
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
