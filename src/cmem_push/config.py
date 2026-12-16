@@ -41,13 +41,15 @@ DEFAULTS = {
     "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
     "resolve": {"host": "claude", "max_attempts": 2},
     "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "",
-                "overlap_ignore": ["README.md"]},  # every PR updates it, so two that did meet nowhere
+                "overlap_ignore": ["README.md"],  # every PR updates it, so two that did meet nowhere
+                "hold_on": "any"},  # which confirmed findings of the combined review hold a release
     "stage": {"retarget": True, "ci_account": "",  # the account CI runs as: trusted for what CI sets only
               "ci_workflow": ""},  # the file name of the CI workflow stage starts on a landing that got no CI run
     "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
                "max_clean_blocked": 0.25, "max_error_rate": 0.3},
     "bench": {"escape_days": 7},
 }
+HOLD_ON = ("any", "serious")
 DETECTED = ("lint", "test", "e2e")  # the commands looked for in the repo when the file does not set them
 ENGINES = ("sqlite", "postgres", "app")
 NEXT = ("land", "finish", "close", "hold", "block")  # what a triage verdict leads to
@@ -209,7 +211,8 @@ def _check(cfg: Config, root: Path, bad) -> None:
     for key in _WEIGHTS + ("review.context_chars",):
         if not (math.isfinite(value(key)) and value(key) >= 0):
             raise bad(key, "must be 0 or more")
-    for key, allowed in (("merge.method", gh.MERGE_METHODS), ("database.engine", ENGINES)):
+    for key, allowed in (("merge.method", gh.MERGE_METHODS), ("database.engine", ENGINES),
+                         ("promote.hold_on", HOLD_ON)):
         if value(key) not in allowed:
             raise bad(key, f"must be one of {', '.join(allowed)}")
     for key, (needed, optional) in ITEMS.items():

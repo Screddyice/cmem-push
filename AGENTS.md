@@ -126,7 +126,7 @@ Commit statuses (context names are fixed):
 | `cmem-push/staging` | `stage` | `staging` head SHA | Staging checks and smoke passed after the merge |
 | `cmem-push/preflight` | `preflight`, `promote` | `staging` head SHA | Staging can go to production |
 | `cmem-push/size` | `pr --check` | PR head SHA | The size gate passed (the other diff gates still set the exit code) |
-| `cmem-push/integration` | `preflight --review` | `staging` head SHA | The combined review of production to staging passed |
+| `cmem-push/integration` | `preflight --review` | `staging` head SHA | The combined review of production to staging passed; its text counts the known findings and names their issues |
 
 The label `hold` on a PR keeps `stage` from merging it.
 
@@ -134,9 +134,8 @@ What the checks, the statuses and GitHub's own facts say about a commit or pull 
 `decide/`, asked through `decision.py` (`staging.judge`, `staging.status_on`), and nowhere else. Python
 reads those facts and who set each status (`staging.Trust`). The version 2 rules (`rules.py`), the order of
 a stack, incidents and preflight are still Python. All open pull requests go to one Node process.
-`decide/triage.mts` decides whether a triage opinion settles the verdict (step 4 of `triage`).
-`decide/release.mts` decides which confirmed findings hold a release: one that a test confirmed, that JEV was
-sure does none of four harms, and that has an issue, may go out. No command asks it yet.
+`decide/triage.mts` decides whether a triage opinion settles the verdict (step 4 of `triage`), and
+`decide/release.mts` which confirmed findings hold a release (see `preflight --review`).
 
 `stage` trusts a `cmem-push/review` status only when the account that created it has admin
 permission on the repo or is listed in `review.trusted_reviewers`. Anyone with write access can
@@ -295,10 +294,34 @@ A diff cut into pieces is reviewed piece by piece, and the run's ledger row keep
 passed, by piece digest (`detail.piece_passes`, a preflight row of this repo), also when the review
 as a whole fails. A later `preflight --review` of the same repo does not send a piece whose digest
 passed before (`remembered.combined_passes`); a piece whose change differs in any line is asked again.
-Nothing is kept from a blocked run, from a diff no model was sent, or for a piece with a blocking
+Nothing is kept from a run that was blocked before its verdict (one blocked after it, because an issue
+could not be filed or the status not set, keeps its pieces and known findings), from a diff no model was sent, or for a piece with a blocking
 finding that was confirmed or not disproven. Pull request reviews keep theirs in review rows, so
 neither reads the other's. The report and `--json` give `pieces`: `total`, `asked` and `carried`.
 `--force` (only with `--review`) carries nothing and asks about every piece.
+
+What holds a release. With `promote.hold_on` `"any"` (the default) every confirmed or unproven blocking
+finding fails the combined review. With `"serious"` a confirmed finding fails it only when it could
+merge or promote something it should not, lose or overwrite data, expose a secret, or stop a release
+command (`stage`, `preflight`, `promote`, `install`) from working. Any other confirmed finding becomes a
+GitHub issue and the release goes ahead with it. The review of one pull request never reads this setting.
+
+- The harm is one JEV `choice` (`known.QUESTION`) on the finding, its file, the proof test and what the test
+  run showed. A harm, `needs_review`, an answer under the 0.80 and 0.20 certainty rule, an odd answer, and a
+  finding that was not asked about (it matches the secret check, or is too long) all hold. No JEV is exit 3.
+- `decide/release.mts` decides. A finding let through has to carry JEV's answer and an issue number; an
+  unproven one has no way through. The score is asked with the known finding in view, and has to pass.
+- The issue is filed before the success status is set (`integration.settle`): what is wrong, the test, the
+  commit, and a marker with a hash of file and finding. An open issue with that marker from an owner, member
+  or collaborator is used again; a closed one is not. When filing fails the run is exit 3 and sets no status.
+  A review that fails files nothing, and neither does `--no-publish`, which says what it would file.
+- A piece whose only confirmed findings were let through counts as passed with its real score, so it is
+  carried like any other. The ledger row keeps the findings (`detail.known_findings`), each with a digest of
+  the change to the file it names. While that change is the same, the finding counts in every later review,
+  also when its piece is asked again and the reviewer misses it. A change to that file or `--force` drops
+  it. Under `"any"` nothing is carried while such a finding stands.
+- The risk: a finding can be judged harmless and not be. The four harms are about code that releases code. In
+  a repo that does something else, a broken feature is none of them and goes out as an issue.
 
 ### `promote`: staging to production
 
@@ -728,7 +751,8 @@ green checks on the exact staging SHA, and it refuses while any `incident` is op
 Combined review. Each PR was reviewed alone, so when two or more staged PRs touch the same file,
 `promote` also needs a `cmem-push/integration` status on the staging SHA from a trusted account.
 `preflight --review` sets it on a person's machine: one adversarial review of the production to
-staging diff, scored like any review. With no overlap the status is not needed and the report
+staging diff, scored like any review. A success may carry known findings (`promote.hold_on`); its text
+names their issues. With no overlap the status is not needed and the report
 says so. A shared file is looked for after leaving out the globs in `promote.overlap_ignore`
 (default `["README.md"]`: every PR updates it, so two that did say nothing) and `paths.generated`.
 
@@ -1015,7 +1039,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
              "lanes": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},
   "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
@@ -1074,7 +1098,8 @@ src/cmem_push/
   stage:            staging.py (what an open PR is waiting for, trust), rules.py, stacks.py, restack.py,
                     trial.py (trial merge), landing.py, staged.py (deploy and smoke after the last merge),
                     incidents.py
-  preflight:        preflight.py (run_preflight), integration.py (the combined review, `preflight --review`)
+  preflight:        preflight.py (run_preflight), integration.py (the combined review, `preflight --review`),
+                    known.py (the harm of a confirmed finding, and the issue for one that goes out)
   promote:          promotion.py (pinned commits, reasons to refuse, overlap), backup.py
   triage:           triage_stock.py, triage_facts.py, triage_landed.py, triage_verdict.py, triage_apply.py
   resolve:          resolve_tree.py, resolve_loop.py, resolve_push.py, resolve_instructions.py

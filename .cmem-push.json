@@ -5,6 +5,7 @@
                "typecheck": "npm ci --ignore-scripts --no-audit --no-fund --silent && npx --no-install tsc",
                "proof": "python3 -m pytest -q {files}", "failures": "^FAILED (.+?)(?: - .*)?$"},
   "review": {"calibration": [[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]], "lanes": 6},
+  "promote": {"hold_on": "serious"},
   "stage": {"ci_account": "github-actions[bot]", "ci_workflow": "ci.yml"},
   "database": {"engine": "sqlite", "migrations": "src/cmem_push/migrations"}
 }
