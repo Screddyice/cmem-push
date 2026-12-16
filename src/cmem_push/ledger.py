@@ -41,12 +41,18 @@ def _applied(conn) -> dict[int, str]:
 def _migrate(conn, folder: Path) -> list[str]:
     done, name = [], "schema_migrations"
     try:
+        if not folder.is_dir():  # a wrong path must not read as "nothing left to apply"
+            raise LedgerError(f"no migrations folder at {folder}")
         conn.execute(_TRACKING)
+        seen: dict[int, str] = {}
         for file in sorted(folder.glob("*.sql")):
             found, name = _NAME.match(file.name), file.stem
             if not found:
                 raise LedgerError(f"bad migration file name: {file.name} (want NNNN_name.sql)")
             version, sql = int(found[1]), file.read_text(encoding="utf-8")
+            if version in seen:
+                raise LedgerError(f"ledger migrations {seen[version]} and {name} have the same number")
+            seen[version] = name
             checksum = hashlib.sha256(sql.encode()).hexdigest()
             was = _applied(conn).get(version)
             if was is not None and was != checksum:
@@ -54,6 +60,7 @@ def _migrate(conn, folder: Path) -> list[str]:
                                   "add a new migration instead of editing it")
             if was is not None:
                 continue
+            _no_transaction_statements(name, sql)
             stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             record = f"INSERT INTO schema_migrations VALUES ({version}, '{found[2]}', '{checksum}', '{stamp}')"
             try:
@@ -67,6 +74,23 @@ def _migrate(conn, folder: Path) -> list[str]:
     except sqlite3.Error as exc:
         raise LedgerError(f"ledger migration {name} failed: {exc}") from None
     return done
+
+
+def _no_transaction_statements(name: str, sql: str) -> None:
+    """A migration runs inside one transaction together with its own record, so that it applies whole
+    or not at all. A COMMIT or ROLLBACK of its own would split that, so it is refused before it runs."""
+    statement = ""
+    for piece in re.split(r"(;)", sql):
+        statement += piece
+        if piece != ";" or not sqlite3.complete_statement(statement):  # a trigger body holds ; and END
+            continue
+        bare = re.sub(r"\A(?:\s+|--[^\n]*\n?|/\*.*?\*/)*", "", statement, flags=re.S)
+        if re.match(r"(?i)(begin|commit|end|rollback|savepoint|release)\b", bare):
+            raise LedgerError(f"ledger migration {name} holds a transaction statement ({bare.split()[0].upper()}); "
+                              "each migration already runs inside one transaction")
+        statement = ""
+    if statement.strip():  # what follows the last semicolon is run too
+        _no_transaction_statements(name, statement.rstrip() + "\n;")
 
 
 def migrate(db=None, migrations=None) -> list[str]:
