@@ -581,9 +581,40 @@ the same way. A rate-limit mark never skips, and an availability mark older than
 ignored. The report names each skipped model with the reason. A skipped
 model is never a pass and never a miss, and a run in which every model was skipped is exit 3.
 
-Unsettled. A score still under the threshold after `review.max_rounds` sets a failure status and
-records the PR `blocked` with its open findings. It asks nobody. `resolve` can take the blocking
-findings as a gap list.
+Nothing waits. Review runs on its own: every outcome below has a next step the tool takes, and
+none of them is a question to a person. The first core PR of this repo showed each way a review
+stalls: it was five times the size limit, was reviewed in pieces, and after twelve fix commits four
+of six pieces had still not passed.
+
+- Too big. A PR over the limit on a branch this tool may restack is split by `pr --split` into a
+  stack and the parts are reviewed, not the pieces. Pieces are only for a contributor's branch.
+  The hourly run does this for a PR opened by hand, and `pr --check` sets `cmem-push/size` in CI.
+- A blocking finding is proven before it blocks. A different model is asked for a test that fails
+  because of it. The test runs in the clean worktree with the repo's own test command and a time
+  limit. It fails: the finding is `confirmed` and the test is kept. It passes, or no test can be
+  written: the finding is `disputed`, listed with the evidence, shown to the scorer as disputed,
+  and does not block. About half the blocking labels on the core PR were wrong. In the ledger a
+  confirmed finding stays `open` with its test's path in `note`; a disputed one is `dismissed`
+  with a note that starts `disputed:`.
+- A confirmed finding is fixed. On our own branch `resolve` takes the confirmed findings with
+  their failing tests as its gap list, fixes, runs the gates and pushes. On a contributor's branch
+  the findings and tests are posted and `resolve` works on our own branch that carries their
+  commits.
+- Only what changed is reviewed again. A pass belongs to the diff it was given for (a hash of the
+  part's or piece's diff), so a fix to part 3 of a stack does not send parts 1 and 2 back to
+  review. Parts above a changed part are restacked and their gates re-run. The hash is kept in
+  the status description, and a pass is carried to a new head only from a status whose creator
+  `stage` would trust.
+- Nobody answered. The next reviewer is asked, then the diff is cut smaller, then the PR is left
+  for the next hourly run, which reviews every open PR that has no status on its head. Exit 3 for
+  this run; no status is set.
+- Unsure. A score under the threshold with nothing confirmed gets another round from a different
+  model, up to `review.max_rounds`.
+- Out of tries. `review.max_heads` (4) bounds the fix commits one PR gets. Past it, or after
+  `review.max_rounds` without a pass, the PR is parked: a failure status, the label `parked`, one
+  comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
+  the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
+  Removing the label, or a new commit by a person, puts it back in the queue.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff
@@ -740,7 +771,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
-  "review": {"context_files": [], "context_chars": 40000},
+  "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
