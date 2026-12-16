@@ -14,21 +14,24 @@ can be recomputed. `tests/unit/test_real_history.py` recomputes them on every ru
 | `defect`, severity `minor` | 10 | The same, for a problem that would not have justified blocking the merge |
 | `clean` | 22 | Every line it added to `src/` is still there unchanged, and no later fix, hotfix or revert touches them |
 
-Each row names the pull request, the commit before it (`base_sha`) and the merged commit
-(`head_sha`). The reviewer was sent the pull request's title and description and the diff between
+Each row names the commit before the change (`base_sha`), the merged commit (`head_sha`) and the
+pull request it came from. Three changes were committed without a pull request number and leave
+`pr` empty; the two commits identify them. The reviewer was sent the pull request's title and description and the diff between
 those two commits, with built bundles left out.
 
 ## The answers (`answers.csv`)
 
 Each case was put once to Cursor and once to Devin: 84 asks. 80 were answered (Cursor 41, Devin
-39); the other 4 got no answer and have `answered` set to `no`. The time limit was 240 seconds.
+39); the other 4 got no answer and have `answered` set to `no`. Each call to a reviewer's CLI was
+limited to 240 seconds. `seconds` is the whole ask from start to finish, which is why two of Devin's
+answers show a little over 240.
 
 | Column | Meaning |
 |---|---|
 | `blocking_findings`, `minor_findings` | How many findings of each kind the reviewer returned |
 | `named` | On a defect case: JEV judged that a finding, of either kind, names the labelled defect |
-| `caught` | On a defect case: a blocking finding names it |
-| `false_alarm` | A blocking finding that is not about the labelled defect. On a clean case that is any blocking finding |
+| `caught` | On a blocking defect: a blocking finding names it. On a minor defect: any finding names it, so there `caught` equals `named` |
+| `false_alarm` | On a clean case: the reviewer raised a blocking finding. On a blocking defect: it raised one and none names the defect. Empty on a minor defect |
 | `score` | JEV's raw answer to "is this safe to merge?", from 0 to 1, given the reviewer's findings |
 
 ## What it shows

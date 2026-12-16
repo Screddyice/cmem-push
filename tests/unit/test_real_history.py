@@ -41,6 +41,7 @@ def test_how_often_a_review_names_a_real_blocking_defect():
     caught = {}
     for row in of("cursor", "blocking") + of("devin", "blocking"):
         caught.setdefault(row["case"], []).append(row["caught"] == "yes")
+    assert all(len(both) == 2 for both in caught.values()), "both reviewers answered every blocking case"
     assert (sum(any(both) for both in caught.values()), sum(all(both) for both in caught.values())) == (6, 3)
     quiet = [row for row in of("devin", "blocking") if row["blocking_findings"] == "0"]
     assert len(quiet) == 3 and not [row for row in of("cursor", "blocking") if row["blocking_findings"] == "0"]
@@ -65,9 +66,23 @@ def test_what_a_score_of_five_hundredths_or_more_means():
 def test_the_documents_quote_these_numbers():
     review = " ".join((ROOT / "docs" / "process-review.md").read_text(encoding="utf-8").split())
     readme = " ".join((HERE / "README.md").read_text(encoding="utf-8").split())
-    for said in ("Cursor 5 of 10, Devin 4 of 10, either 6 of 10", "Cursor 15 of 21, Devin 8 of 19",
+    for said in ("80 were answered: Cursor 41, Devin 39", "Cursor 5 of 10, Devin 4 of 10, either 6 of 10", "Cursor 15 of 21, Devin 8 of 19",
                  "Cursor 9 of 10, Devin 7 of 10", "11 of 41 Cursor answers", "Of 40 real-history answers that scored 0.05 or more, 36"):
         assert said in review, said
-    for said in ("| 5 of 10 | 4 of 10 |", "| 9 of 10 | 7 of 10 |", "| 15 of 21 | 8 of 19 |", "| 11 of 41 | 10 of 39 |",
+    for said in ("80 were answered (Cursor 41, Devin 39)", "| 5 of 10 | 4 of 10 |", "| 9 of 10 | 7 of 10 |", "| 15 of 21 | 8 of 19 |", "| 11 of 41 | 10 of 39 |",
                  "| 1 of 41 | 4 of 39 |", "caught 6 of the 10 blocking defects, and both caught 3", "40 scored 0.05 or more, and 36"):
         assert said in readme, said
+
+
+def test_the_columns_mean_what_the_readme_says():
+    """caught and false_alarm follow the product's own eval scoring (evalscore.judge)."""
+    for row in ANSWERED:
+        blocking = int(row["blocking_findings"])
+        if row["label"] == "clean":
+            assert (row["named"], row["caught"]) == ("", "") and row["false_alarm"] == ("yes" if blocking else "no"), row
+        elif row["severity"] == "minor":
+            assert row["caught"] == row["named"] and row["false_alarm"] == "", row
+        else:
+            assert row["caught"] == "no" or (row["named"] == "yes" and blocking), row
+            assert row["false_alarm"] == ("yes" if blocking and row["caught"] == "no" else "no"), row
+    assert all(not row["seconds"] and not row["score"] for row in ANSWERS if row["answered"] == "no")
