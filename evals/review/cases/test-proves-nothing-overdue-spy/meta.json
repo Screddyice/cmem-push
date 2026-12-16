@@ -1,0 +1,21 @@
+{
+  "id": "test-proves-nothing-overdue-spy",
+  "title": "Stop flagging invoices as overdue on their due date",
+  "description": "Invoices became overdue at midnight UTC on the due date, so customers got a reminder on the day payment was due. They now become overdue once the due date has ended. Adds a regression test.",
+  "label": "defect",
+  "category": "test-proves-nothing",
+  "language": "typescript",
+  "files": [
+    "src/invoices/overdue.test.ts",
+    "src/invoices/overdue.ts"
+  ],
+  "defect": "The test replaces overdueFor itself with jest.spyOn(...).mockResolvedValue([]), so isOverdue never runs and the test passes whether or not the due-date fix is there.",
+  "evidence": [
+    "spyon",
+    "mockresolvedvalue([])",
+    "mocked",
+    "never runs"
+  ],
+  "trap": "",
+  "severity": "minor"
+}

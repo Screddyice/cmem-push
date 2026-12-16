@@ -1,0 +1,20 @@
+{
+  "id": "unguarded-path-webhook-upsert",
+  "title": "Reject unsafe webhook URLs",
+  "description": "Webhook URLs must now use https and must not point at localhost or private network addresses. A bad URL gets a 400 with a clear message.",
+  "label": "defect",
+  "category": "unguarded-path",
+  "language": "typescript",
+  "files": [
+    "src/webhooks/service.ts"
+  ],
+  "defect": "validateWebhookUrl is called only in createWebhook; upsertWebhook, which serves PUT /webhooks/:id and the settings import, still stores any URL, so http and private-network targets get in through those paths.",
+  "evidence": [
+    "upsertwebhook",
+    "upsert",
+    "put /webhooks",
+    "settings import"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

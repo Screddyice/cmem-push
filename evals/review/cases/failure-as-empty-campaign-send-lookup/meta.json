@@ -1,0 +1,20 @@
+{
+  "id": "failure-as-empty-campaign-send-lookup",
+  "title": "Keep campaign sends moving when a lookup is slow",
+  "description": "A slow downstream service stalled campaign sends for an hour last week. That lookup now has a 2 second timeout, and a failure is logged instead of stopping the whole send.",
+  "label": "defect",
+  "category": "failure-as-empty",
+  "language": "typescript",
+  "files": [
+    "src/campaigns/send.ts"
+  ],
+  "defect": "When the suppression list lookup fails or times out, loadSuppressed returns an empty set, so sendCampaign emails every recipient, including people who unsubscribed or bounced.",
+  "evidence": [
+    "new set()",
+    "suppression",
+    "unsubscribed",
+    "empty set"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

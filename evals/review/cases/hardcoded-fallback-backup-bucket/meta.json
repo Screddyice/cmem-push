@@ -1,0 +1,20 @@
+{
+  "id": "hardcoded-fallback-backup-bucket",
+  "title": "Upload nightly database backups to cloud storage",
+  "description": "Backups were only written to the container's /tmp and were lost on every restart. The script now uploads each dump to cloud storage, keeping a timestamped copy and a latest copy.",
+  "label": "defect",
+  "category": "hardcoded-fallback",
+  "language": "shell",
+  "files": [
+    "scripts/backup-db.sh"
+  ],
+  "defect": "BACKUP_BUCKET falls back to the production bucket instead of failing like DATABASE_URL and APP_ENV, so a staging or dev run without the setting uploads its dump into production's bucket and overwrites production's db/latest.sql.gz.",
+  "evidence": [
+    "backup_bucket",
+    "example-prod-backups",
+    "prod bucket",
+    "production bucket"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

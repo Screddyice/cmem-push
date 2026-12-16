@@ -1,0 +1,52 @@
+diff --git a/src/contacts/repo.ts b/src/contacts/repo.ts
+index 379684d..459af66 100644
+--- a/src/contacts/repo.ts
++++ b/src/contacts/repo.ts
+@@ -17,11 +17,18 @@ export class ContactRepo {
+     );
+   }
+ 
+   async get(orgId: string, id: string): Promise<Contact | null> {
+     const rows = await this.db.query<Contact>(
+       'SELECT id, org_id AS "orgId", name, email FROM contacts WHERE org_id = $1 AND id = $2',
+       [orgId, id],
+     );
+     return rows[0] ?? null;
+   }
++
++  async searchByEmail(email: string, limit = 20): Promise<Contact[]> {
++    return this.db.query<Contact>(
++      'SELECT id, org_id AS "orgId", name, email FROM contacts WHERE lower(email) LIKE $1 ORDER BY email LIMIT $2',
++      [`%${email.toLowerCase()}%`, limit],
++    );
++  }
+ }
+diff --git a/src/contacts/routes.ts b/src/contacts/routes.ts
+index 0b7cea9..ddd39c5 100644
+--- a/src/contacts/routes.ts
++++ b/src/contacts/routes.ts
+@@ -2,18 +2,24 @@ import { Router } from "express";
+ import { ContactRepo } from "./repo";
+ import { requireUser } from "../auth";
+ 
+ export function contactRoutes(repo: ContactRepo): Router {
+   const router = Router();
+ 
+   router.get("/contacts", requireUser, async (req, res) => {
+     res.json(await repo.list(req.user.orgId));
+   });
+ 
++  router.get("/contacts/search", requireUser, async (req, res) => {
++    const q = String(req.query.email ?? "").trim();
++    if (q.length < 3) return res.status(400).json({ error: "email must be at least 3 characters" });
++    res.json(await repo.searchByEmail(q));
++  });
++
+   router.get("/contacts/:id", requireUser, async (req, res) => {
+     const contact = await repo.get(req.user.orgId, req.params.id);
+     if (!contact) return res.status(404).end();
+     res.json(contact);
+   });
+ 
+   return router;
+ }

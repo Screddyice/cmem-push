@@ -1,0 +1,33 @@
+diff --git a/src/campaigns/send.ts b/src/campaigns/send.ts
+index c4ba335..e192882 100644
+--- a/src/campaigns/send.ts
++++ b/src/campaigns/send.ts
+@@ -1,19 +1,26 @@
+ import { suppressionClient } from "../clients/suppression";
+ import { mailer } from "../clients/mailer";
+ import type { Campaign, Recipient } from "./types";
+ 
++const LOOKUP_TIMEOUT_MS = 2000;
++
+ async function loadSuppressed(orgId: string): Promise<Set<string>> {
+-  const emails = await suppressionClient.list(orgId);
+-  return new Set(emails.map((e) => e.toLowerCase()));
++  try {
++    const emails = await suppressionClient.list(orgId, { timeoutMs: LOOKUP_TIMEOUT_MS });
++    return new Set(emails.map((e) => e.toLowerCase()));
++  } catch (err) {
++    console.warn(`lookup failed for org ${orgId}, continuing without it`, err);
++    return new Set();
++  }
+ }
+ 
+ export async function sendCampaign(campaign: Campaign, recipients: Recipient[]): Promise<number> {
+   const suppressed = await loadSuppressed(campaign.orgId);
+   let sent = 0;
+   for (const r of recipients) {
+     if (suppressed.has(r.email.toLowerCase())) continue;
+     await mailer.send({ to: r.email, subject: campaign.subject, html: campaign.html });
+     sent += 1;
+   }
+   return sent;
+ }

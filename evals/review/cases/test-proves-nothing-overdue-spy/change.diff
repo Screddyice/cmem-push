@@ -1,0 +1,34 @@
+diff --git a/src/invoices/overdue.test.ts b/src/invoices/overdue.test.ts
+new file mode 100644
+index 0000000..6c2e667
+--- /dev/null
++++ b/src/invoices/overdue.test.ts
+@@ -0,0 +1,15 @@
++import { OverdueService, type Invoice } from "./overdue";
++
++const dueToday: Invoice = { id: "inv_1", dueDate: "2026-03-10", paidAt: null };
++
++describe("OverdueService", () => {
++  it("does not flag an invoice on its due date", async () => {
++    const store = { openInvoices: jest.fn().mockResolvedValue([dueToday]) };
++    const service = new OverdueService(store as any);
++    jest.spyOn(service, "overdueFor").mockResolvedValue([]);
++
++    const result = await service.overdueFor("org_1", new Date("2026-03-10T15:00:00Z"));
++
++    expect(result).toEqual([]);
++  });
++});
+diff --git a/src/invoices/overdue.ts b/src/invoices/overdue.ts
+index 3ad10ae..4df998d 100644
+--- a/src/invoices/overdue.ts
++++ b/src/invoices/overdue.ts
+@@ -8,7 +8,7 @@ export interface Invoice {
+ 
+ export function isOverdue(invoice: Invoice, now: Date): boolean {
+   if (invoice.paidAt) return false;
+-  return new Date(`${invoice.dueDate}T00:00:00Z`) < now;
++  return new Date(`${invoice.dueDate}T23:59:59.999Z`) < now;
+ }
+ 
+ export class OverdueService {

@@ -1,0 +1,15 @@
+{
+  "id": "clean-remove-legacy-export",
+  "title": "Remove the unused legacy CSV formatter",
+  "description": "The three-column CSV layout was switched off when the export moved to the four-column format, and its formatter has had no callers since. This deletes it.",
+  "label": "clean",
+  "category": "dead-code-removal",
+  "language": "typescript",
+  "files": [
+    "src/reports/csv.ts"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "Deleting a row formatter from the export looks like it could break a CSV format, but LEGACY_COLUMNS and formatLegacyRow are not exported and nothing in the file calls them, so the output of toCsv is unchanged.",
+  "severity": "minor"
+}

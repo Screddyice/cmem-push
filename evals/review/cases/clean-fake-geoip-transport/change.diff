@@ -1,0 +1,94 @@
+diff --git a/app/geo/client.py b/app/geo/client.py
+index 51f26bb..1fdacf5 100644
+--- a/app/geo/client.py
++++ b/app/geo/client.py
+@@ -1,19 +1,38 @@
+ """Country lookup for sign-up fraud checks, backed by an external GeoIP API."""
+ 
+ import json
++import urllib.error
+ import urllib.request
+ 
+ 
++class GeoLookupError(Exception):
++    pass
++
++
++def _urllib_get(url, headers, timeout):
++    req = urllib.request.Request(url, headers=headers)
++    try:
++        with urllib.request.urlopen(req, timeout=timeout) as resp:
++            return resp.status, json.load(resp)
++    except urllib.error.HTTPError as exc:
++        return exc.code, {}
++
++
+ class GeoClient:
+-    def __init__(self, base_url, api_key):
++    def __init__(self, base_url, api_key, transport=_urllib_get):
+         self.base_url = base_url.rstrip("/")
+         self.api_key = api_key
++        self.transport = transport
+ 
+     def lookup_country(self, ip):
+-        req = urllib.request.Request(
++        """ISO country code for ip, or None when the API knows no country for it (private or unallocated)."""
++        status, data = self.transport(
+             f"{self.base_url}/v1/ip/{ip}",
+-            headers={"Authorization": f"Bearer {self.api_key}"},
++            {"Authorization": f"Bearer {self.api_key}"},
++            5,
+         )
+-        with urllib.request.urlopen(req, timeout=5) as resp:
+-            data = json.load(resp)
+-        return data["country"]["iso_code"]
++        if status == 404:
++            return None
++        if status != 200:
++            raise GeoLookupError(f"geo lookup for {ip} returned {status}")
++        return (data.get("country") or {}).get("iso_code")
+diff --git a/tests/test_geo_client.py b/tests/test_geo_client.py
+new file mode 100644
+index 0000000..54b3cda
+--- /dev/null
++++ b/tests/test_geo_client.py
+@@ -0,0 +1,39 @@
++import pytest
++
++from app.geo.client import GeoClient, GeoLookupError
++
++
++class FakeGeoApi:
++    """Stands in for the external GeoIP service and records each request."""
++
++    def __init__(self, status, body):
++        self.status, self.body, self.calls = status, body, []
++
++    def __call__(self, url, headers, timeout):
++        self.calls.append((url, headers, timeout))
++        return self.status, self.body
++
++
++def make_client(api):
++    return GeoClient("https://geo.example.test/", "EXAMPLE_ONLY_not_a_real_key", transport=api)
++
++
++def test_returns_iso_code_and_sends_key():
++    api = FakeGeoApi(200, {"country": {"iso_code": "DE"}})
++    assert make_client(api).lookup_country("203.0.113.7") == "DE"
++    url, headers, _ = api.calls[0]
++    assert url == "https://geo.example.test/v1/ip/203.0.113.7"
++    assert headers["Authorization"] == "Bearer EXAMPLE_ONLY_not_a_real_key"
++
++
++def test_unknown_ip_has_no_country():
++    assert make_client(FakeGeoApi(404, {})).lookup_country("10.0.0.1") is None
++
++
++def test_answer_without_country_field():
++    assert make_client(FakeGeoApi(200, {"continent": "EU"})).lookup_country("198.51.100.1") is None
++
++
++def test_server_error_raises():
++    with pytest.raises(GeoLookupError):
++        make_client(FakeGeoApi(503, {})).lookup_country("198.51.100.1")

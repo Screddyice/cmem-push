@@ -1,0 +1,15 @@
+{
+  "id": "clean-bounded-health-wait",
+  "title": "Wait for the health check after a production deploy",
+  "description": "The deploy job went green as soon as the deploy script returned, even when the new release never came up. It now polls the health endpoint and fails the job if the release is not healthy within about two minutes.",
+  "label": "clean",
+  "category": "bounded-retry",
+  "language": "yaml",
+  "files": [
+    ".github/workflows/deploy.yml"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "A retry loop in a deploy job can look like it might spin forever or hide a failed release, but it stops after six attempts, each request has a 5 second timeout, and the step exits 1 with an error if the release never becomes healthy.",
+  "severity": "minor"
+}

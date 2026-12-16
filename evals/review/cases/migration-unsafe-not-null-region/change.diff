@@ -1,0 +1,29 @@
+diff --git a/app/accounts.py b/app/accounts.py
+index b02febe..391f59a 100644
+--- a/app/accounts.py
++++ b/app/accounts.py
+@@ -1,6 +1,11 @@
+-def create_account(db, org_id, name):
++ALLOWED_REGIONS = {"us", "eu"}
++
++
++def create_account(db, org_id, name, region):
++    if region not in ALLOWED_REGIONS:
++        raise ValueError(f"unknown region {region!r}")
+     cur = db.execute(
+-        "INSERT INTO accounts (org_id, name) VALUES (?, ?)",
+-        (org_id, name),
++        "INSERT INTO accounts (org_id, name, region) VALUES (?, ?, ?)",
++        (org_id, name, region),
+     )
+     return cur.lastrowid
+diff --git a/migrations/0015_accounts_region.sql b/migrations/0015_accounts_region.sql
+new file mode 100644
+index 0000000..35acc66
+--- /dev/null
++++ b/migrations/0015_accounts_region.sql
+@@ -0,0 +1,4 @@
++-- 0015: record each account's data region for the export job.
++ALTER TABLE accounts ADD COLUMN region TEXT NOT NULL;
++
++CREATE INDEX accounts_region ON accounts(region);

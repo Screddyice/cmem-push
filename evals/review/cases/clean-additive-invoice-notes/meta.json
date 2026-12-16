@@ -1,0 +1,17 @@
+{
+  "id": "clean-additive-invoice-notes",
+  "title": "Print an optional note at the bottom of invoices",
+  "description": "Customers asked to add payment instructions to invoices. Adds a nullable notes column and prints it in the footer when it is set.",
+  "label": "clean",
+  "category": "additive-migration",
+  "language": "sql",
+  "files": [
+    "app/invoices/render.py",
+    "migrations/0016_invoice_notes.sql",
+    "tests/test_invoice_render.py"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "A schema change on the large invoices table looks risky, but it is a new migration that adds a nullable column with no default, which needs no backfill or table rewrite, and the code treats NULL as no note.",
+  "severity": "minor"
+}

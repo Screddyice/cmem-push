@@ -30,8 +30,8 @@ CLEAN_CATEGORIES = [
     "additive-migration", "fake-external-api", "dead-code-removal", "bounded-retry",
 ]
 # The size of the set. Raise these when cases are added.
-DEFECTS_PER_CATEGORY = 1
-CLEAN_CATEGORIES_PRESENT = CLEAN_CATEGORIES[:4]
+DEFECTS_PER_CATEGORY = 2
+CLEAN_CATEGORIES_PRESENT = CLEAN_CATEGORIES
 EXPECTED_DEFECTS = DEFECTS_PER_CATEGORY * len(DEFECT_CATEGORIES)
 EXPECTED_CASES = EXPECTED_DEFECTS + len(CLEAN_CATEGORIES_PRESENT)
 LANGUAGES = {"python", "typescript", "sql", "shell", "yaml"}

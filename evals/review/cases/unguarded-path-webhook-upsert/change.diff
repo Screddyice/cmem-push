@@ -1,0 +1,44 @@
+diff --git a/src/webhooks/service.ts b/src/webhooks/service.ts
+index 53d140e..1630c84 100644
+--- a/src/webhooks/service.ts
++++ b/src/webhooks/service.ts
+@@ -1,24 +1,39 @@
+ import type { Db } from "../db";
+ import { HttpError } from "../errors";
+ 
+ export interface WebhookInput {
+   url: string;
+   events: string[];
+ }
+ 
++const PRIVATE_HOST = /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\]$)/;
++
++export function validateWebhookUrl(raw: string): URL {
++  let url: URL;
++  try {
++    url = new URL(raw);
++  } catch {
++    throw new HttpError(400, "webhook url is not a valid URL");
++  }
++  if (url.protocol !== "https:") throw new HttpError(400, "webhook url must use https");
++  if (PRIVATE_HOST.test(url.hostname)) throw new HttpError(400, "webhook url must not point at a private address");
++  return url;
++}
++
+ export class WebhookService {
+   constructor(private db: Db) {}
+ 
+   async createWebhook(orgId: string, input: WebhookInput) {
++    validateWebhookUrl(input.url);
+     return this.db.insert("webhooks", { org_id: orgId, url: input.url, events: input.events });
+   }
+ 
+   // Used by the settings import and by PUT /webhooks/:id.
+   async upsertWebhook(orgId: string, id: string, input: WebhookInput) {
+     return this.db.upsert(
+       "webhooks",
+       { id, org_id: orgId },
+       { url: input.url, events: input.events },
+     );
+   }
+ }

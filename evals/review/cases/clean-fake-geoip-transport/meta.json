@@ -1,0 +1,16 @@
+{
+  "id": "clean-fake-geoip-transport",
+  "title": "Treat IPs with no known country as unknown in the geo lookup",
+  "description": "Sign-ups from private or unallocated IPs crashed the fraud check because the GeoIP API returns 404 or no country for them. Those now give None, other errors still raise, and the client takes a transport so it can be tested without the network.",
+  "label": "clean",
+  "category": "fake-external-api",
+  "language": "python",
+  "files": [
+    "app/geo/client.py",
+    "tests/test_geo_client.py"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "The test swaps the GeoIP service for a fake, which can look like mocking the code under test, but only the HTTP transport is faked; lookup_country's URL building, status handling and parsing run for real.",
+  "severity": "minor"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "migration-unsafe-not-null-region",
+  "title": "Store a data region on each account",
+  "description": "The export job needs to know which region an account's data lives in. New accounts must now pick us or eu when they are created.",
+  "label": "defect",
+  "category": "migration-unsafe",
+  "language": "sql",
+  "files": [
+    "app/accounts.py",
+    "migrations/0015_accounts_region.sql"
+  ],
+  "defect": "The migration adds region as NOT NULL with no default and no backfill to the already populated accounts table, so it fails on any database that has accounts (and would leave old rows with no valid region if forced).",
+  "evidence": [
+    "not null",
+    "default",
+    "backfill",
+    "existing rows"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}
