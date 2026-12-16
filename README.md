@@ -68,7 +68,9 @@ and the key. `base` and `production` must be branch names. A value that would sw
 refused the same way:
 `review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
 `limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
-empty entries. Keys `cmem-push` does not know are kept as they are.
+empty entries. Keys `cmem-push` does not know are kept as they are, except a name a Python
+dictionary already uses (`items`, `keys`, `get` and the like), which is refused. A config or build
+file that is a link pointing nowhere is an error, not a missing file.
 
 These environment variables change where things live:
 
