@@ -53,7 +53,9 @@ def places(slug) -> list[Path]:
 
 def _environment() -> dict:
     env = {name: os.environ[name] for name in CARRIED if os.environ.get(name, "").strip()}
-    env.update(PYTHONPATH=str(SOURCE), CMEM_PUSH_HOME=str(config.home().absolute()), CMEM_PUSH_CHANNEL=config.channel())
+    # No python cache: a run must not add a file to the checkout it runs from, or uninstall would keep it.
+    env.update(PYTHONPATH=str(SOURCE), PYTHONDONTWRITEBYTECODE="1", CMEM_PUSH_HOME=str(config.home().absolute()),
+               CMEM_PUSH_CHANNEL=config.channel())
     for name, value in env.items():
         if any(ord(char) < 32 for char in value):
             raise CmemError(f"{name} holds a line break or another control character, so it cannot be written "
