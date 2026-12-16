@@ -21,6 +21,7 @@ COLUMNS = ("ts", "pr", "phase", "action", "merge_sha", "pr_author", "coauthors",
 # What an imported action means here. Issue rows share the number space and are not PR history.
 IMPORTED = {"merged": "landed", "closed": "closed", "blocked": "blocked", "skipped": "skipped", "held": "held",
             "siloed": "held", "experimental": "held", "approved": "approved"}
+KEEPS = ("finished", "skipped")  # rows that leave the state the row before them gave
 
 
 @dataclass(frozen=True)
@@ -66,8 +67,9 @@ def take(last, head_sha, pushed_at, comments, author) -> Stock:
                                         "same head, so it was reopened or the step did not go through"))
         return Stock("done", pushed, why, last=last)
     if action == "blocked":
-        what = " and ".join(filter(None, ["pushed" if pushed else "", "replied" if replied else ""]))
-        why = f"blocked on {_day(last)}{note}; " + (f"the author {what} since" if what else "nothing new from the author")
+        what = " and ".join(filter(None, ["the head moved" if pushed else "",
+                                           "the author replied" if replied else ""]))
+        why = f"blocked on {_day(last)}{note}; " + (f"{what} since" if what else "nothing new from the author")
         return Stock("blocked", bool(what), why, last=last)
     if action == "held":
         return Stock("held", False, f"held since {_day(last)}{note}; {activity or 'no new activity'}", last=last)
@@ -108,6 +110,8 @@ def imported(root, name) -> tuple[dict[int, dict], list[str]]:
         number, action = cells.get("pr", ""), cells.get("action", "").lower()
         if not number.isdigit() or not action:
             bad += 1
+        elif IMPORTED.get(action) in KEEPS and int(number) in rows:
+            continue
         elif action in IMPORTED:
             sha = cells.get("merge_sha", "")
             rows[int(number)] = {"action": IMPORTED[action], "sha": "" if sha in ("", "-") else sha,
@@ -122,12 +126,14 @@ def imported(root, name) -> tuple[dict[int, dict], list[str]]:
 
 
 def last_rows(slug, imported_rows=None) -> dict[int, dict]:
-    """pr -> the newest row about it, from this ledger and the import together."""
+    """pr -> the newest row that gives it a state, from this ledger and the import together."""
     last = dict(imported_rows or {})
     for row in records.pr_actions(slug):  # oldest first, so the last one seen per PR is the newest
+        if row["action"] in KEEPS and row["pr"] in last:
+            continue
         ours = {"action": row["action"], "sha": row["sha"], "at": row["created_at"], "note": row["note"],
                 "verdict": row["verdict"], "confidence": row["confidence"], "source": "ledger"}
         theirs = (imported_rows or {}).get(row["pr"])
-        if theirs is None or not _after(theirs["at"], ours["at"]):
+        if theirs is None or theirs["action"] in KEEPS or not _after(theirs["at"], ours["at"]):
             last[row["pr"]] = ours
     return last

@@ -640,14 +640,16 @@ script can check, before anything is changed:
   verdict has `next: land` lands. With the default verdicts no triage verdict is asked for.
 - `paths.forbidden`: a pull request that changes one of these files does not land.
 - `paths.protected`: it lands only when its author is an owner of every protected file it changes,
-  or its last recorded action is `approved`.
+  or its state is `approved`: a later `triaged`, `finished`, `skipped` or `incident` record keeps it, any
+  other record ends it.
 - One branch (`base` equals `production`): a pull request that changes a path in `database.watch`
   also needs a `cmem-push/preflight` status on its head, from an account `stage` trusts.
 
 The path rules read the files a pull request changes from its head, which is fetched into
 `refs/cmem-push/pr/<number>` and never checked out. Nothing is fetched when none of these is set.
 
-Every reason GitHub's facts give is listed, not only the first. The report also names the pull requests that still
+Every reason GitHub's facts give is listed, not only the first. When those give none, every reason
+the version 2 rules give is listed. The report also names the pull requests that still
 have no review status, because `stage` never asks a model: reviews are done by `cmem-push review`
 on a person's machine. Check runs that a maintainer must approve are listed and never approved.
 
@@ -1051,7 +1053,7 @@ PR   author  verdict     conf  edit  mergeable  CI         reason
   head SHA, and the reason with the numbered gap list. An unsettled one is a `blocked` row with
   both opinions.
 - A verdict stands for the head it was given on. Run it every hour: only new PRs, new heads and
-  blocked PRs whose author pushed or replied cost a model call. `--limit N` bounds how many PRs
+  blocked PRs whose head moved or whose author replied cost a model call. `--limit N` bounds how many PRs
   are sent to models in one run; the rest are listed and judged next time.
 - `--comment` posts each new verdict as one comment on its PR. A verdict that stands is not posted
   again.
@@ -1068,7 +1070,7 @@ earlier run, so the usual order is: run `triage`, read the table, run `triage --
   or PR that made this one unnecessary, and says how the author is credited, read from git and
   stated as it is: author of the carrying commit, named in a `Co-authored-by` line, their own
   commits on the base, part of the PR that replaces it under their own name, named there as author or co-author when it
-  rewrote their work, or not credited. No
+  rewrote their work, or not credited. A commit with an empty author line is said to have no author name. No
   email address is posted. The branch is never deleted. A PR someone reopens is not closed again
   unless new commits bring a new verdict.
 - A hold adds the `hold` label, which keeps `stage` from merging the PR, and records `held`. The
@@ -1088,14 +1090,14 @@ recorded about it, so nothing that is done is redone:
 |---|---|---|
 | `new` | nothing recorded, or the head moved since the last verdict | forms a verdict |
 | `triaged` | a verdict is recorded for this exact head | keeps it and asks no model |
-| `blocked` | the last row is `blocked` | looks again only if the author pushed or replied since |
+| `blocked` | the last row is `blocked` | looks again only if the head moved or the author replied since |
 | `held` | the last row is `held` | leaves it alone and reports new commits and comments |
 | `approved` | an owner signed it off | forms a verdict afresh, with protected paths allowed |
 | `done` | the ledger says landed or closed, but it is open | says why, and looks afresh only if it has new commits |
 | `incident` | `stage` recorded an incident | leaves it for `stage` |
 
 The last row comes from this tool's own ledger or from the file named by `triage.import`, whichever
-is newer. The import is a tab-separated ledger with the columns `ts pr phase action merge_sha
+is newer. A `finished` or `skipped` row gives no state of its own, so the row before it counts. The import is a tab-separated ledger with the columns `ts pr phase action merge_sha
 pr_author coauthors note` (Claude Mem's sweep ledger). It is read and never written. Only the PR
 number, action, SHA and note are kept: author and co-author columns are dropped, and an email
 address in a note is removed. Its actions map to `merged` → landed, `siloed` and `experimental` →

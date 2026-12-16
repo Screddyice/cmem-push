@@ -526,7 +526,7 @@ size at which reviewers still answered at least nine times in ten.
 1. Take stock. Each open PR into the base branch, and into production in the two-branch model,
    gets a state from its last `pr_actions` row (a `triaged`, `finished`, `skipped` or `incident` row
    keeps the state the row before it gave, and `landed` or `closed` is `done`):
-   `new` (no row); `blocked` (looked at again only if the author pushed or replied since); `held`
+   `new` (no row); `blocked` (looked at again only if the head moved or the author replied since); `held`
    (left alone, new activity reported); `approved` (triaged afresh, protected paths allowed);
    `done` (the ledger says merged or closed but it is open, so say why). `triage.import` names a
    tab-separated ledger to read as well (Claude Mem's `.scratch/community/ledger.tsv`). It is
