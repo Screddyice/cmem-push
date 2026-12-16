@@ -696,7 +696,7 @@ script can check, before anything is changed:
   also needs a `cmem-push/preflight` status on its head, from an account `stage` trusts.
 
 The path rules read the files a pull request changes from its head, which is fetched into
-`refs/cmem-push/pr/<number>` and never checked out. Nothing is fetched when none of these is set.
+`refs/cmem-push/pr/<number>` and never checked out. Nothing is fetched for them when none is set.
 
 Every reason GitHub's facts give is listed, not only the first. When those give none, every reason
 the version 2 rules give is listed. The report also names the pull requests that still
@@ -755,10 +755,15 @@ failed once is retried without anyone asking. A dry run runs none of this and sa
 
 Retargeting. Contributors open pull requests against the production branch. When the repo has a
 staging branch, `stage` points a ready one at the base branch before it merges it (`stage.retarget`,
-on by default; off, it is skipped for its target). A pull request stacked on one that just landed is
+on by default; off, it is skipped for its target). Such a pull request is judged as it will be once it
+is moved: the path rules read what it changes against the base, and a conflict with production alone
+does not hold it. A dry run judges it the same way, asks git whether it conflicts with the base, and
+moves nothing. One that merges into production but conflicts with the base is still moved by a real
+run, then skipped, so that `resolve` finds the conflict there. A pull request stacked on one that just landed is
 pointed at the base the same way and judged again there, so with `merge.method` `merge` a whole
 stack lands bottom up in one run. The head commit does not change, so the checks and the review
-still stand, and GitHub is asked again whether it can be merged. One that then conflicts stays on
+still stand, and after any move GitHub is asked again whether it can be merged and the path rules are
+read again. One that then conflicts, or that a path rule then holds, stays on
 the base branch, is skipped, and says it was moved. A pull request that is not ready is never moved.
 
 Trial merge. A pull request's checks ran on its head, and the base may have moved since. Before a
