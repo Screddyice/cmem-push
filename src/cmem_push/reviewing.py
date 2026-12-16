@@ -15,7 +15,7 @@ matches a secret pattern is refused by jury.ask and jev.must_decide before it is
 import re
 from dataclasses import dataclass
 
-from . import CmemError, jev, jury
+from . import CmemError, jev, jury, progress
 from .jury import Run  # noqa: F401  (callers take Run from here)
 from .secrets import has_secret  # noqa: F401  (the one secret pattern)
 
@@ -89,13 +89,15 @@ def parse_findings(findings) -> list[Finding]:
     return parsed
 
 
-def ask_review(run: Run, reviewers, instructions: str, content: str, author: str) -> Review:
+def ask_review(run: Run, reviewers, instructions: str, content: str, author: str, where: str = "") -> Review:
     """The first usable review from reviewers, asked in order. jury.ask refuses text that matches a
-    secret pattern, so such a diff reaches no reviewer."""
+    secret pattern, so such a diff reaches no reviewer. where says on the progress line what is being
+    reviewed, for example "piece 3 of 101"."""
     reviewers, tried, slow = list(reviewers), [], []
     for peer in reviewers:
         if peer in run.skipped:
             continue  # out for this run: not waited on, not retried
+        progress.say(f"asking {peer}" + (f": {where}" if where else ""))
         result = jury.ask(peer, instructions, content, author, run)  # it records a skip or a timeout in run
         answered = isinstance(result, jury.Answer)
         tried.append({"peer": peer, "model": result.model, "outcome": "answered" if answered else result.kind,

@@ -41,6 +41,11 @@ This file is the shared contract. If the code and this file disagree, fix one of
 Every command takes `--repo PATH` (default: the current directory) and `--json` (one JSON object on
 stdout, human text on stderr).
 
+Progress lines go to stderr only, through `progress.say`: a clock time and a few words when a step starts
+and ends, a reviewer is asked (and which piece of how many), a blocking finding is put to the proof, or a
+configured command starts outside a step. A progress line holds names, counts and numbers, never text from
+a model, a pull request, a finding or a file.
+
 ## Environment overrides
 
 | Variable | Default | Purpose |
@@ -979,6 +984,7 @@ src/cmem_push/
   pieces.py         units, import order, parts and review pieces
   records.py        the version 2 ledger tables
   steps.py          step timings in args.detail["steps"]; steps may nest, so a total is not their sum
+  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp
   modes.py          full or advisory, from the actor's permission
   jev.py, jury.py, jury_bridge.py, reviewing.py   scoring, reviewers, skipped models, the scorer's evidence
   secrets.py        the one secret pattern

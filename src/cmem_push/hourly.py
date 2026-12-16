@@ -27,10 +27,9 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-from . import CmemError, config, gh, gitio, modes, paths, records, staging
+from . import CmemError, config, gh, gitio, modes, paths, progress, records, staging
 
 SCHEDULED = "CMEM_PUSH_SCHEDULED"  # "1" in everything a schedule started
 QUIET = {SCHEDULED: "1", "LLMJURY_CROSS_REVIEW": "off"}
@@ -64,7 +63,7 @@ def log_file(slug) -> Path:
 
 
 def say(line) -> None:
-    print(f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {line}", flush=True)
+    progress.say(line, sys.stdout)  # the commands it starts write their own progress lines to the same log
 
 
 class Busy(Exception):

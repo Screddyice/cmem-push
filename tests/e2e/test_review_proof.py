@@ -45,6 +45,10 @@ def test_a_confirmed_finding_fails_the_pr_and_its_test_is_kept_and_posted(run_cl
     assert f"Failing test for finding {blocking['id']} (tests/tenant.sh)" in body and FAILING in body
     assert "confirmed by a failing test" in scene.statuses()[0]["description"]
     assert scene.repo.git("status", "--porcelain", "--untracked-files=no") == "" and "prove" not in scene.repo.git("worktree", "list")
+    lines = [line.split(" ", 1)[1] for line in err.splitlines() if line[:4].isdigit() and "+00:00 " in line]
+    at = lines.index("proving blocking finding 1 of 1")
+    assert lines[at + 1:at + 3] == ["proof: asking a model to write a test", "proof: running the test command"], lines
+    assert not [line for line in lines if "tenant" in line], "no finding text in a progress line"
 
 
 def test_a_disputed_finding_does_not_block_and_is_dismissed_with_the_evidence(run_cli, scene, proving):

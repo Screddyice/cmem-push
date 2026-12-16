@@ -1,5 +1,6 @@
 """End to end: `cmem-push review` on one pull request, with the fake gh, jury and JEV."""
 import json
+import re
 
 from cmem_push import ledger, records
 from fakes.model_fakes import APPROVE, CHANGES, fake_jev, fake_jury  # noqa: F401
@@ -51,6 +52,20 @@ def test_a_clean_pr_passes_and_the_status_comment_and_hosted_request_go_on_its_h
     assert [step["name"] for step in run["detail"]["steps"]] == [
         "pull request", "diff", "carry", "brief", "earlier findings", "route", "review", "publish"]
 
+
+
+def test_a_review_says_on_stderr_which_step_it_is_in_and_which_reviewer_it_asked(run_cli, scene, fake_jury, fake_jev):
+    scene.head()
+    fake_jury.set(chain=["codex"], peers={"codex": CHANGES})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.97}})
+    code, out, err = run_cli("review", "7", "--repo", scene.repo.path, "--json")
+    assert code == 1 and json.loads(out)["outcome"] == "fail", err  # stdout is one JSON object and nothing else
+    lines = [line.split(" ", 1)[1] for line in err.splitlines() if re.match(r"\d{4}-\d\d-\d\dT[\d:]{8}\+00:00 ", line)]
+    started = [line[5:] for line in lines if line.startswith("step ") and ":" not in line]
+    assert started == ["pull request", "diff", "carry", "brief", "earlier findings", "route", "review", "publish"]
+    assert lines.index("step route") < lines.index("asking codex") < lines.index("step publish")
+    assert any(re.fullmatch(r"step review: failed in \d+\.\ds", line) for line in lines), lines
+    assert not [line for line in lines if "tenant" in line or "One hole" in line], "no finding text in a progress line"
 
 def test_a_blocking_finding_fails_the_pr_and_every_finding_is_recorded(run_cli, scene, fake_jury, fake_jev):
     sha = scene.head()
