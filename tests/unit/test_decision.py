@@ -98,6 +98,17 @@ def test_facts_in_another_shape_stop_the_whole_batch_and_are_named(question, sai
         decision.ask([CHECKS, question])
 
 
+def test_a_pull_requests_statuses_must_have_been_settled_first():
+    """GitHub's own statuses do not say who set them counts. Without that there is no decision, not a yes."""
+    raw = {key: value for key, value in {**STATUS, "context": "cmem-push/review"}.items() if key != "setter"}
+    facts = {**PULL, **CHECKS["commit"], "draft": False, "ours": False, "statuses": [raw]}
+    with pytest.raises(decision.DecisionError, match="setter is not one of trusted"):
+        decision.ask([decision.about_pull(facts, "a", 3)])
+    facts["statuses"] = decision.settled([raw], lambda login, context: login == "boss", "cmem-push/review",
+                                         "cmem-push/preflight")
+    assert decision.ask([decision.about_pull(facts, "a", 3)])[0]["reasons"] == []
+
+
 def test_who_set_a_status_is_asked_only_until_one_counts():
     asked = []
 

@@ -61,7 +61,9 @@ def about_status(sha: str, statuses, context: str, trust) -> dict:
 
 
 def about_pull(facts: dict, onto: str, asks: int) -> dict:
-    """facts as staging.look gives them. asks is how often GitHub was asked again whether it can be merged."""
+    """facts as staging.look names them, with "runs" (see about_checks) and "statuses" that went through
+    settled() for the review and the preflight status; others are refused. asks is how often GitHub was asked
+    again whether it can be merged."""
     if facts["draft"] and not facts["ours"]:
         return {"ask": "land", "onto": onto, "pull": {"draft": "theirs"}}
     return {"ask": "land", "onto": onto, "pull": {
