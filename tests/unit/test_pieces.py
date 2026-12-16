@@ -1,8 +1,9 @@
 import random
+from collections import Counter
 
 import pytest
 
-from cmem_push import CmemError, pieces
+from cmem_push import CmemError, paths, pieces
 
 
 def test_a_source_file_travels_with_its_tests_by_name():
@@ -292,6 +293,102 @@ def test_units_and_pack_put_every_file_of_a_random_change_in_exactly_one_place(s
         assert part["over"] == (part["bytes"] > limit or part["count"] > limit_files)
         assert not part["over"] or len(part["units"]) == 1
     assert pieces.order(units, lambda name: "")["units"] == units
+
+
+def _file_diff(name, hunks, lines_per_hunk, rng=None):
+    """A made-up diff of one file. Every line carries the file and its own number, so none repeats."""
+    out = [f"diff --git a/{name} b/{name}\n", "index 1111111..2222222 100644\n", f"--- a/{name}\n", f"+++ b/{name}\n"]
+    for hunk in range(hunks):
+        count = lines_per_hunk if rng is None else rng.randint(1, lines_per_hunk)
+        out.append(f"@@ -{hunk * 100 + 1},0 +{hunk * 100 + 1},{count} @@\n")
+        out += [f"+{name} hunk {hunk} line {line}\n" for line in range(count)]
+    return "".join(out)
+
+
+def _check(diff, found, limit):
+    """Every byte of the diff is in exactly one piece, and a piece over the limit says so."""
+    assert Counter(diff.splitlines(True)) == Counter(
+        line for piece in found for line in piece["diff"].splitlines(True))
+    assert sum(len(piece["diff"]) for piece in found) == len(diff)
+    for piece in found:
+        assert piece["bytes"] == len((piece["prefix"] + piece["diff"]).encode())
+        assert piece["over"] == (piece["bytes"] > limit)
+        assert piece["files"] == [item.path for item in paths.split_diff(piece["prefix"] + piece["diff"])]
+        assert set(piece["partial"]) <= set(piece["files"])
+    whole = [name for piece in found for name in piece["files"] if name not in piece["partial"]]
+    assert len(whole) == len(set(whole))  # a file that was not cut is in one piece only
+
+
+def test_cut_keeps_a_source_file_with_its_tests_and_fills_pieces():
+    diff = "".join(_file_diff(name, 1, 5) for name in ["docs/a.md", "src/foo.py", "src/zed.py", "tests/test_foo.py"])
+    limit = len((_file_diff("src/foo.py", 1, 5) + _file_diff("tests/test_foo.py", 1, 5)).encode())
+    found = pieces.cut(diff, limit_bytes=limit)
+    assert [piece["files"] for piece in found] == [["docs/a.md"], ["src/foo.py", "tests/test_foo.py"], ["src/zed.py"]]
+    assert all(not piece["partial"] and not piece["over"] and piece["prefix"] == "" for piece in found)
+    _check(diff, found, limit)
+    assert [piece["files"] for piece in pieces.cut(diff, limit_bytes=100000)] == [
+        ["docs/a.md", "src/foo.py", "tests/test_foo.py", "src/zed.py"]]
+    assert pieces.cut("", 1000) == []
+
+
+def test_cut_splits_one_big_file_between_hunks_and_flags_it():
+    big = _file_diff("src/big.py", 6, 10)
+    diff = _file_diff("a.md", 1, 2) + big + _file_diff("tests/test_big.py", 1, 2)
+    limit = len(big.encode()) // 3
+    found = pieces.cut(diff, limit_bytes=limit)
+    _check(diff, found, limit)
+    cut_up = [piece for piece in found if "src/big.py" in piece["partial"]]
+    assert len(cut_up) >= 3 and not any(piece["over"] for piece in found)
+    header = big[:big.index("@@")]
+    assert cut_up[0]["prefix"] == "" and all(piece["prefix"] == header for piece in cut_up[1:])
+    for piece in cut_up:  # a cut falls between hunks, never inside one
+        assert all(part.count("@@ -") == 1 for part in paths.split_diff(piece["prefix"] + piece["diff"])[0].hunks)
+
+
+def test_cut_flags_a_hunk_or_a_binary_file_that_cannot_be_made_smaller():
+    binary = "diff --git a/x.bin b/x.bin\nindex 1..2 100644\nGIT binary patch\nliteral 9\n" + "zcmZ\n" * 200 + "\n"
+    diff = _file_diff("one_hunk.py", 1, 200) + binary + _file_diff("small.py", 1, 1)
+    found = pieces.cut(diff, limit_bytes=400)
+    _check(diff, found, 400)
+    assert [(piece["files"], piece["over"]) for piece in found] == [
+        (["one_hunk.py"], True), (["x.bin"], True), (["small.py"], False)]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_cut_puts_every_file_of_a_random_diff_in_exactly_one_place(seed):
+    rng = random.Random(seed)
+    names = _names(rng)
+    diff = "".join(_file_diff(name, rng.randint(1, 5), 30, rng) for name in names)
+    limit = rng.choice([300, 900, 2500, 10 ** 6])
+    found = pieces.cut(diff, limit, pairs=[["src/pkg/**", "docs/**"]] if seed % 3 == 0 else [])
+    _check(diff, found, limit)
+    assert sorted({name for piece in found for name in piece["files"]}) == names
+
+
+def test_file_map_says_what_each_file_holds_or_just_its_path():
+    heads = {
+        "src/paths.py": '"""Which changed files a rule is about."""\nimport re\n',
+        "src/two.py": '#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n\n"""\nSecond line docstring.\n"""\n',
+        "web/app.ts": "// The app shell.\nimport x from 'y'\n",
+        "web/api.ts": "/**\n * Talks to the API.\n */\n",
+        "db/0002.sql": "-- adds the reviews table\nCREATE TABLE reviews (id);\n",
+        "docs/guide.md": "# The guide\n\ntext\n",
+        "page.html": "<!-- landing page -->\n<html>\n",
+        "plain.py": "import os\n",
+        "c/x.c": "#include <stdio.h>\n",
+        "front.md": "---\ntitle: x\n---\n",
+        "web/client.tsx": "'use client'\n// A client component.\n",
+        "long.py": "# " + "word " * 100 + "\n",
+        "gone.py": None,
+    }
+    lines = pieces.file_map(list(heads), lambda name: heads[name])
+    assert lines[:7] == [
+        "src/paths.py: Which changed files a rule is about.", "src/two.py: Second line docstring.",
+        "web/app.ts: The app shell.", "web/api.ts: Talks to the API.", "db/0002.sql: adds the reviews table",
+        "docs/guide.md: The guide", "page.html: landing page"]
+    assert lines[7:11] == ["plain.py", "c/x.c", "front.md", "web/client.tsx: A client component."]
+    assert lines[11].startswith("long.py: word word") and len(lines[11]) < 140 and "\n" not in lines[11]
+    assert lines[12] == "gone.py"
 
 
 @pytest.mark.parametrize("line", [

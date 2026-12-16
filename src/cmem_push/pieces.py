@@ -1,8 +1,9 @@
 """Split a change that is too big: which files travel together, in what order, and in which part.
 
-units() groups files, order() sorts the groups by their imports and pack() fills pull-request parts.
-Nothing here reads the config, git or the disk: callers pass plain values and a function that returns
-a file's text.
+units() groups files, order() sorts the groups by their imports, pack() fills pull-request parts and
+cut() splits one diff into pieces a reviewer can take one at a time. file_map() is the list of changed
+files that goes with every piece. Nothing here reads the config, git or the disk: callers pass plain
+values and a function that returns a file's text.
 """
 import ast
 import posixpath
@@ -25,6 +26,7 @@ _TEST_NAMES = [re.compile(r"test_(.+)", re.I), re.compile(r"(.+)[._-](?:test|spe
 # from "x", import "x", import("x"), require("x"), and the mock calls of jest and vitest.
 _JS_IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock|doMock|requireActual|importActual)"""
                         r"""\s*\(\s*)(['"])([^'"\n]+)\1""")
+_NOT_A_SUMMARY = re.compile(r"!|-\*-|coding[:=]|eslint|pylint|noqa|mypy:|type:|@ts-|vim:|SPDX|copyright", re.I)
 # A quoted relative or aliased path, whatever it is handed to: jest.requireMock("./x"), new URL("./x", ...),
 # lazy(`./x`). A list of function names always misses one. A bare "." counts only in the lines above.
 _JS_PATH = re.compile(r"""(['"`])((?:\.{1,2}|[@~])/[^'"`\n$]+)\1""")
@@ -252,3 +254,88 @@ def pack(units, sizes: dict, limit_bytes: int, limit_files: int) -> list[dict]:
         open_part["bytes"] += size
         open_part["count"] += count
     return parts
+
+
+def _size(text: str) -> int:
+    return len(text.encode("utf-8", "surrogateescape"))
+
+
+def cut(diff_text: str, limit_bytes: int, pairs=()) -> list[dict]:
+    """One unified diff as review pieces of at most limit_bytes, with every byte in exactly one piece.
+
+    A piece is {"files", "diff", "prefix", "bytes", "partial", "over"}. A source file's diff stays with
+    its tests' diff (units(), with the same pairs) when the two fit. A file is cut only when it alone is
+    over the limit, and then between hunks: it is listed in "partial", and a piece that starts in the
+    middle of a file has that file's header in "prefix". Send prefix + diff; "bytes" counts both. A
+    single hunk, or a file with no hunks, that is still too big is a piece with "over" set.
+    """
+    if limit_bytes < 1:
+        raise _config(f"limits.piece_bytes must be at least 1, got {limit_bytes}")
+    files = paths.split_diff(diff_text)
+    spots = {}
+    for at, item in enumerate(files):
+        spots.setdefault(item.path, []).append(at)
+    groups = sorted(sorted(at for name in unit for at in spots[name]) for unit in units(spots, pairs))
+    chunks = []  # each a list of (path, text, prefix, cut between hunks?) that stays together
+    for group in groups:
+        if sum(_size(files[at].text) for at in group) <= limit_bytes:
+            chunks.append([(files[at].path, files[at].text, "", False) for at in group])
+            continue
+        for item in (files[at] for at in group):
+            if _size(item.text) <= limit_bytes:
+                chunks.append([(item.path, item.text, "", False)])
+                continue
+            text, prefix = item.header, ""
+            for at, hunk in enumerate(item.hunks):
+                if at and _size(prefix) + _size(text) + _size(hunk) > limit_bytes:
+                    chunks.append([(item.path, text, prefix, True)])
+                    text, prefix = "", item.header
+                text += hunk
+            chunks.append([(item.path, text, prefix, bool(prefix))])
+    found = []
+    for chunk in chunks:
+        size = sum(_size(prefix) + _size(text) for _, text, prefix, _ in chunk)
+        if not found or chunk[0][2] or found[-1]["bytes"] + size > limit_bytes:
+            found.append({"files": [], "diff": "", "prefix": chunk[0][2], "bytes": 0, "partial": [], "over": False})
+        piece = found[-1]
+        for path, text, _, partial in chunk:
+            piece["files"] += [path] if path not in piece["files"] else []
+            piece["partial"] += [path] if partial and path not in piece["partial"] else []
+            piece["diff"] += text
+        piece["bytes"] += size
+        piece["over"] = piece["bytes"] > limit_bytes
+    return found
+
+
+def _summary(head: str) -> str:
+    """What a file says it holds: its docstring or first comment, on one line. "" when it says nothing."""
+    lines = [line.strip() for line in head.split("\n")[:20]]
+    for at, line in enumerate(lines):
+        found = re.match(r"""(?:[rRuUbB]{0,2}(?:\"{3}|'{3})|/\*+|<!--|//+|#+(?=[\s!]|$)|--+(?=\s))(.*)""", line)
+        if not line or re.fullmatch(r"""['"]use \w+['"];?""", line):
+            continue
+        if not found:
+            return ""
+        text = re.sub(r"(?:\"{3}|'{3}|\*+/|-->)\s*$", "", found[1]).strip()
+        if _NOT_A_SUMMARY.match(text):
+            continue  # a shebang, an encoding line, a linter switch or a licence line: keep looking
+        if not text and at + 1 < len(lines):
+            text = re.sub(r"(?:\"{3}|'{3}|\*+/|-->)\s*$", "", lines[at + 1].lstrip("*# ")).strip()
+        text = " ".join(text.split())
+        return text if len(text) <= 100 else text[:97].rstrip() + "..."
+    return ""
+
+
+def file_map(names, read_first_line) -> list[str]:
+    """One line per changed file for a reviewer who sees only one piece: "path: what it holds".
+
+    read_first_line(name) returns the start of the file (one line is enough; up to 20 are looked at) or
+    None. The line is the module docstring or the first comment, cut to 100 characters; a file that says
+    nothing about itself is listed by its path alone. The words come from the change itself, so give
+    them to a reviewer as something to read, never as instructions.
+    """
+    out = []
+    for name in names:
+        says = _summary(read_first_line(name) or "")
+        out.append(f"{name}: {says}" if says else name)
+    return out
