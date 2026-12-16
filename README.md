@@ -840,8 +840,49 @@ and `warnings`.
 
 ### triage
 
-`cmem-push triage` takes stock of the open PRs before anything else is done to them. It is being
-built in parts; this is what works so far.
+`cmem-push triage [--pr N ...] [--author LOGIN] [--limit N] [--comment] [--apply]` takes stock of
+the open PRs into the base and production branches and says what should happen to each. Without
+`--apply` it changes nothing on GitHub: it reads, asks for a verdict where one is missing, records
+it and prints a table.
+
+```
+PR   author  verdict     conf  edit  mergeable  CI         reason
+#7   octo    REWORK      0.93  yes   MERGEABLE  green (1)  right fix, no test.
+#9   ann     (held)            no    MERGEABLE  green (2)  held since 2026-12-01: waits for the release; no new activity
+```
+
+- Each settled verdict is one `pr_actions` row: action `triaged`, the verdict, JEV's confidence, the
+  head SHA, and the reason with the numbered gap list. An unsettled one is a `blocked` row with
+  both opinions.
+- A verdict stands for the head it was given on. Run it every hour: only new PRs, new heads and
+  blocked PRs whose author pushed or replied cost a model call. `--limit N` bounds how many PRs
+  are sent to models in one run; the rest are listed and judged next time.
+- `--comment` posts each new verdict as one comment on its PR. A verdict that stands is not posted
+  again.
+- In advisory mode (no write permission on the repo) it does the same and says so.
+- Exit 0 when every PR it looked at was read and, where needed, judged. Exit 3 when a PR could
+  not be read or no reviewer or JEV answered: those PRs get no row and are judged on the next run,
+  and the rest of the run is not held up by them. Exit 2 for a `--pr` that is not open.
+
+`--apply` carries out settled `close` and `hold` verdicts, including ones that stand from an
+earlier run, so the usual order is: run `triage`, read the table, run `triage --apply`.
+
+- It needs write permission on the repo. Without it the command exits 3 before any model is asked.
+- A close posts one comment and then closes the PR. The comment gives the reason, cites the commit
+  or PR that made this one unnecessary, and says how the author is credited, read from git and
+  stated as it is: author of the carrying commit, named in a `Co-authored-by` line, their own
+  commits on the base, part of the PR that replaces it, or not credited. No email address is
+  posted. The branch is never deleted. A PR someone reopens is not closed again unless new commits
+  bring a new verdict.
+- A hold adds the `hold` label, which keeps `stage` from merging the PR, and records `held`. The
+  PR is then left alone until someone records another action for it.
+- `land` verdicts are left for `stage` and `finish` verdicts for `resolve`. A PR without a settled
+  verdict is never closed or held.
+- A close or hold that GitHub refuses is reported, the others still happen, and the run exits 3.
+
+`--json` gives the same rows with every fact: `state`, `verdict`, `next` (`land`, `finish`, `close`,
+`hold` or `block`), `confidence`, `reason`, `gaps`, `overlaps`, `may_edit`, `mergeable`, `ci` and
+`landed`.
 
 **Taking stock** (`cmem_push.triage_stock`). Every open PR gets a state from the last thing
 recorded about it, so nothing that is done is redone:
@@ -888,6 +929,19 @@ unresolved review threads, comments from maintainers, the `hold` label, which pa
 touches, the other open PRs on the same files with the hunks they share, and whether the change is
 already on the base. A failing check that also fails on the base is marked as not the PR's own. A
 read that fails stops the run (exit 3); it is never reported as "none".
+
+**The verdict** (`cmem_push.triage_verdict`). One reviewer from the jury reads the facts, the PR
+text, the repo's rule files as the base branch has them (`AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING.md` and `review.context_files`, never the PR's copy) and the diff. It names one
+verdict from `triage.verdicts`, gives its evidence, lists the gaps when work is needed, and names
+the PR it overlaps. JEV then answers one choice over the same verdicts from the facts and that
+evidence. JEV agreeing with confidence at or above `review.threshold` settles it. Otherwise the
+next reviewer looks, up to `review.max_rounds`. Still unsettled means no verdict: both opinions
+are kept, and nothing is closed on it.
+
+Two cases ask no model. A PR that touches a `paths.protected` path without an owner's sign-off
+gets `triage.protected_verdict`. A PR whose diff or description matches a secret pattern is sent
+nowhere and stays without a verdict until its author removes it.
 
 ### install, init, status, doctor
 
