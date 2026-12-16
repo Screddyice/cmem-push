@@ -704,8 +704,11 @@ reply, so a solver's work is read from the worktree it changed, not from the rep
 A conflicted PR that is otherwise ready is skipped with the reason and left for `resolve`.
 
 Contributors open PRs against the production branch. In the two-branch model `stage` retargets a
-ready PR to `base` before merging it (`stage.retarget`, default true), and `triage` reads open PRs
-into either branch. The comment on a landed PR says it is on staging and reaches users at the next
+ready PR to `base` before merging it (`stage.retarget`, default true). It judges that PR by what it
+changes against `base` and whether it conflicts there, moves it only when nothing holds it, and after
+any move reads again every gate that depends on the base. One exception: a PR that merges into
+production but conflicts with `base` is still moved and then skipped, because `resolve` works on the
+base a PR has. `triage` reads open PRs into either branch. The comment on a landed PR says it is on staging and reaches users at the next
 promotion; it never says released.
 
 Staging has to stay green. After a merge, CI runs on the new staging tip. While that tip's checks

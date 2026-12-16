@@ -21,12 +21,33 @@ def triage(slug, cfg, facts: dict) -> list[str]:
                                                   "not one that lands"]
 
 
-def changed(repo, facts: dict) -> tuple[list[str], str]:
-    """(the files the PR changes against the branch it targets, "") or ([], why they cannot be read)."""
+def _fetch(repo, facts: dict) -> str:
+    """Bring the PR's head and the branch in facts["base"] here. Returns why its head cannot be used, or ""."""
     moved = landing.fetch_head(repo, facts)
+    if not moved:
+        gitio.fetch(repo, "origin", f"+refs/heads/{facts['base']}:refs/remotes/origin/{facts['base']}")
+    return moved
+
+
+def conflict(repo, facts: dict) -> list[str]:
+    """Why the PR does not merge into the branch in facts["base"], asked of git. GitHub only answers for the
+    branch a PR targets now, so this is for one that is still to be moved there."""
+    moved = _fetch(repo, facts)
+    if moved:
+        return [moved]
+    tried = gitio.run(repo, "merge-tree", "--write-tree", f"origin/{facts['base']}", facts["sha"])
+    if tried.code == 1:
+        return [f"conflicts with {facts['base']}: left for resolve"]
+    if not tried.ok:
+        raise gitio.GitError("git not found" if tried.missing else f"git merge-tree failed: {tried.err.strip()}")
+    return []
+
+
+def changed(repo, facts: dict) -> tuple[list[str], str]:
+    """(the files the PR changes against the branch in facts["base"], "") or ([], why they cannot be read)."""
+    moved = _fetch(repo, facts)
     if moved:
         return [], moved
-    gitio.fetch(repo, "origin", f"+refs/heads/{facts['base']}:refs/remotes/origin/{facts['base']}")
     start = gitio.merge_base(repo, f"origin/{facts['base']}", facts["sha"])
     return gitio.diff_names(repo, start, facts["sha"]), ""
 
