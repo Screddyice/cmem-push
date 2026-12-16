@@ -36,7 +36,8 @@ def _translate(glob: str):
         spot = 0
         while spot < len(name):
             char = name[spot]
-            close = name.find("]", spot + 2) if char == "[" else -1
+            # a ] right after the opening [, [! or [^ is a member of the class, not its end
+            close = name.find("]", spot + 2 + (name[spot + 1:spot + 2] in ("!", "^"))) if char == "[" else -1
             if char == "*":
                 out.append("[^/]*")
             elif char == "?":
@@ -44,7 +45,7 @@ def _translate(glob: str):
             elif close > 0:
                 inside = name[spot + 1:close]
                 inside = "^/" + inside[1:] if inside[0] in "!^" else inside  # never a slash
-                out.append("[" + inside.replace("\\", "\\\\") + "]")
+                out.append("[" + inside.replace("\\", "\\\\").replace("]", "\\]") + "]")
                 spot = close
             else:
                 out.append(re.escape(char))
@@ -82,6 +83,8 @@ def matches(path: str, globs, where: str = "globs") -> bool:
 def _rules(entries, group: str) -> list[dict]:
     """Group entries as dicts. An entry is a glob, or {"glob", "why"} with "owners" for protected."""
     where, rules = f"paths.{group}", []
+    if entries is not None and not isinstance(entries, (list, tuple)):  # a bare string would be read letter by letter
+        raise _config(f"{where}: expected a list of entries, got {entries!r}")
     for entry in entries or []:
         rule = {"glob": entry} if isinstance(entry, str) else entry
         if not isinstance(rule, dict):

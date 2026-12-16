@@ -161,3 +161,20 @@ def test_protected_gate_an_author_with_no_login_owns_nothing(author):
     assert "onboarding/intro.md" in failures[0] and "An unknown author is not an owner (owners: Ada)" in failures[0]
     assert "src/cloud/sync.py" in failures[1] and "(owners: ada, bob)" in failures[1]
     assert paths.protected_gate(NAMES, rules, author=author, approved=True) == []
+
+
+@pytest.mark.parametrize("path, glob, wanted", [
+    ("a", "[!]]", True), ("]", "[!]]", False), ("a", "[^]]", True), ("]", "[]]", True), ("a", "[]]", False),
+    ("]", "[]a]", True), ("b", "[!]a]", True), ("a", "[!]a]", False),
+])
+def test_a_bracket_right_after_the_opening_is_a_member_of_the_class(path, glob, wanted):
+    """As in git and fnmatch. Closing the class one bracket early made a rule quietly match nothing."""
+    assert paths.matches(path, [glob]) is wanted
+
+
+@pytest.mark.parametrize("group", ["generated", "forbidden", "protected", "flagged"])
+@pytest.mark.parametrize("entries", ["LICENSE", {"glob": "LICENSE"}])
+def test_a_group_that_is_not_a_list_is_refused_not_read_as_nothing(group, entries):
+    with pytest.raises(CmemError, match=f"paths.{group}") as caught:
+        paths.groups(["LICENSE"], **{group: entries})
+    assert caught.value.exit_code == 2
