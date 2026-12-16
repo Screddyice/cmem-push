@@ -100,3 +100,11 @@ def test_ctrl_c_stops_what_the_command_started(tmp_path, monkeypatch):
         proc.run(f"(sleep 1; touch '{late}') & wait")
     time.sleep(1.5)
     assert not late.exists(), "a process the command started outlived Ctrl-C"
+
+
+def test_a_timeout_keeps_what_the_command_had_already_said():
+    result = proc.run(py("import sys, time; print('got this far', flush=True); "
+                         "print('and warned', file=sys.stderr, flush=True); time.sleep(5)"), timeout=0.5)
+    assert result.timed_out and result.code == 124
+    assert "got this far" in result.out
+    assert "and warned" in result.err and "timed out after 0.5s" in result.err
