@@ -19,7 +19,8 @@ One process asks one reviewer, because the jury keeps per-run state in module gl
 sets the time limit and stops the whole process group when it runs out.
 
 Exit codes: 0 the bridge worked (also when the reviewer gave no answer), 2 a bad request,
-3 the jury could not be loaded or lacks a name.
+3 the jury could not be loaded, lacks a name, or failed while listing its reviewers. Every exit
+prints its one JSON line: a fault inside chain, model_for or outages is caught, never a traceback.
 """
 import importlib.util
 import json
@@ -38,7 +39,7 @@ def main(argv):
     os.dup2(2, 1)
 
     def finish(code, answer):
-        out.write(json.dumps(answer) + "\n")
+        out.write(json.dumps(answer, default=str) + "\n")  # an odd value from the jury is shown, not a crash
         out.flush()
         if not answer.get("ok") and "error" in answer:
             sys.stderr.write("jury bridge: %s\n" % answer["error"])
@@ -66,10 +67,31 @@ def main(argv):
         return finish(3, {"ok": False, "error": "the jury module has no %s; this bridge needs %s"
                                                 % (", ".join(missing), ", ".join(REQUIRED))})
     if op == "reviewers":
-        order = [peer for peer in jury.chain(author, USE) if isinstance(peer, str)]
-        return finish(0, {"ok": True, "chain": order, "outages": dict(jury.outages()),
-                          "models": {peer: jury.model_for(peer, USE, author) for peer in order}})
+        try:
+            order = jury.chain(author, USE)
+            if not isinstance(order, (list, tuple)) or not all(isinstance(peer, str) for peer in order):
+                raise TypeError("chain did not return a list of reviewer names")
+            listed = {"ok": True, "chain": list(order), "outages": _outages(jury),
+                      "models": {peer: _model(jury, peer, author) for peer in order}}
+        except Exception as exc:  # a list that cannot be trusted is no list: the caller stops
+            return finish(3, {"ok": False, "error": "the jury failed while listing its reviewers: %s: %s"
+                                                    % (type(exc).__name__, exc)})
+        return finish(0, listed)
     return finish(0, ask(jury, author, *asked))
+
+
+def _outages(jury):
+    out = jury.outages()
+    if not isinstance(out, dict):
+        raise TypeError("outages did not return an object of reviewer names")
+    return {str(peer): until for peer, until in out.items()}
+
+
+def _model(jury, peer, author):
+    model = jury.model_for(peer, USE, author)
+    if model is not None and not isinstance(model, str):
+        raise TypeError("model_for returned %s for %s, not a model name" % (type(model).__name__, peer))
+    return model
 
 
 def load(path):
@@ -83,16 +105,18 @@ def load(path):
 
 
 def ask(jury, author, peer, instructions, content):
-    answer = {"ok": False, "peer": peer, "model": jury.model_for(peer, USE, author), "seconds": 0.0}
-    if peer in jury.outages():
-        return dict(answer, kind="outage", reason="the jury lists it as in an outage")
-    note = getattr(jury, "FAILURE", None)
-    if isinstance(note, dict):
-        note.clear()  # only a reason written by this call counts
+    answer = {"ok": False, "peer": peer, "model": None, "seconds": 0.0}
     started = time.time()
-    try:
+    try:  # a fault anywhere inside the jury costs this reviewer, not the whole run
+        answer["model"] = _model(jury, peer, author)
+        if peer in _outages(jury):  # an outage list that cannot be read asks nobody
+            return dict(answer, kind="outage", reason="the jury lists it as in an outage")
+        note = getattr(jury, "FAILURE", None)
+        if isinstance(note, dict):
+            note.clear()  # only a reason written by this call counts
+        started = time.time()
         result = jury.ask_peer(peer, instructions, content, USE, author)
-    except Exception as exc:  # a fault inside the jury costs this reviewer, not the whole run
+    except Exception as exc:
         return dict(answer, kind="no_answer", seconds=round(time.time() - started, 1),
                     reason="the jury raised %s: %s" % (type(exc).__name__, exc))
     answer["seconds"] = round(time.time() - started, 1)

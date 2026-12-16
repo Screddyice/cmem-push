@@ -7,6 +7,8 @@ State file (JSON, path in CMEM_PUSH_FAKE_JURY_STATE), every key optional:
      "peers": {"devin": {...}},                what ask_peer does for each peer, see below
      "missing": ["outages"],                   names this module does not define, as after a jury update
      "stale_failure": "usage limit",           a reason left in FAILURE before anything is asked
+     "raises": {"outages": "boom"},            chain, model_for or outages raises RuntimeError with that message
+     "outages_shape": [1],                     what outages() returns, as is, in place of "outages"
      "import_error": "No module named x"}      raise ImportError when loaded
 
 A peer entry is a review ({"verdict", "summary", "findings"}), {"fail": "<reason>"} to return None
@@ -35,18 +37,26 @@ def _log(call, **fields):
         log.write(json.dumps({"call": call, "pid": os.getpid(), **fields}) + "\n")
 
 
+def _raise(name):
+    if name in _STATE.get("raises", {}):
+        raise RuntimeError(_STATE["raises"][name])
+
+
 def chain(author, use):
     _log("chain", author=author, use=use)
-    return list(_STATE.get("chain", []))
+    _raise("chain")
+    return _STATE.get("chain", [])
 
 
 def model_for(peer, use, author):
+    _raise("model_for")
     return _STATE.get("models", {}).get(peer)
 
 
 def outages(now=None):
     _log("outages")
-    return dict(_STATE.get("outages", {}))
+    _raise("outages")
+    return _STATE["outages_shape"] if "outages_shape" in _STATE else dict(_STATE.get("outages", {}))
 
 
 def ask_peer(peer, instructions, content, use, author):

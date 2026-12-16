@@ -43,6 +43,36 @@ def test_reviewers_lists_the_chain_the_outages_and_each_model(fake_jury):
                                     "models": {"codex": None, "devin": "swe-2-flash-medium"}}
 
 
+@pytest.mark.parametrize("state, why", [
+    ({"raises": {"chain": "boom"}}, "RuntimeError: boom"),
+    ({"raises": {"outages": "boom"}}, "RuntimeError: boom"),
+    ({"raises": {"model_for": "boom"}}, "RuntimeError: boom"),
+    ({"outages_shape": 7}, "outages"),
+    ({"outages_shape": ["codex"]}, "outages"),
+    ({"chain": ["codex", 7]}, "chain"),            # a name that is not text is not dropped quietly
+    ({"chain": "codex"}, "chain"),
+    ({"chain": None}, "chain"),
+    ({"models": {"codex": ["gpt-x"]}}, "model_for"),
+])
+def test_a_jury_that_fails_while_listing_reviewers_is_exit_3_with_one_json_answer(fake_jury, state, why):
+    fake_jury.set(**{"chain": ["codex", "devin"], **state})
+    code, answer, done = bridge({"op": "reviewers", "author": "claude"})
+    assert code == 3 and answer["ok"] is False and why in answer["error"] and "Traceback" not in done.stderr
+    assert len(done.stdout.strip().splitlines()) == 1
+
+
+@pytest.mark.parametrize("state", [
+    {"raises": {"model_for": "boom"}}, {"raises": {"outages": "boom"}}, {"outages_shape": 7},
+    {"outages_shape": ["devin"]}, {"models": {"devin": {"name": "swe"}}},
+])
+def test_a_jury_fault_before_the_ask_is_no_answer_from_that_reviewer_and_nobody_is_asked(fake_jury, state):
+    fake_jury.set(peers={"devin": APPROVE}, **state)
+    code, answer, done = bridge(ASK)
+    assert code == 0 and answer["ok"] is False and answer["kind"] == "no_answer" and answer["peer"] == "devin"
+    assert answer["reason"].startswith("the jury raised ") and "Traceback" not in done.stderr
+    assert fake_jury.calls("ask_peer") == []  # an outage list that cannot be read asks nobody
+
+
 @pytest.mark.parametrize("name", ["ask_peer", "chain", "model_for", "outages"])
 def test_a_jury_without_one_of_the_four_names_is_exit_3_before_anything_is_asked(fake_jury, name):
     fake_jury.set(peers={"devin": APPROVE}, missing=[name])
