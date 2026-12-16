@@ -227,6 +227,10 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
 
     The run is commands.proof when set, with "{files}" standing for the changed test files, each quoted
     for the shell. Without it the whole test command runs.
+
+    A red run alone does not show that a changed test failed: the base may be red without them. Unless
+    known() says what fails there, the same run is made once more without the change's tests. Only a failure
+    that is not in that run counts, and when the failures cannot be told apart the proof is blocked.
     """
     settled = before(cfg, names, reason)
     if settled:
@@ -234,20 +238,52 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
     tests = kinds(names, _generated(cfg))["tests"]
     from . import baseline  # baseline imports this module
     proof = Proof("proved", tests=tests)
+    pattern = cfg.commands.failures
+
+    def named(ran) -> list:
+        return baseline.failures(ran.output, pattern) if pattern else []
+
+    def red_before(ran) -> None:  # a red base is a fact about the base, not a failed step of this change
+        ran.outcome, ran.why = "ok", "the base code fails without the changed tests too"
+
+    def without() -> Ran | None:
+        """The same run with each changed test file as the base has it, or None when it has none to run."""
+        held = gitio.git(repo, "ls-tree", "-r", "-z", "--name-only", base).split("\0")
+        if not set(kinds(held, _generated(cfg))["tests"]) - (set(tests) - set(there)):
+            return None  # no older test: a runner that finds no test to run fails too
+        with worktree(repo, base) as tree:
+            for name in set(tests) - set(there):  # deleted by the change, so not in the first run either
+                (tree / name).unlink(missing_ok=True)
+            again = _command(cfg, [name for name in there if (tree / name).is_file()])
+            if again != command and again == cfg.commands.test:
+                return None
+            if cfg.commands.get("setup"):
+                setup = run(args, "red-first:without:setup", cfg.commands.setup, tree)
+                if setup.outcome != "ok":
+                    return setup
+            return run(args, "red-first:without", again, tree, judge=red_before)
 
     def failed(ran) -> None:
-        pattern = cfg.commands.failures
-        names_now = baseline.failures(ran.output, pattern) if pattern else []
-        old = set(known()) if known and pattern else set()
+        names_now = named(ran)
+        old, plain = (set(known()), None) if known and pattern else (set(), without())
+        if plain and plain.outcome != "ok":
+            proof.status, ran.outcome = "blocked", "blocked"
+            ran.why = proof.why = f"the run on the base code without the changed tests did not finish: {plain.why}"
+            return
+        red = bool(old or (plain and plain.code))
+        old = old or set(named(plain) if plain else [])
         proof.failures = [name for name in names_now if name not in old]
         if names_now and not proof.failures:
             proof.status = "not_red"
             ran.why = proof.why = ("the changed tests add no failure on the base code: every test that fails "
                                    "there already failed before the change")
-        elif not names_now and old:
+        elif red and not (names_now and old):
             proof.status, ran.outcome = "blocked", "blocked"
-            ran.why = proof.why = ("the run on the base code failed and named no test, and the base has failing "
-                                   "tests of its own, so nothing shows the failure is new")
+            ran.why = proof.why = (
+                "the run on the base code failed and named no test, and the base has failing tests of its own, so "
+                "nothing shows the failure is new" if known and pattern else
+                "the run on the base code fails without the changed tests too, so nothing shows that a changed test "
+                "failed there. Set commands.failures to a pattern that names failing tests, or use --no-tests-reason")
         else:
             ran.outcome = "ok"
             ran.why = proof.why = "the changed tests failed on the base code, as they should"

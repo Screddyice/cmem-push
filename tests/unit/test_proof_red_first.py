@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -176,3 +177,69 @@ def test_when_no_changed_test_file_can_be_run_alone_the_whole_test_command_runs(
     made = branch({"value.txt": "2\n", "tests/helpers/data.txt": "fixture\n"}, seed={"tests/test_old.sh": "true\n"}, proof=ONE)
     found = prove(args, git_repo, made)
     assert found.ran.command == "sh run-tests.sh" and found.status == "not_red"
+
+
+PASSES = "test -s value.txt\n"  # passes on the base too
+OLD = {"tests/test_old.sh": WANTS_TWO}  # red on the base and green on the branch; the change does not touch it
+EACH = "sh -c 'bad=0; for t in \"$@\"; do sh \"$t\" || { echo \"FAILED $t\"; bad=1; }; done; exit $bad' -- {files}"
+NAMED = r"^FAILED (\S+)"
+
+
+@pytest.mark.parametrize("pattern, status, why", [
+    ("", "blocked", "fails without the changed tests too"), (NAMED, "not_red", "already failed before")])
+def test_an_untouched_test_that_is_red_on_the_base_does_not_prove_a_changed_one_that_passes_there(
+        args, git_repo, branch, pattern, status, why):
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": PASSES}, seed=OLD, failures=pattern))
+    assert (found.status, found.ok) == (status, False) and why in found.why, found.why
+    if not pattern:
+        assert "commands.failures" in found.why and "--no-tests-reason" in found.why, "it says how to go on"
+        assert args.detail["steps"][0]["outcome"] == "blocked"
+
+
+def test_a_changed_test_named_beside_an_old_failure_is_the_proof_without_a_baseline(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed=OLD, failures=NAMED)
+    found = prove(args, git_repo, made)
+    assert found.status == "proved" and found.failures == ["tests/test_value.sh"]
+
+
+def test_a_red_run_is_made_again_without_the_changed_tests(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed={"tests/test_old.sh": "true\n"})
+    assert prove(args, git_repo, made).status == "proved"
+    assert [step["name"] for step in args.detail["steps"]] == ["red-first", "red-first:without"]
+    assert args.detail["steps"][1]["outcome"] == "ok"
+
+
+def test_the_first_test_of_a_repo_is_proved_though_the_runner_fails_when_it_finds_none(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO},
+                  test="ls tests/test_*.sh && sh run-tests.sh")
+    assert prove(args, git_repo, made).status == "proved"
+    assert [step["name"] for step in args.detail["steps"]] == ["red-first"]
+
+
+def test_a_deleted_test_that_was_red_does_not_hide_the_proof(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, removed=["tests/test_old.sh"], seed=OLD)
+    assert prove(args, git_repo, made).status == "proved"
+
+
+def test_a_proof_command_needs_no_second_run_for_new_test_files(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed=OLD, proof=EACH)
+    assert prove(args, git_repo, made).status == "proved"
+    assert [step["name"] for step in args.detail["steps"]] == ["red-first"]
+
+
+@pytest.mark.parametrize("before, status", [(PASSES, "proved"), ("false\n", "blocked")])
+def test_a_changed_file_that_was_red_before_the_change_proves_nothing_on_its_own(args, git_repo, branch, before, status):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed={"tests/test_value.sh": before}, proof=EACH)
+    found = prove(args, git_repo, made)
+    assert found.status == status, found.why
+
+
+def test_a_run_without_the_changed_tests_that_cannot_finish_blocks_the_proof(args, git_repo, branch, monkeypatch):
+    real = proof.proc.run
+
+    def run(command, **more):  # only the run without the changed test hangs
+        hangs = command == "sh run-tests.sh" and not (Path(more["cwd"]) / "tests" / "test_value.sh").exists()
+        return proof.proc.Result(124, "", "", timed_out=True) if hangs else real(command, **more)
+    monkeypatch.setattr(proof.proc, "run", run)
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed=OLD))
+    assert found.status == "blocked" and "timed out" in found.why

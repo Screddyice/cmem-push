@@ -210,11 +210,11 @@ How each part works:
   | Result | Meaning |
   |---|---|
   | `proved` | The changed tests failed on the base code. |
-  | `not_red` | They passed there, so they do not show that the change does anything. The gate fails. |
+  | `not_red` | They passed there, or added no failure the base does not have, so they do not show that the change does anything. The gate fails. |
   | `no_tests` | Production code changed and no test did. The gate fails. |
   | `waived` | You gave `--no-tests-reason "<why>"`. The reason goes into the pull request. |
   | `not_needed` | No production code changed: only tests, documents, images, lockfiles or built output. |
-  | `blocked` | The run could not finish, or no test command is set. Exit code 3. |
+  | `blocked` | The run could not finish, no test command is set, or the base is red without the changed tests and nothing tells the failures apart. Exit code 3. |
 
   A test file is a file in a `test`, `tests`, `__tests__`, `spec`, `e2e` or `testdata` folder, or one
   named like a test (`test_x.py`, `x_test.go`, `x.test.ts`, `x.spec.ts`, `x_spec.rb`, `XTest.java`,
@@ -228,6 +228,13 @@ How each part works:
   reason that proves nothing; when no file is left, the whole test command runs instead. With
   `commands.failures` set and a baseline, a failure counts only when the base does not already have
   it.
+
+  A red run does not show by itself that a changed test failed, because the base may be red without
+  them. So with no baseline, a red run is made once more with the test files as the base has them
+  (step `red-first:without`; with `commands.proof`, only those files). It is skipped when the base has
+  no such test to run. If that run passes, the changed tests are the proof. If it fails too,
+  `commands.failures` has to name a failure that is new. Without names the proof is `blocked`: set
+  `commands.failures`, or give `--no-tests-reason`.
 - Opening the pull request, in `cmem_push/opening.py`. The title is the oldest commit's subject and
   the reason is its message body, unless you give them. With no `--title` and no commit message to
   take one from, the run stops with a usage error (exit 2). The description has four parts: what
@@ -1163,8 +1170,9 @@ edit the branch, the checks on the head, size without generated files and lockfi
 unresolved review threads, comments from maintainers, the `hold` label, which path groups the diff
 touches, the other open PRs on the same files with the hunks they share, and whether the change is
 already on the base. A failing check that also fails on the base is marked as not the PR's own, and
-the CI summary still names it while other checks run. A read that fails stops the run (exit 3);
-it is never reported as "none".
+the CI summary still names it while other checks run. A read that fails is never reported as "none":
+that PR is listed as not read, nothing is recorded for it, the other PRs are still judged, and the run
+exits 3. Only when the list of open PRs itself cannot be read does the run stop there (exit 3).
 
 **The verdict** (`cmem_push.triage_verdict`). One reviewer from the jury reads the facts, the PR
 text, the repo's rule files as the base branch has them (`AGENTS.md`, `CLAUDE.md`,
