@@ -162,3 +162,33 @@ def test_open_gaps_the_model_changed_nothing_for_get_no_finished_comment_and_the
     assert (last["action"], last["sha"]) == ("blocked", head) and "nothing to change for 1 open gap" in last["note"]
     code, data, err = run_cli("resolve", "--json", "--all", cwd=world.repo.path)
     assert data and json.loads(data)["prs"][0]["state"] == "skipped", "that head is not tried again"
+
+
+def test_all_pushes_a_pr_from_a_renamed_fork_to_that_fork(run_cli, world, sandbox, tmp_path):
+    fork = tmp_path / "gadget.git"  # the contributor's fork was renamed from widget to gadget
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(fork)], check=True)
+    with open(sandbox / ".gitconfig", "a") as fh:  # any other address on GitHub is a folder that is not there
+        fh.write(f'[url "{fork}"]\n\tinsteadOf = https://github.com/octo/gadget.git\n'
+                 f'[url "{tmp_path}/not-there/"]\n\tinsteadOf = https://github.com/\n')
+    pr = conflict(world, isCrossRepository=True, maintainerCanModify=True, headRepositoryOwner={"login": "octo"},
+                  headRepository={"name": "gadget"})
+    world.repo.git("push", "-q", str(fork), "pr-7:pr-7")
+    unasked = {key: value for key, value in pr.items() if key != "headRepository"}  # gh gives only what is asked for
+    world.gh.rule(r"^pr list --repo acme/widget --state open --base main (?!.*headRepository(?!Owner))", [unasked],
+                  first=True)
+    code, data, err = resolve(run_cli, world, "--all")
+    assert code == 0 and data["prs"][0]["state"] == "finished", err
+    there = subprocess.run(["git", "rev-parse", "pr-7"], cwd=fork, capture_output=True, text=True).stdout.strip()
+    assert there == data["prs"][0]["new_head"] and remote(world, "origin/pr-7") == pr["headRefOid"]
+
+
+def test_all_still_stops_loudly_on_a_fork_it_cannot_push_to(run_cli, world, sandbox, tmp_path):
+    with open(sandbox / ".gitconfig", "a") as fh:
+        fh.write(f'[url "{tmp_path}/not-there/"]\n\tinsteadOf = https://github.com/\n')
+    pr = conflict(world, isCrossRepository=True, maintainerCanModify=True, headRepositoryOwner={"login": "octo"},
+                  headRepository={"name": "gadget"})
+    code, data, err = resolve(run_cli, world, "--all")
+    row = data["prs"][0]
+    assert code == 3 and row["state"] == "error" and "push" in row["reason"] and "not-there/octo/gadget" in row["reason"], err
+    assert world.gh.calls(r"^pr comment") == [] and records.last_pr_action(SLUG, 7) is None
+    assert remote(world, "origin/pr-7") == pr["headRefOid"]

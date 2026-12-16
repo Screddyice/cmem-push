@@ -106,7 +106,7 @@ def run(args) -> int:
             if prs[0].get("state") != "OPEN":
                 raise CmemError(f"PR #{args.pr} is not open", exit_code=2)
         else:
-            prs = triage_facts.open_prs(slug, [cfg["base"], cfg["production"]])
+            prs = triage_facts.open_prs(slug, [cfg["base"], cfg["production"]], FIELDS)  # a fork's name: where to push
     models, kept, rows, down, changed = jury.Run(), {}, [], "", []
 
     def rules(base_ref):

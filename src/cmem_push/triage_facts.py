@@ -32,11 +32,11 @@ def _repo(slug) -> str:
 checked_slug = _repo  # for the other triage modules
 
 
-def open_prs(slug, branches) -> list[dict]:
-    """Open PRs into any of the branches, each once, by number."""
+def open_prs(slug, branches, fields=FIELDS) -> list[dict]:
+    """Open PRs into any of the branches, each once, by number, with the fields asked for."""
     found = {}
     for branch in dict.fromkeys(branches):
-        for pr in gh.pr_list(slug, base=branch, fields=FIELDS):
+        for pr in gh.pr_list(slug, base=branch, fields=fields):
             found[int(pr["number"])] = pr
     return [found[number] for number in sorted(found)]
 

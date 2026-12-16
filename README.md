@@ -1074,7 +1074,8 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
 it the command exits 3 before any model is asked.
 
 - New commits go on top of the author's, on the PR's own branch (in this repo, or in the fork when
-  maintainers may edit it). It is a plain push: never a force-push, never a rebase, never the base
+  maintainers may edit it; the fork is found under its own name, so a renamed fork works with
+  `--all` too, and a fork that cannot be pushed to stops the run with exit 3). It is a plain push: never a force-push, never a rebase, never the base
   or production branch. The PR gets one comment of one to three bullets saying what was changed
   and why, and a `finished` record. The new head needs CI and a new review like any other commit.
 - If the author pushed meanwhile, their commits are merged in and the gates and commands run
