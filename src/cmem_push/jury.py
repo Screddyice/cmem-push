@@ -1,8 +1,8 @@
 """Reviewers through the LLM Jury module, which is never imported here.
 
 The jury needs its own interpreter, so every call runs jury_bridge.py under config.jury_python()
-and talks JSON over stdin and stdout. One process asks one reviewer and is stopped after
-ASK_SECONDS.
+and talks JSON over stdin and stdout. One process asks one reviewer with a limit of ASK_SECONDS
+and is stopped a little after it.
 
     run = jury.Run()                                 one per command run; it remembers who is out
     order = jury.reviewers(author, run)              who can review this author's work, in order
@@ -32,6 +32,9 @@ from .secrets import has_secret
 
 ASK_SECONDS = 200        # one reviewer, one answer
 LIST_SECONDS = 30        # listing the reviewers asks no model
+GRACE_SECONDS = 15       # extra time for the bridge, so the limit inside it fires first and says why
+JURY_LIMIT_NOTE = ("the jury's own time limit for each reviewer applied, which is shorter than cmem-push's: "
+                   "the jury has no run(timeout=...) the bridge could lift")
 AVAILABILITY_HOURS = 24  # how long the router itself trusts a mark for auth, credits and quota
 BRIDGE = Path(__file__).with_name("jury_bridge.py")
 SKIPPED, TIMED_OUT, FAILED = "skipped", "timed_out", "failed"
@@ -145,7 +148,7 @@ def ask(peer: str, instructions: str, content: str, author: str, run: Run,
         raise JuryError(f"the text for reviewer {peer} matches a secret pattern; nothing was sent")
     if peer in run.skipped:
         return Failure(peer, None, SKIPPED, run.skipped[peer], 0.0)
-    result = _ask(peer, instructions, content, author, timeout)
+    result = _ask(peer, instructions, content, author, timeout, run)
     if isinstance(result, Failure) and result.kind == SKIPPED:
         run.skip(peer, result.reason)
     elif isinstance(result, Failure) and result.kind == TIMED_OUT:
@@ -153,12 +156,14 @@ def ask(peer: str, instructions: str, content: str, author: str, run: Run,
     return result
 
 
-def _ask(peer: str, instructions: str, content: str, author: str, timeout: float) -> Answer | Failure:
+def _ask(peer: str, instructions: str, content: str, author: str, timeout: float, run: Run) -> Answer | Failure:
     started = time.monotonic()
     said = _bridge({"op": "ask", "peer": peer, "author": author, "instructions": instructions,
-                    "content": content}, timeout)
+                    "content": content, "limit": timeout}, timeout + min(GRACE_SECONDS, timeout / 10))
     if said is None:
         return Failure(peer, None, TIMED_OUT, f"no answer in {timeout}s", round(time.monotonic() - started, 1))
+    if said.get("time_limit") == "jury" and JURY_LIMIT_NOTE not in run.notes:
+        run.notes.append(JURY_LIMIT_NOTE)
     try:
         model, seconds = said["model"], float(said["seconds"])
         if said["ok"] is True:

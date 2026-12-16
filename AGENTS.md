@@ -179,7 +179,14 @@ Jury bridge rules. `jury_bridge.py` uses only four names from the jury module: `
 `model_for` and `outages`. It checks they exist when it starts and exits 3 if one is missing, so a
 jury update can never turn into a silent wrong answer. It asks one reviewer per process (the jury
 keeps per-run state in module globals), with a 200 second limit, and skips a reviewer the jury
-lists as in an outage. The reviewer descriptions JEV chooses between come from `review.reviewers`
+lists as in an outage. jury.py sends that limit in the ask and stops the process a little after it.
+When the jury has a module-level `run` with a `timeout` keyword (another optional name), the bridge
+wraps it for that process: a call with a timeout of 60 seconds or more (a model call; git helpers
+use less) gets the caller's limit when it is longer, and nothing else changes, so a limit is never
+lowered. The answer's `time_limit` says `caller` when that `run` was wrapped (also with a caller's
+limit shorter than the jury's, which the caller enforces by stopping the process) and `jury` when
+there was nothing to wrap; then the jury's own shorter limits applied and the run's notes say so once. Codex and Claude run through the jury's own delegator classes,
+so their limits are not changed. A missing `limit` means the jury's limits; a bad one is exit 2. The reviewer descriptions JEV chooses between come from `review.reviewers`
 in the config (defaults ship in the code), not from text inside the jury. The jury accepts an
 approval only with an empty findings list, so the review instructions must say: any finding, even
 a minor one, means `changes_requested`. The bridge may also read one optional fifth name, the
