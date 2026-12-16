@@ -5,7 +5,9 @@ import type { Check, Checks, CheckState, Conclusion, Decision, Pull, Question, S
   Verdict } from "../../src/cmem_push/decide/facts.mts";
 import { checkReasons, landReasons } from "../../src/cmem_push/decide/decide.mts";
 import { Listed } from "../../src/cmem_push/decide/triage.mts";
-import type { Jev, Outcome, Settled } from "../../src/cmem_push/decide/triage.mts";
+import type { Answer, Jev, Outcome, Settled } from "../../src/cmem_push/decide/triage.mts";
+import { Harmless, Issue } from "../../src/cmem_push/decide/release.mts";
+import type { Finding, Known, Release } from "../../src/cmem_push/decide/release.mts";
 
 declare const status: Status;
 declare const pull: Pull;
@@ -72,11 +74,38 @@ export const unexplained: Outcome = { do: "block", reasons: [] };
 // @ts-expect-error the next reviewer is asked although there is a verdict
 export const asksAgain: Outcome = { do: "ask", verdict: { ...about, next: "land" } };
 
+declare const finding: Extract<Finding, { state: "confirmed" }>;
+declare const unproven: Extract<Finding, { state: "unproven" }>;
+declare const harm: Harmless;
+declare const issue: Issue;
+declare const answered: Answer;
+// @ts-expect-error a finding let through without an issue
+export const unfiled: Known = { finding, harm };
+// @ts-expect-error the same, with the issue known to be missing
+export const notFiled: Known = { finding, harm, issue: finding.issue };
+// @ts-expect-error a finding let through without what JEV said of its harm
+export const unasked: Known = { finding, issue };
+// @ts-expect-error a finding no test confirmed
+export const unshown: Known = { finding: unproven, harm, issue };
+// @ts-expect-error using the answer about the harm without looking whether it was "none"
+export const rushed: Known = { finding, harm: Harmless.check(answered, 0.8), issue };
+// @ts-expect-error making "harmless" without the check
+export const declared = new Harmless(0.9);
+// @ts-expect-error an object that only looks like it
+export const posing: Harmless = { confidence: 0.9 };
+// @ts-expect-error a plain number in place of a checked issue number
+export const numbered: Known = { finding, harm, issue: 0 };
+// @ts-expect-error held, and no reason
+export const heldSilently: Release = { do: "hold", reasons: [] };
+// @ts-expect-error released, with a finding that has no issue yet
+export const early: Release = { do: "release", known: [finding] };
+
 export function kind(question: Question): string {
   switch (question.ask) {
     case "land": return "a pull request";
     case "checks": return "a commit";
     case "triage": return "an opinion";
+    case "release": return "a release";
     // @ts-expect-error a kind of question without an answer ("status" here)
     default: return question satisfies never;
   }

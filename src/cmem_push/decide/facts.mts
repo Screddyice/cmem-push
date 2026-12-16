@@ -1,6 +1,7 @@
 /** What a decision is made from, and what it can be. Each rule that can be a type is one here, so code
  *  that breaks it does not compile; tests/types/wrong.mts holds one wrong line for each. */
 
+import type { Finding } from "./release.mts";
 import type { Triage } from "./triage.mts";
 
 export type NonEmpty<T> = readonly [T, ...T[]];
@@ -88,4 +89,5 @@ export type Question =
   | { readonly ask: "land"; readonly pull: Pull; readonly onto: string }
   | { readonly ask: "checks"; readonly commit: Commit }
   | { readonly ask: "status"; readonly context: string; readonly commit: Omit<Commit, "runs"> }
-  | { readonly ask: "triage"; readonly triage: Triage };
+  | { readonly ask: "triage"; readonly triage: Triage }
+  | { readonly ask: "release"; readonly findings: readonly Finding[]; readonly threshold: number };

@@ -95,7 +95,8 @@ src/cmem_push/
                     over stdin and stdout; it never imports the jury in-process
   decide/           the decision in TypeScript: facts.mts (the types that carry the rules), parse.mts (JSON
                     to typed facts; a wrong shape is an error), decide.mts (every reason), triage.mts (what
-                    a reviewer's opinion and JEV's answer come to), main.mts
+                    a reviewer's opinion and JEV's answer come to), release.mts (which confirmed findings hold
+                    a release), main.mts
   decision.py       sends the facts of a whole run to decide/ as one JSON object on stdin, in one Node
                     process, and checks the answer. No Node, an old one, a crash, a timeout or an odd
                     answer is exit 3, never "no reasons". conversation() keeps one process open for the
@@ -134,6 +135,8 @@ What the checks, the statuses and GitHub's own facts say about a commit or pull 
 reads those facts and who set each status (`staging.Trust`). The version 2 rules (`rules.py`), the order of
 a stack, incidents and preflight are still Python. All open pull requests go to one Node process.
 `decide/triage.mts` decides whether a triage opinion settles the verdict (step 4 of `triage`).
+`decide/release.mts` decides which confirmed findings hold a release: one that a test confirmed, that JEV was
+sure does none of four harms, and that has an issue, may go out. No command asks it yet.
 
 `stage` trusts a `cmem-push/review` status only when the account that created it has admin
 permission on the repo or is listed in `review.trusted_reviewers`. Anyone with write access can
