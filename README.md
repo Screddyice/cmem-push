@@ -19,7 +19,9 @@ measurements of whether the review and each gate earn their time.
 
 The order is: take stock of open PRs (`triage`), finish the ones that need work on the
 contributor's own branch (`resolve`), `review`, land on `staging` (`stage`), check staging against
-production (`preflight`), then `promote`. Releases stay with Claude Mem's own release skill.
+production (`preflight`), then `promote`. A repo that has not set up `triage` skips the first step,
+and your own new change starts with `pr` and goes straight to `review`. Releases stay with Claude
+Mem's own release skill.
 
 Nothing about Claude Mem is hardcoded. Its settings are a recipe (`recipes/claude-mem/`), and the
 same commands work in any repo. Without write access to a repo the commands run in advisory mode:

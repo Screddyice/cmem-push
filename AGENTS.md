@@ -9,9 +9,11 @@ promote. Each command is a `cmem-push <name>` subcommand and a user-wide skill o
 (`/cmem-pr`, `/cmem-review`, ...), so a person can type it or an agent can run it.
 
 It is built for Claude Mem (`thedotmack/claude-mem`) and kept generic. The first half of this file
-is the generic pipeline. "Version 2: built for Claude Mem" below adds what that repo needs
-(`triage`, `resolve`, repo rules, the database rehearsal) and the commands that measure the
-pipeline (`eval`, `bench`, `policy`).
+is the base of each command. "Version 2: built for Claude Mem" below adds `triage`, `resolve`, repo
+rules, the database rehearsal and the commands that measure the pipeline (`eval`, `bench`,
+`policy`). Claude Mem is why version 2 exists, not where it stops: a section named "`<command>` in
+version 2" is part of that command's contract in every repo. Only the values in
+`recipes/claude-mem/` belong to Claude Mem.
 
 This file is the shared contract. If the code and this file disagree, fix one of them in the same PR.
 
@@ -148,7 +150,8 @@ approval only with an empty findings list, so the review instructions must say: 
 a minor one, means `changes_requested`.
 
 Repo rules, threads already on the PR, past lessons, the reviewer order and the records each round
-writes are in "`review` in version 2" below.
+writes are in "`review` in version 2" below. They are part of `review` in every repo, not only in
+Claude Mem.
 
 JEV question shapes: `{"type": "choice", "criteria": {label: description}, "instructions": ...}`
 answers `{choice, confidence, probabilities}`; `{"type": "noul", "criteria": {"true": ..., "false": ...},
@@ -251,8 +254,8 @@ What the design takes from them:
 - One verdict per PR, from the repo's own list. A PR that is partly right is finished, not rejected.
   No PR is closed for being old.
 - A contributor's branch is never rebased or force-pushed. Bringing it up to date is a merge commit.
-- The contributor is the author of what lands: squash merge, no admin bypass, and the author on
-  the base branch is checked after every merge.
+- The contributor is the author of what lands: no admin bypass, and authorship on the base branch is
+  checked after every merge. Claude Mem squash-merges, so there it is the squash commit's author.
 - Generated files and the changelog never land from a PR.
 - A test that also fails on the base branch is not the PR's failure.
 - The pipeline decides and reports. It does not hand the owner a question.
@@ -458,12 +461,18 @@ every model failed: exit 3.
 
 `stage` also:
 
-- lands only PRs whose last triage verdict has `next: land`, when the repo sets `triage.verdicts`;
+- lands only PRs whose last triage verdict has `next: land`, when the repo sets `triage.verdicts`.
+  When that key is empty, the default, `stage` asks for no triage verdict: a trusted
+  `cmem-push/review` status and green checks are enough;
 - merges one PR at a time with `merge.method`, never with an admin bypass, and only when every
   check on the exact head is green. If the base moved since those checks ran, it does a trial
   merge and reruns the typecheck and the PR's own tests first;
-- reads the base after each merge and compares the new commit's author with the PR's author. A
-  mismatch stops the run (exit 1) and is recorded as an `incident`;
+- reads the base after each merge and checks that the contributor kept the credit. What it compares
+  depends on `merge.method`: for `squash`, the new commit's author is the PR's author; for `merge`,
+  the merge commit's second parent is the head that was checked, so the contributor's own commits
+  landed unchanged (the merge commit itself belongs to whoever merged, and is not compared); for
+  `rebase`, each new commit has the same author as the PR commit it came from. A mismatch stops the
+  run (exit 1) and is recorded as an `incident`;
 - refuses a PR that touches `paths.forbidden`, or `paths.protected` without an owner or approval;
 - lists check runs that are waiting for a maintainer's approval and never approves one itself;
 - runs `gate.after_stage` (the repo's own end-of-run checks) after the last merge and fails the
@@ -719,4 +728,7 @@ skills/             cmem-triage, cmem-resolve, cmem-eval, cmem-bench
 ```
 
 `/cmem-push` runs the path in this order and stops at the first gate that fails: triage, resolve,
-review, stage, preflight, promote.
+review, stage, preflight, promote. The first two are for PRs that are already open. `triage` runs
+when the repo sets `triage.verdicts`, and `resolve` runs only for a PR that cannot land as it is.
+Your own new change starts with `pr` and goes straight to `review`. Each command also runs on its
+own, and checks for itself what it needs.
