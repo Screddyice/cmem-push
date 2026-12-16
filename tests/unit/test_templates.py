@@ -159,3 +159,24 @@ def test_the_ledger_is_kept_between_runs_in_the_actions_cache(folder, name):
     assert "if: always() && steps.ledger.outcome == 'success'" in kept, "a failed restore saves no empty ledger"
     assert f"path: {HOME}" in kept and f"key: {LEDGER_KEY}" in kept
     assert f"CMEM_PUSH_HOME: {HOME}" in _step(text, command), "the folder saved is the one the command wrote"
+
+
+LEDGER_GROUP = "cmem-push-ledger"
+
+
+def _concurrency(text) -> str:
+    """The top-level concurrency block, without its comments."""
+    block = text.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+    return "\n".join(line.split("#", 1)[0].rstrip() for line in block.splitlines())
+
+
+@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
+def test_the_two_scheduled_workflows_never_run_at_once_so_neither_loses_the_others_ledger(folder):
+    """Each run restores the newest ledger and saves its own copy last. Two runs at once would both
+    restore the same ledger and the one that saved last would drop the other's rows, an open incident or
+    an unfinished deploy among them. One shared group makes the second wait; it is never cancelled."""
+    blocks = {name: _concurrency((folder / name).read_text(encoding="utf-8")) for name in SCHEDULED}
+    for name, block in blocks.items():
+        assert f"  group: {LEDGER_GROUP}" in block.splitlines(), f"{name} must share the ledger's group"
+        assert "  cancel-in-progress: false" in block.splitlines(), f"{name} must wait, never cancel"
+    assert len(set(blocks.values())) == 1, blocks
