@@ -190,8 +190,15 @@ def test_probability_is_a_number_from_zero_to_one_or_nothing():
 
 @pytest.mark.parametrize("text", [None, 7, ["x"]])
 def test_a_reply_part_whose_text_is_not_text_is_blocked_not_a_crash(text):
+    hello = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}})
     reply = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": text}]}})
     with pytest.raises(jev.JevError, match="not JSON"):
+        jev._result(proc.Result(0, f"{hello}\n{reply}", ""))
+
+
+def test_an_answer_to_a_call_that_was_never_sent_is_not_used():
+    reply = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"structuredContent": {"answers": {"safe": {"noul": 1}}}}})
+    with pytest.raises(jev.JevError, match="gave no answer"):
         jev._result(proc.Result(0, reply, ""))
 
 

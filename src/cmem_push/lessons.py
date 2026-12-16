@@ -95,10 +95,10 @@ def _ask(variable: str, tool: str, arguments: dict, timeout) -> str:
         raise _Down(f"could not start {command[0]}")
     if done.timed_out:
         raise _Down(f"timed out after {timeout}s")
-    if "error" in (mcp.answer(done.out, 1) or {}):
+    hello, reply = mcp.answer(done.out, 1) or {}, mcp.answer(done.out, 2)
+    if "error" in hello:
         raise _Down("refused the handshake")
-    reply = mcp.answer(done.out, 2)
-    if reply is None:
+    if reply is None or "result" not in hello:  # with no handshake the call was never sent
         raise _Down(f"gave no answer (exit {done.code})")
     result = reply.get("result")
     if "error" in reply or not isinstance(result, dict):

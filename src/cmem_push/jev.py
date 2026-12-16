@@ -122,7 +122,7 @@ def _result(done: proc.Result) -> dict:
     hello, reply = mcp.answer(done.out, 1), mcp.answer(done.out, 2)
     if hello is not None and "error" in hello:
         raise JevError(f"JEV refused the handshake: {_short(hello['error'])}")  # whatever follows is not trusted
-    if reply is None:
+    if reply is None or "result" not in (hello or {}):  # with no handshake the call was never sent
         raise JevError(f"JEV gave no answer (exit {done.code}): {_short(done.err) or 'nothing on stderr'}")
     if "error" in reply or not isinstance(reply.get("result"), dict):
         raise JevError(f"JEV refused the call: {_short(reply.get('error') or 'no result')}")

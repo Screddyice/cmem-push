@@ -1,5 +1,6 @@
 """lessons.py: past lessons for the reviewer, from the owner's lesson corpus and claude-mem."""
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -90,6 +91,14 @@ def test_a_source_that_refuses_the_handshake_is_down_and_is_not_asked(sources):
     found = lessons.find("Title", ["a.py"])
     assert [item["id"] for item in found.items] == ["claude-mem:9"] and found.down == ["corpus: refused the handshake"]
     assert [call["source"] for call in sources.calls()] == ["mem"]
+
+
+def test_an_answer_to_a_call_that_was_never_sent_is_not_used(sandbox, monkeypatch):
+    """The call goes out after the handshake, so with no handshake the line answers something else."""
+    line = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "[7] canned"}]}})
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_CORPUS", shlex.join(["echo", line]))
+    found = lessons.find("Title", ["a.py"])
+    assert found.items == [] and found.down[0] == "corpus: gave no answer (exit 0)"
 
 
 @pytest.mark.parametrize("result", [
