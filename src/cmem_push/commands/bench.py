@@ -124,7 +124,9 @@ def _review_lines(review: dict) -> list[str]:
     missing = cost["runs_without_jev_cost"]
     lines.append(f"  cost: JEV ${cost['jev_cost']:.4f} in {_count(cost['jev_calls'], 'call')}"
                  + (f" ({_count(missing, 'review run')} recorded no JEV cost)" if missing else "")
-                 + f"; reviewers ${cost['reviewer_cost']:.4f}")
+                 + (f", ${cost['jev_cost_from_rows']:.4f} of it counted from review rows no run recorded a cost for"
+                    if cost["jev_cost_from_rows"] else "")
+                 + "; reviewers not measured (their CLIs report no cost)")
     return lines
 
 

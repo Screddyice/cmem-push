@@ -836,7 +836,8 @@ reports how often the verdict's `next` matches what happened.
 - per step (`detail_json.steps`): how often it ran, how often it failed something, seconds per
   failure caught;
 - review: rounds per PR, how often a later round found a new blocking finding or changed the
-  decision, reviewer timeouts, JEV cost, findings later fixed versus dismissed;
+  decision, reviewer timeouts, JEV cost (each dollar once; reviewer CLI cost is reported as not
+  measured, since the CLIs report none), findings later fixed versus dismissed;
 - flow: PR opened to staged, staged to promoted, and the share of scheduled runs with nothing to do;
 - escapes: merged PRs later reverted, or followed within `bench.escape_days` (7) by a fix that
   touches the same files. This is a heuristic and is labelled as one.
@@ -889,7 +890,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
 `args.detail` and the run row points at them.
 
 - `reviews`: run_id, repo, pr, sha, round, reviewer, model, routed_by, seconds, verdict, blocking,
-  minor, score, cost, error, created_at.
+  minor, score, cost (the round's share of the run's JEV spend, not a reviewer's), error, created_at.
 - `findings`: review_id, severity (`blocking`, `minor`), text, outcome (`open`, `fixed`,
   `dismissed`), note.
 - `pr_actions`: run_id, repo, pr, sha, action (`triaged`, `landed`, `closed`, `blocked`, `held`,

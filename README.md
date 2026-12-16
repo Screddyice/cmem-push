@@ -1424,8 +1424,15 @@ review (pass mark 0.80)
   up to 10,000 bytes: 0 of 11 asks timed out (9 review runs)
   up to 35,000 bytes: 7 of 12 asks timed out (6 review runs)
   findings: 14 fixed, 3 dismissed, 2 open
-  cost: JEV $0.0310 in 44 calls; reviewers $0.0000
+  cost: JEV $0.0310 in 44 calls; reviewers not measured (their CLIs report no cost)
 ```
+
+- Cost counts each dollar once. The JEV figure is what the review runs recorded. A `reviews` row's
+  `cost` is that round's share of the same JEV spend, so it is not added again. It is counted from
+  the row only when no run that recorded a cost holds that row, which is what a killed run leaves
+  behind; the line then says how much came from rows (`jev_cost_from_rows`). The reviewer CLIs
+  report no cost, so the JSON gives `reviewer_cost: null` and `reviewer_cost_measured: false`
+  instead of a dollar figure.
 
 - A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
   finding, and its last round scored at or over `review.threshold`. "Heads to pass" counts the commits
