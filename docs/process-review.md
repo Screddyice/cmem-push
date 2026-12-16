@@ -1,19 +1,32 @@
 # Process review: what the pipeline catches, what it misses, what it costs
 
 Written 2026-12-16, after every command was merged into `staging` and the tool was run on its own
-repo. It covers the path a change takes: `pr`, `review`, `stage`, `preflight`, `promote`. Each
-claim below was checked against the code or measured; where something was not measured, it says so.
+repo. It covers the path a change takes: `pr`, `review`, `stage`, `preflight`, `promote`.
+
+Where the numbers come from: the real-history cases and all 84 answers are in
+[`evals/real-history`](../evals/real-history), and `tests/unit/test_real_history.py` recomputes
+every real-history number quoted here. The known-answer cases are in `evals/review/cases`; their
+results were taken on one machine and are not stored in the repo. Statements about what the code
+does were checked by reading it. Where something was not measured, this says so.
 
 ## How review was measured
 
-Three sets of cases, all scored the same way: does a blocking finding name the defect, and does a
-clean change get blocked.
+Three sets of cases, all scored the same way. On a case with a known defect: does a blocking
+finding name that defect? On a clean case: does the reviewer raise a blocking finding at all? JEV
+judges whether a finding names the defect.
 
 | Set | Cases | What it showed |
 |---|---|---|
 | Known answers (written for the test) | 24: 16 defects, 14 of them blocking, and 8 clean | Cursor and Devin each named 14 of 14 blocking defects. A blocking finding on a clean change: Cursor 6 of 8, Devin 4 of 8. With every blocking finding checked by running code, 0 of 14 defects passed and 0 of 8 clean changes were blocked |
-| The product's own `eval review` | The 24 bundled cases | Devin: caught 16 of 16, false alarms 2 of 7, median 11.7 s. Cursor: 16 of 16, 5 of 7, 30.3 s |
-| Real history | 42 changes merged into Claude Mem: 10 with a blocking defect found later, 10 minor, 22 clean | A blocking finding named the real defect: Cursor 5 of 10, Devin 4 of 10, either 6 of 10. A blocking finding on a clean change: Cursor 15 of 21, Devin 8 of 19 |
+| The product's own `eval review` | The same 24 cases | Devin: caught 16 of 16, false alarms 2 of 7, median 11.7 s. Cursor: 16 of 16, 5 of 7, 30.3 s |
+| Real history | 42 changes merged into Claude Mem: 10 with a blocking defect that a later commit fixed, 10 with a minor one, 22 clean | A blocking finding named the real defect: Cursor 5 of 10, Devin 4 of 10, either 6 of 10. Any finding named it, blocking or minor: Cursor 9 of 10, Devin 7 of 10. A blocking finding on a clean change: Cursor 15 of 21, Devin 8 of 19 |
+
+In the real-history set each of the 42 cases was put to both reviewers, 84 asks. 80 were answered:
+Cursor 41, Devin 39. That is why the clean counts are out of 21 and 19, not 22, and why times and
+scores below are out of 41, 39 or 80.
+
+The first two rows are two runs over the same 24 cases. The first counts the 14 blocking defects.
+The product's `eval` counts all 16 defects, the two minor ones included.
 
 The first two sets flatter the reviewers. Invented defects are easier to spot than real ones. The
 real-history numbers are the ones to plan with, and ten defects is a small sample: the 95% range
@@ -21,12 +34,14 @@ for Cursor's 5 of 10 is 24% to 76%.
 
 ## What can slip through
 
-1. **A real defect the reviewer does not name.** On real history a single review named about half
-   of the blocking defects. Devin raised no blocking finding at all on 3 of 10. Cursor raised one on
-   all 10, but on 5 it was about something else. A finding about something else goes to the proof,
-   and when it is disproven the change passes. A clean review is not evidence that a change is safe. The
-   red-first test in `pr`, CI, the staging smoke and `preflight` are separate checks and stay
-   necessary.
+1. **A real defect the reviewer does not call blocking.** On real history a single review named
+   about half of the blocking defects in a blocking finding. More often it saw the defect and
+   filed it as minor: some finding named it in 9 of 10 cases for Cursor and 7 of 10 for Devin, and
+   a minor finding does not block. Devin raised no blocking finding at all on 3 of 10. Cursor
+   raised one on all 10, but on 5 it was about something else. A finding about something else goes
+   to the proof, and when it is disproven the change passes. A clean review is not evidence that a
+   change is safe. The red-first test in `pr`, CI, the staging smoke and `preflight` are separate
+   checks and stay necessary.
 2. **The proof can be waved through by the author's model.** A blocking finding blocks only when a
    model writes a test that fails. If that model writes no test, the finding is marked disputed and
    stops blocking. By default the model is from the author's family (`resolve.host` is `claude`); it
@@ -111,8 +126,10 @@ for Cursor's 5 of 10 is 24% to 76%.
    confirmed blocking finding" as the real gate.
 2. **Who writes the proof.** Recommended: never the author's model family, and a finding whose
    proof model writes no test stays blocking instead of disputed.
-3. **One reviewer or two.** Two reviewers named 6 of 10 real defects against 4 or 5 for one, at
-   twice the reviews and twice the false alarms to disprove.
+3. **One reviewer or two, and what to do with minor findings.** Two reviewers named 6 of 10 real
+   defects in a blocking finding against 4 or 5 for one, at twice the reviews and twice the false
+   alarms to disprove. Putting minor findings to the proof as well would reach the defects the
+   reviewers saw and filed as minor, at the cost of many more proofs.
 4. **Measure the proof rule on real history.** It needs approval to install Claude Mem's
    dependencies in a throwaway checkout.
 5. **Reviewers.** Codex is signed out, and Devin's GitHub app does not appear to be connected.
