@@ -108,11 +108,24 @@ def _merge(base: dict, over: dict, where: str, prefix: str = "") -> Config:
     return out
 
 
+def _no_method_names(value, where: str, path: Path) -> None:
+    """Refuse a key, at any depth, that reads back as a dictionary method (cfg.commands.items)."""
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            here = f"{where}.{name}" if where else name
+            if hasattr(dict, name):
+                raise ConfigError(f'{path}: "{here}" cannot be used as a name here; pick another')
+            _no_method_names(inner, here, path)
+    elif isinstance(value, list):
+        for at, inner in enumerate(value):
+            _no_method_names(inner, f"{where}[{at}]", path)
+
+
 def load(repo) -> Config:
     """The repo's config. Missing keys get defaults; base and commands are detected when not set."""
     root = gitio.root(repo)
     path, data = root / FILE, {}
-    if path.exists():
+    if path.exists() or path.is_symlink():  # a link that points nowhere is there, and cannot be read
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except OSError as exc:  # a folder of that name, or a file this user may not read
@@ -121,6 +134,7 @@ def load(repo) -> Config:
             raise ConfigError(f"{path}: invalid JSON ({exc})") from None
         if not isinstance(data, dict):
             raise ConfigError(f"{path}: must be a JSON object")
+    _no_method_names(data, "", path)
     if "repo" in data:  # cfg.repo is the root this tool found; the file must not offer a second answer
         raise ConfigError(f'{path}: "repo" cannot be set; it is always the repository the command runs in')
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
@@ -265,7 +279,7 @@ def _detect_base(root: Path, production: str) -> str:
 
 def _is_branch(root: Path, name: str) -> bool:
     """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
-    if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"[A-Z_]*HEAD", name):
+    if not _BRANCH.match(name) or name == "@" or re.fullmatch(r"(?:[A-Z]+_)*HEAD", name):
         return False  # HEAD, FETCH_HEAD, ORIG_HEAD...: git reads those from .git before any branch
     asked = gitio.run(root, "check-ref-format", f"refs/heads/{name}")  # .lock, a leading dot, a control char
     if asked.code not in (0, 1):  # git could not answer: that is a blocked run, not a bad name
@@ -277,9 +291,11 @@ def _read(path: Path) -> str:
     if path.is_dir():  # a folder of that name is not "no such file": detection must not pass over it
         raise ConfigError(f"{path}: is a folder, not a file")
     try:
-        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        return path.read_text(encoding="utf-8") if path.is_file() or path.is_symlink() else ""
     except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
         raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
+    except UnicodeDecodeError:  # a command read from half-decoded text would be a guess
+        raise ConfigError(f"{path}: is not UTF-8 text") from None
 
 
 def _npm(root: Path) -> dict[str, str]:

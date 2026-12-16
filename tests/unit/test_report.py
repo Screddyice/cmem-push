@@ -33,3 +33,15 @@ def test_a_report_with_a_blocking_item_never_reads_as_passed():
     assert "FAILED" in report.to_markdown() and "PASSED" not in report.to_markdown()
     assert report.to_dict()["ok"] is False and not report.passed
     assert Report().passed and Report().to_dict()["ok"] is True
+
+
+def test_ok_turns_false_the_moment_something_blocking_is_added():
+    """A gate that branches on report.ok must not let a failure through because nobody reset a flag."""
+    report = Report()
+    report.blocking.append("a failing test")
+    assert report.ok is False and not report.passed
+    report.blocking.clear()
+    assert report.ok is True
+    report.ok = False  # a gate can also fail with nothing listed
+    assert not report.ok and not report.passed and report.to_dict()["ok"] is False
+    assert Report(False).ok is False and Report() == Report() and Report() != Report(blocking=["x"])
