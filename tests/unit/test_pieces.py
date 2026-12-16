@@ -28,9 +28,11 @@ def test_pairs_join_everything_their_globs_match_and_chain_with_name_pairs():
     assert pieces.units(names, pairs=[{"source": "src/other.py", "with": ["docs/**"], "why": "docs"}])[0] == [
         "docs/guide.md", "src/other.py"]
     assert pieces.units(["b", "a", "b"]) == [["a"], ["b"]]
+    assert pieces.units(["b", "a"], pairs=None) == [["a"], ["b"]]  # split.pairs not set
 
 
-@pytest.mark.parametrize("pairs", [["migrations/**"], [[""]], [7], "x"])
+@pytest.mark.parametrize("pairs", [["migrations/**"], [[""]], [7], "x", 7, {"source": "a", "tests": "b"}, [[]],
+                                   [{"why": "no globs"}], [{"source": 7}]])
 def test_a_broken_pair_is_a_config_error(pairs):
     with pytest.raises(CmemError) as caught:
         pieces.units(["a.py"], pairs=pairs)
@@ -120,6 +122,36 @@ def test_order_does_not_guess_between_two_files_an_import_could_mean():
     files = {"one/util.py": "", "two/util.py": "", "main.py": "import util\n"}
     found = pieces.order([[name] for name in sorted(files)], _reader(files))
     assert not found["sure"] and "util" in found["notes"][0]
+
+
+def test_order_does_not_guess_between_two_files_a_js_alias_could_mean():
+    files = {"web/a/types.ts": "", "web/b/types.ts": "", "web/main.ts": "import type { T } from '@/types'\n"}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert not found["sure"]
+    assert found["notes"] == ["web/main.ts imports @/types, which could be web/a/types.ts or web/b/types.ts"]
+
+
+def test_a_relative_js_import_that_two_files_answer_to_waits_for_both():
+    files = {"web/a.ts": "import { b } from './b'\n", "web/b.ts": "", "web/b.tsx": ""}
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["web/b.ts"], ["web/b.tsx"], ["web/a.ts"]] and found["sure"]
+
+
+def test_an_import_that_only_shares_a_name_with_a_changed_file_can_only_hold_a_unit_back():
+    files = {"app.py": "import json\n", "tools/json.py": "", "zed.py": ""}  # json here is the standard library
+    found = pieces.order([[name] for name in sorted(files)], _reader(files))
+    assert found["units"] == [["tools/json.py"], ["app.py"], ["zed.py"]] and found["sure"]
+
+
+@pytest.mark.parametrize("name", ["api.proto", "main.tf", "Build.kts", "lib.zig", "run.bash", "q.graphql", "a.mm"])
+def test_code_whose_imports_are_not_read_makes_the_order_a_guess(name):
+    found = pieces.order([[name], ["b.py"]], _reader({"b.py": ""}))
+    assert not found["sure"] and name.rpartition(".")[2] in found["notes"][0]
+
+
+def test_docs_data_and_styles_have_no_imports_to_read():
+    names = ["a.md", "b.json", "c.yaml", "d.css", "e.toml", "f.txt", "g.html", "h.sql", "i.png", "LICENSE"]
+    assert pieces.order([[name] for name in names], _reader({}))["sure"]
 
 
 def test_order_of_one_unit_or_of_files_with_no_imports_is_sure():

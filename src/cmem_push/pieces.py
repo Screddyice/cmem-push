@@ -12,8 +12,11 @@ from . import CmemError, paths
 
 _PY, _JS = {"py", "pyi"}, {"ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"}
 # Code whose imports order() does not read. Two units with any of these in them have no known order.
-_UNREAD = {"go", "rs", "java", "kt", "rb", "php", "cs", "swift", "c", "h", "cc", "cpp", "hpp", "m", "scala",
-           "ex", "exs", "sh", "lua", "dart", "vue", "svelte"}
+# Docs, data, styles and SQL are not here: they import nothing a test run would miss.
+_UNREAD = {"go", "rs", "java", "kt", "kts", "groovy", "gradle", "rb", "php", "cs", "fs", "swift", "c", "h", "cc",
+           "cpp", "cxx", "hpp", "hh", "hxx", "m", "mm", "scala", "ex", "exs", "erl", "hs", "ml", "clj", "cljs",
+           "elm", "jl", "r", "pl", "pm", "zig", "nim", "sol", "sh", "bash", "zsh", "ps1", "lua", "dart", "vue",
+           "svelte", "proto", "tf", "hcl", "graphql", "gql"}
 _TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs", "unit", "e2e", "integration"}
 # What a test file's name says it tests: test_foo, foo_test, foo.test, foo.spec, foo-spec, FooTest, TestFoo.
 _TEST_NAMES = [re.compile(text) for text in (
@@ -67,7 +70,7 @@ def units(names, pairs=()) -> list[list[str]]:
             leader[name] = name = leader[leader[name]]
         return name
 
-    if isinstance(pairs, (str, bytes, dict)):
+    if pairs is not None and not isinstance(pairs, (list, tuple)):
         raise _config(f"split.pairs: expected a list of pairs, got {pairs!r}")
     for pair in pairs or []:
         globs = [glob for key, value in pair.items() if key not in ("why", "name")
@@ -122,7 +125,7 @@ def _js_key(path: str) -> str:
     return (stem if ext in _JS else path).removesuffix("/index")
 
 
-def _js_imports(name: str, text: str, by_key: dict, owner: dict) -> set:
+def _js_imports(name: str, text: str, by_key: dict, owner: dict, unclear: set) -> set:
     found = set()
     for _, spec in _JS_IMPORT.findall(text):
         if spec.startswith("."):
@@ -132,6 +135,8 @@ def _js_imports(name: str, text: str, by_key: dict, owner: dict) -> set:
             rest = _js_key(spec[2:])
             files = {file for key, files in by_key.items() if key == rest or key.endswith("/" + rest)
                      for file in files}
+            if len(files) > 1:
+                unclear.add(f"{name} imports {spec}, which could be {' or '.join(sorted(files))}")
             found |= files if len(files) == 1 else set()
     return found
 
@@ -146,6 +151,8 @@ def order(units, read_file) -> dict:
     each ring is listed in "cycles" by its units' first files and in "notes". "sure" is False, with the
     reason in "notes", when a file could not be read or parsed, when an import could mean two changed
     files, or when two or more units hold code in a language not read here: the order is then a guess.
+    An import that only shares its name with a changed file (import json beside a changed json.py) is
+    taken to mean that file. That can hold a unit back or join two units; it never lets one go too early.
     """
     units = [list(unit) for unit in units]
     owner = {name: at for at, unit in enumerate(units) for name in unit}
@@ -169,7 +176,7 @@ def order(units, read_file) -> dict:
             if text is None:
                 continue
             found = (_python_imports(name, text, by_module, owner, unclear) if _family(name) == "py"
-                     else _js_imports(name, text, by_key, owner))
+                     else _js_imports(name, text, by_key, owner, unclear))
         except Exception as exc:  # unreadable or not valid code: the order is then a guess, and says so
             doubts.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
             continue

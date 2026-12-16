@@ -92,8 +92,9 @@ smaller pull requests. `pr` will use it; `pr` is not built yet.
 - `pieces.order(units, read_file)` puts a unit after the units it imports from, reading Python and
   JavaScript or TypeScript imports. Units that import each other are merged into one unit, because
   they only pass their tests together. On a file it cannot parse, an import that could mean two
-  changed files, or a language it does not read, it keeps the order given for those units and says
-  why, so the caller knows the order is a guess.
+  changed files, or code in a language it does not read (Go, Rust, Java and the like, by file
+  ending), it keeps the order given for those units and says why, so the caller knows the order is
+  a guess. Docs, data, styles and SQL are taken to import nothing.
 - `pieces.pack(units, sizes, limit_bytes, limit_files)` fills parts in order. A unit that is over
   the limit on its own becomes its own part and is flagged.
 
