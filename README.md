@@ -45,6 +45,44 @@ _Not built yet._
 
 ## Configuration
 
+A repo needs no config to start. `cmem-push` reads `.cmem-push.json` from the repo root when it is
+there, and every key is optional:
+
+```json
+{
+  "base": "staging",
+  "production": "main",
+  "commands": {"lint": "", "test": "", "e2e": ""},
+  "limits": {"diff_bytes": 35000, "files": 50},
+  "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": true,
+             "trusted_reviewers": [], "reviewers": {}},
+  "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
+               "staging_url_env": "STAGING_DATABASE_URL", "production_url_env": "PRODUCTION_DATABASE_URL"},
+  "deploy": {"staging": "", "production": "", "smoke": {"staging": "", "production": ""}}
+}
+```
+
+A config file that cannot be read, is not valid JSON, or gives a key the wrong type
+(`"threshold": "high"`, `"hosted": "false"`), stops the command with exit code 2 and names the file
+and the key. `base` and `production` must be branch names. A value that would switch a gate off is
+refused the same way:
+`review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
+`limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
+empty entries. Keys `cmem-push` does not know are kept as they are.
+
+These environment variables change where things live:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CMEM_PUSH_HOME` | `~/.cmem-push` | Ledgers and channel checkouts |
+| `CMEM_PUSH_CHANNEL` | `dev` from a checkout, else the installed channel | `dev`, `staging` or `production` |
+| `CMEM_PUSH_GH` | `gh` | GitHub CLI binary |
+| `CMEM_PUSH_DEVIN` | `devin` on the `PATH` | Devin CLI binary: a path, or a name on the `PATH` |
+| `CMEM_PUSH_JEV` | `~/.local/bin/jev-mcp` | JEV launcher |
+| `CMEM_PUSH_JURY_MODULE` | `~/.local/lib/llmjury/provider_review_hook.py` | LLM Jury module |
+| `CMEM_PUSH_JURY_PYTHON` | the `python` beside the jury's own `llmjury` | Interpreter for the jury module |
+| `CMEM_PUSH_ACTOR` | `GITHUB_ACTOR` in CI, else your `gh` login | Who is running the command |
+
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
@@ -90,6 +128,8 @@ gate should never do by accident:
   it reaches a GitHub API path, so a value cannot point a call at another endpoint. Every PR call
   also refuses a repo that is not `owner/name` and a base or head branch that `gh` could read as a
   flag, before `gh` runs.
+- `base` and `production` must be branch names as git defines them. A revision or a refspec
+  (`HEAD~1`, `a..b`, `main:staging`, `@`) is a config error.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
