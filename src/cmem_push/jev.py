@@ -71,6 +71,10 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     missing = [name for name in questions if not (isinstance(answers.get(name), dict) and answers[name])]
     if missing:  # an empty object is no answer either
         raise JevError(f"JEV gave no answer for: {', '.join(missing)}")
+    broken = [name for name, asked in questions.items()  # a score that is not a number must not look answered
+              if isinstance(asked, dict) and asked.get("type") == "noul" and probability(answers[name]) is None]
+    if broken:
+        raise JevError(f"JEV gave no usable answer for: {', '.join(broken)}")
     usage = result.get("usage")
     cost = usage.get("cost") if isinstance(usage, dict) else None
     known = isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0
@@ -143,12 +147,14 @@ def _short(value) -> str:
 
 
 def settled(answer, threshold=0.80, gap=0.20) -> str | None:
-    """The label of a choice answer, or None when JEV is unsure: confidence under the threshold, the
-    top two probabilities closer than the gap, the label needs_review, or an answer in another shape."""
+    """The label of a choice answer, or None when JEV is unsure: confidence under the threshold, the top
+    two probabilities closer than the gap, a choice that is not the likeliest label, the label
+    needs_review, or an answer in another shape."""
     try:
         odds = sorted((float(value) for value in answer["probabilities"].values()), reverse=True)
         sure = float(answer["confidence"]) >= threshold and (len(odds) < 2 or round(odds[0] - odds[1], 6) >= gap)
         choice = answer["choice"]
+        sure = sure and float(answer["probabilities"][choice]) == odds[0]  # its own odds must back the choice
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
     return choice if sure and isinstance(choice, str) and choice != "needs_review" else None
