@@ -26,7 +26,8 @@ later jury might), {"none": true} to return None with no reason, {"sleep": secon
 {"exit": code} to call sys.exit as a reviewer's own CLI wrapper might, or {"print": "text"} merged
 into any of them to write text to stdout first, once as Python does and once straight to file
 descriptor 1 as a reviewer CLI would. A peer with no entry returns None with the reason
-"not installed".
+"not installed". {"when": {"<text>": {...}}} in a peer entry: when the content sent holds that text, that
+entry is used in place of this one (the first text found wins).
 
 Every call is appended to a JSONL log (<state file>.log) as {"call", "pid", ...arguments}.
 """
@@ -76,6 +77,7 @@ def outages(now=None):
 def ask_peer(peer, instructions, content, use, author):
     _log("ask_peer", peer=peer, instructions=instructions, content=content, use=use, author=author)
     entry = _STATE.get("peers", {}).get(peer, {"fail": "not installed"})
+    entry = next((other for text, other in entry.get("when", {}).items() if text in content), entry)
     for seconds in entry.get("runs", []):
         run(["reviewer"], cwd=".") if seconds is None else run(["reviewer"], cwd=".", timeout=seconds)
     if "print" in entry:

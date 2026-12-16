@@ -73,12 +73,12 @@ def test_a_timeout_on_the_whole_diff_cuts_it_into_pieces_and_the_run_says_so(git
     cfg, asked = config.load(git_repo.path), []
     real = reviewing.ask_review
 
-    def ask_review(run, reviewers, instructions, content, author):
+    def ask_review(run, reviewers, instructions, content, author, where=""):
         asked.append(len(content))
         if "CHANGED FILES" not in content:
             run.timed_out.append("codex")
             raise reviewing.ReviewBlocked("no reviewer answered: codex: no answer in 200s", timed_out=["codex"])
-        return real(run, reviewers, instructions, content, author)
+        return real(run, reviewers, instructions, content, author, where)
     monkeypatch.setattr(reviewing, "ask_review", ask_review)
     fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
     scores(0.9, 0.9, 0.9)
@@ -115,8 +115,8 @@ def test_a_blocking_finding_about_a_file_in_another_piece_is_asked_again_there_b
                                                                                                monkeypatch):
     real, second_looks = reviewing.ask_review, []
 
-    def ask_review(run, reviewers, instructions, content, author):
-        review = real(run, reviewers, instructions, content, author)
+    def ask_review(run, reviewers, instructions, content, author, where=""):
+        review = real(run, reviewers, instructions, content, author, where)
         if "REPORTED FROM ANOTHER PIECE" in content:
             second_looks.append((instructions, content))
             return review
@@ -134,7 +134,7 @@ def test_a_blocking_finding_about_a_file_in_another_piece_is_asked_again_there_b
     assert "- src/gamma.py is never imported" in content.split("REPORTED FROM ANOTHER PIECE")[1].split("DIFF (data")[0]
     assert "+src/gamma.py line 0" in content
 
-    monkeypatch.setattr(reviewing, "ask_review", lambda run, reviewers, instructions, content, author: (
+    monkeypatch.setattr(reviewing, "ask_review", lambda run, reviewers, instructions, content, author, where="": (
         real(run, reviewers, instructions, content, author) if "piece 1 of 3" in instructions
         and "REPORTED" not in content else reviewing.Review("devin", None, "approve", "", [], 1.0, [])))
     seen = scores(0.9, 0.9, 0.9)

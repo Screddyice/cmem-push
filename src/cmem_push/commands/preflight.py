@@ -22,6 +22,8 @@ def register(subparsers):
     parser.add_argument("--out", metavar="FILE", help="also write the report to this file")
     parser.add_argument("--review", action="store_true", help="the combined review of staging against production "
                         "instead of the checks; sets cmem-push/integration (needs models)")
+    parser.add_argument("--force", action="store_true", help="with --review: ask about every piece again, "
+                        "carrying none that an earlier combined review passed")
     parser.set_defaults(func=run)
 
 
@@ -77,7 +79,7 @@ def _combined(args) -> int:
     head, base = gitio.head_sha(args.repo, staged), gitio.head_sha(args.repo, production)
     args.run = jury.Run()
     with steps.step(args, "review"):
-        found = integration.review(args, cfg, head, base)
+        found = integration.review(args, cfg, head, base, force=args.force)
     said = f"combined review: {found['outcome']}: {found['reason']}"
     status, failed = "not set: nothing to review" if found["outcome"] == "nothing" else f"not set: {quiet}", None
     if not quiet and found["outcome"] != "nothing":
@@ -89,13 +91,17 @@ def _combined(args) -> int:
         except CmemError as exc:
             status, failed = f"not set: {exc}", exc
     args.detail.update({"from": head, "to": base, "review": True, "outcome": found["outcome"], "status": status,
-                        "prs": found["prs"], "jev_cost": args.run.jev_cost, "jev_calls": args.run.jev_calls})
+                        "prs": found["prs"], "pieces": found["pieces"], "jev_cost": args.run.jev_cost,
+                        "jev_calls": args.run.jev_calls})
     footer = f"{integration.CONTEXT}: {status}" + (f" on {head[:12]}" if status in ("success", "failure") else "")
     shared = "; ".join(f"{path}: {', '.join(f'#{n}' for n in numbers)}" for path, numbers in found["overlap"].items())
     findings = [f"  [{item['severity']}] {item['text']}"
                 + (f" ({item['state']}: {item['why']})" if item["state"] else "")
                 for one in found["rounds"] for item in one["findings"]]
-    lines = [said, *findings, f"pull requests: {', '.join(f'#{n}' for n in found['prs']) or 'none found'}",
+    counted = found["pieces"]
+    lines = [said, f"pieces: {counted['asked']} asked, {counted['carried']} carried from an earlier combined review, "
+             f"{counted['total']} in all" + (" (--force carries none)" if args.force else ""), *findings,
+             f"pull requests: {', '.join(f'#{n}' for n in found['prs']) or 'none found'}",
              f"shared files: {shared}" if shared else "no two of them share a file, so promote does not need this "
              "status", *(f"note: {note}" for note in found["notes"]), footer]
     cli.emit(args, {**found, "from": head, "to": base, "status": status}, "\n".join(lines))
@@ -107,6 +113,8 @@ def _combined(args) -> int:
 def run(args) -> int:
     if args.review:
         return _combined(args)
+    if args.force:
+        raise _usage("--force goes with --review: it asks about every piece of the combined review again")
     cfg, by_hand = args.config, bool(args.from_ref or args.to_ref)
     if by_hand and (not (args.from_ref and args.to_ref) or args.pr):
         raise _usage("--from and --to go together, and not with --pr")

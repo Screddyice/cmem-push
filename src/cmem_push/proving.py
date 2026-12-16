@@ -7,8 +7,8 @@ A model other than the one that raised the finding is asked, through the router,
 fails because of it. The test runs in a clean work tree of the head with the repo's own test command
 and a time limit:
 
-    confirmed   the new test fails and the head's tests pass without it. The test is kept under
-                CMEM_PUSH_HOME/proofs and item.test says where.
+    confirmed   the new test fails (by name, when commands.failures is set) and the head's tests pass
+                without it. The test is kept under CMEM_PUSH_HOME/proofs and item.test says where.
     disputed    the test passes, or the model wrote none. The finding does not block.
     unproven    the proof could not be made: no test command, no router, a timeout, a setup command that
                 failed. The finding blocks as it would have without a proof.
@@ -18,6 +18,10 @@ name it, it is not one that fails without it, and it fails twice. Anything less 
 
 With commands.proof set, only the files the model added run, in place of {files}. A failure then confirms
 without asking whether the head was red already: no older test was in the run.
+
+A failing run alone does not show the new test ran: a file that cannot be loaded, or a runner that stops
+before any test, fails it too. With commands.failures set, a test has to fail by name, or the finding is
+unproven. Without it a failure still confirms, and the reason says only that the command failed.
 
 Nothing the model changes in an existing file is used, whether left in the tree, staged or committed:
 only the files it added are run.
@@ -33,7 +37,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import config, gitio, jury, proc, router
+from . import config, gitio, jury, proc, progress, router
 from .judging import CONFIRMED, DISPUTED, UNPROVEN
 
 TEST_SECONDS = 900    # one run of the repo's test command
@@ -103,6 +107,7 @@ class Prover:
             return UNPROVEN, f"{model} added something that is not a plain file ({', '.join(odd)}), so it was not run", ""
         if only:
             command = only.replace("{files}", " ".join(shlex.quote(name) for name in added))
+        progress.say(f"proof: running the {'proof' if only else 'test'} command")
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         if done.timed_out:
             return UNPROVEN, (f"the {'proof' if only else 'test'} command did not finish in {self.seconds}s with the "
@@ -112,15 +117,32 @@ class Prover:
         if only and done.code in (126, 127):  # the shell could not start it, so the new test never ran
             return UNPROVEN, (f"the proof command (commands.proof) could not be started, exit {done.code}, so the "
                               f"test {model} wrote was not run"), ""
-        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
         if only:  # only the new files ran, so no older failing test can be in this run
-            return (CONFIRMED, f"a test written by {model} fails on this head when the proof command runs it: "
-                    f"{(said or ['no output'])[-1][:200]}", self._keep(tree, added))
+            return self._failed("proof", tree, added, model, done)
         if self.red is None:  # asked once: would the command fail on this head anyway?
             self._without(tree, added, command)
         if self.red:
             return self._beside(tree, added, command, model, done)
-        return (CONFIRMED, f"a test written by {model} fails on this head: {(said or ['no output'])[-1][:200]}",
+        return self._failed("test", tree, added, model, done)
+
+    def _failed(self, kind, tree, added, model, done) -> tuple:
+        """The command failed with the new test, on a head that passes without it. A failure alone does not show
+        the new test ran: a file that cannot be loaded, or a runner that stops first, fails the run too. With
+        commands.failures set, a test has to fail by name. Without it, the evidence says only what was seen."""
+        said = [line.strip() for line in (done.out + done.err).splitlines() if line.strip()]
+        last = (said or ["no output"])[-1][:200]
+        if not self.cfg.commands.failures:
+            return (CONFIRMED, f"the {kind} command fails on this head with the test {model} wrote; commands.failures "
+                    f"is not set, so no failing test is named: {last}", self._keep(tree, added))
+        new = self._names(done) - self.known
+        if not new:
+            return UNPROVEN, (f"the {kind} command failed with the test {model} wrote, but no test failed by name "
+                              f"(commands.failures), so it cannot be told whether that test ran: {last}"), ""
+        names = ", ".join(sorted(new))[:200]
+        if kind == "proof":  # only the added files ran, so the test that failed is one of them
+            return CONFIRMED, f"a test written by {model} fails on this head: {names}", self._keep(tree, added)
+        # the whole test command ran: a name may be an older test the added file broke, so say what was seen
+        return (CONFIRMED, f"with the test {model} wrote, these fail on this head and pass without it: {names}",
                 self._keep(tree, added))
 
     def _beside(self, tree, added, command, model, done) -> tuple:
@@ -133,6 +155,7 @@ class Prover:
         if not new:
             return UNPROVEN, ("tests already fail on this head and no new one failed by name, so it cannot be told "
                               f"whether the test {model} wrote passed"), ""
+        progress.say("proof: running the test command again, to see the new test fail twice")
         new &= self._names(proc.run(command, cwd=tree, timeout=self.seconds))
         if not new:
             return UNPROVEN, f"the test {model} wrote failed once and passed when it was run again", ""
@@ -144,6 +167,7 @@ class Prover:
         for name in added:
             (aside / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(tree / name, aside / name)
+        progress.say("proof: running the test command without the new test")
         done = proc.run(command, cwd=tree, timeout=self.seconds)
         self.red, self.known = not done.ok, self._names(done)
         for name in added:
@@ -169,6 +193,8 @@ class Prover:
     def _setup(self, tree) -> str:
         """Run commands.setup, as `pr` does in its clean work tree. Returns why it did not pass, or ""."""
         command = self.cfg.commands.get("setup", "")
+        if command:
+            progress.say("proof: running the setup command")
         done = proc.run(command, cwd=tree, timeout=self.seconds) if command else None
         if done is None or done.ok and not done.timed_out:
             return ""
@@ -190,6 +216,7 @@ class Prover:
     def _write(self, tree, item, command):
         """Ask for the test. A model of the finding's own family is asked to step aside once."""
         task = TASK.format(command=command, finding=" ".join(item.text.split()))
+        progress.say("proof: asking a model to write a test")
         host, own = self.cfg.resolve.host, jury.family(item.reviewer)
         written = router.run(host, task, tree, timeout=WRITE_SECONDS)
         if written.ok and own and jury.family(written.model) == own:

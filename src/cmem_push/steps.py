@@ -11,11 +11,12 @@ Each entry is {"name", "seconds", "outcome"}, and "why" when a reason was given.
 block marks the step and goes on to the caller: blocked for a CmemError with exit code 3 and for a
 crash or Ctrl-C (the CLI ends both with exit 3), failed for any other CmemError. Steps are listed in
 the order they started, so a step that holds other steps comes before them and its seconds include theirs.
+Each step also says on stderr when it starts and how it ended (progress.say), without the reason.
 """
 import contextlib
 import time
 
-from . import CmemError
+from . import CmemError, progress
 
 OUTCOMES = ("ok", "failed", "blocked", "skipped")
 _clock = time.monotonic
@@ -66,6 +67,7 @@ def _new(args, name) -> dict:
 def step(args, name):
     """Time the block as one step of the command."""
     entry = _new(args, name)
+    progress.say(f"step {name}")
     started = _clock()
     try:
         yield Step(entry)
@@ -77,11 +79,13 @@ def step(args, name):
         raise
     finally:
         entry["seconds"] = round(_clock() - started, 3)
+        progress.say(f"step {name}: {entry['outcome']} in {entry['seconds']:.1f}s")  # never the why: it can hold output
 
 
 def skip(args, name, why) -> None:
     """Record a step that did not run, and why."""
     _mark(_new(args, name), "skipped", why)
+    progress.say(f"step {name}: skipped")
 
 
 def render(args) -> str:

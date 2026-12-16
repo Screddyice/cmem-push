@@ -89,6 +89,7 @@ def test_a_failing_check_that_also_fails_on_the_base_is_marked_as_not_the_prs(wo
     ([("test", "success"), ("lint", "skipped")], "green", "green (2)"),
     ([("test", "success"), ("build", None)], "pending", "pending: build"),
     ([("e2e", "failure")], "base", "failing only where the base fails too: e2e"),
+    ([("e2e", "failure"), ("build", None)], "pending", "failing only where the base fails too: e2e; pending: build"),
 ])
 def test_ci_states(world, runs, state, summary):
     world.pr(7, [("a.txt", "a\n")])

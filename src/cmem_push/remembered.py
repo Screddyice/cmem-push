@@ -3,6 +3,11 @@
     keep(args, result)                     one entry per pull request in the run row ("pulls")
     last(slug, number, diff_hash)          the newest verdict on this same change, or None
     piece_passes(slug, number)             the pieces reviewed before, with their newest scores
+    keep_combined(args, passes)            the pieces a combined review (preflight --review) scored
+    combined_passes(repo)                  the pieces earlier combined reviews of this repo scored
+
+A pull request's pieces are kept in review runs and a combined review's in preflight runs, so neither is
+ever read as the other's.
 
 An entry is kept the moment the verdict is known, before anything is posted, so a run that could not
 post (GitHub down, a token that may not set a status) does not send the same head to a reviewer again.
@@ -51,5 +56,20 @@ def piece_passes(slug, number) -> dict:
     found = {}
     for pull in _pulls(slug, number):  # the newest score for a piece wins
         for digest, score in (pull.get("pieces") or {}).items():
+            found.setdefault(digest, score)
+    return found
+
+
+def keep_combined(args, passes: dict) -> None:
+    """Put a combined review's piece scores (digest -> score, 0 for one that did not pass) in its run row.
+    Called only once a review has a verdict: a run that was blocked, or a diff no model was sent, keeps none."""
+    args.detail["piece_passes"] = dict(passes)
+
+
+def combined_passes(repo) -> dict:
+    """Piece digest -> its newest score in an earlier combined review of this repo, 0 when it did not pass."""
+    found = {}
+    for row in ledger.recent_runs(RUNS, command="preflight", repo=repo):
+        for digest, score in ((row.get("detail") or {}).get("piece_passes") or {}).items():
             found.setdefault(digest, score)
     return found

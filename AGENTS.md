@@ -43,6 +43,11 @@ This file is the shared contract. If the code and this file disagree, fix one of
 Every command takes `--repo PATH` (default: the current directory) and `--json` (one JSON object on
 stdout, human text on stderr).
 
+Progress lines go to stderr only, through `progress.say`: a clock time and a few words when a step starts
+and ends, a reviewer is asked (and which piece of how many), a blocking finding is put to the proof, or a
+configured command starts outside a step. A progress line holds names, counts and numbers, never text from
+a model, a pull request, a finding or a file.
+
 ## Environment overrides
 
 | Variable | Default | Purpose |
@@ -253,6 +258,15 @@ finding put to `proving.Prover` before it blocks; the merge score asked into pro
 pattern goes to no model and fails. No reviewer or no score is exit 3 and sets no status. It takes
 no `--pr`, `--from` or `--to`; `--no-publish` reviews and sets nothing. It needs models, so CI never
 runs it.
+
+A diff cut into pieces is reviewed piece by piece, and the run's ledger row keeps which pieces
+passed, by piece digest (`detail.piece_passes`, a preflight row of this repo), also when the review
+as a whole fails. A later `preflight --review` of the same repo does not send a piece whose digest
+passed before (`remembered.combined_passes`); a piece whose change differs in any line is asked again.
+Nothing is kept from a blocked run, from a diff no model was sent, or for a piece with a blocking
+finding that was confirmed or not disproven. Pull request reviews keep theirs in review rows, so
+neither reads the other's. The report and `--json` give `pieces`: `total`, `asked` and `carried`.
+`--force` (only with `--review`) carries nothing and asks about every piece.
 
 ### `promote`: staging to production
 
@@ -524,8 +538,10 @@ size at which reviewers still answered at least nine times in ten.
 3. Already there? The head is fetched to `refs/cmem-push/pr/<n>` and never checked out or run.
    The PR's changes are already on the base when one of these holds, tried in this order:
    the patch-id of the PR's whole diff (merge base to head) equals the patch-id of a commit on the
-   base, which is how a squash merge shows up; a base commit's subject ends in `(#<n>)` for this
-   PR; the head is an ancestor of the base; `git cherry` shows every commit applied; or merging
+   base, which is how a squash merge shows up; base commits whose subject ends in `(#<n>)` for this
+   PR change every file the PR changes and are no older than its newest commit (a subject alone is
+   not evidence); the head is an ancestor
+   of the base; `git cherry` shows every commit applied; or merging
    the head into the base in memory (`git merge-tree --write-tree`) gives the base's own tree.
    On Claude Mem (measured on 40 merged PRs, 2026-12-15) the squash patch-id found 39 of 39 it
    could be tried on, `git cherry` 13 of 40 and the ancestor test none, so the first check is the
@@ -727,6 +743,8 @@ of six pieces had still not passed.
   `disputed`. With `commands.proof` set (a slow suite: otherwise each proof costs a whole test run),
   only the files the model added run, and a failure confirms with no check of whether the head
   already fails. The trade: a new test that fails only beside the rest of the suite is missed. A
+  failed run alone does not show the new test ran: with `commands.failures` set, a test must fail
+  by name or the finding is `unproven`; without it, the evidence says only that the command failed. A
   finding no test can show (docs, config, design) is put to the different model with the lines it names: it confirms it, or disputes it with evidence it can quote. No answer leaves the
   finding blocking. A disputed finding is listed with its evidence, shown to the scorer as disproven
   with the reviewer's own summary left out, and does not block; the score still can. Wherever this
@@ -972,6 +990,7 @@ src/cmem_push/
   pieces.py         units, import order, parts and review pieces
   records.py        the version 2 ledger tables
   steps.py          step timings in args.detail["steps"]; steps may nest, so a total is not their sum
+  progress.py       say(line): one stamped progress line on stderr; the hourly log uses the same stamp
   modes.py          full or advisory, from the actor's permission
   jev.py, jury.py, jury_bridge.py, reviewing.py   scoring, reviewers, skipped models, the scorer's evidence
   secrets.py        the one secret pattern

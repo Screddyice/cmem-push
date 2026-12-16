@@ -527,14 +527,20 @@ Set `commands.proof` (for example `python3 -m pytest -q {files}`) on a slow suit
 proof costs a whole test run, and can pass its time limit and stay `unproven`. It runs only the files
 the model added, quoted for the shell in place of `{files}`, and a failure confirms the finding with no
 check of whether the head already fails, since no older test ran. The trade: a new test that fails
-only beside the rest of the suite is not noticed, and any other failure of the proof command confirms
-too, so a head that cannot import its own code confirms every finding (it blocks, which is the safe
-side). A proof command the shell cannot start (exit 126 or 127) leaves the finding `unproven` and says
-so.
+only beside the rest of the suite is not noticed. A proof command the shell cannot start (exit 126 or
+127) leaves the finding `unproven` and says so.
+
+A failed run does not show the new test ran: a file that cannot be loaded, or a runner that stops
+first, fails it too. With `commands.failures` set, a test has to fail by name, or the finding is
+`unproven` and the report says no test failed by name. Without it a failure still confirms, and the
+reason says only that the command failed with the new test, with no failing test named.
+When the whole test command ran (no `commands.proof`), a failing name may be an older test the new
+file broke, so the reason lists what fails with the file and passes without it, and does not say whose
+test it is. Set `commands.proof` to have only the new test run.
 
 | Result | When | What it means |
 |---|---|---|
-| `confirmed` | The new test fails, and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
+| `confirmed` | The new test fails (by name, when `commands.failures` is set), and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, a setup command that failed, or a head whose tests already fail (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
@@ -743,6 +749,7 @@ cmem-push preflight --pr 7               # one pull request's head against produ
 cmem-push preflight --from main --to v1.4.0   # any two refs, read-only
 cmem-push preflight --no-publish --out report.md
 cmem-push preflight --review             # the combined review: sets cmem-push/integration
+cmem-push preflight --review --force     # the same, asking about every piece again
 ```
 
 | Way of running | What is checked | Where the status goes |
@@ -778,6 +785,13 @@ its own review. It needs models, so run it on your machine; CI never runs it.
 - The report names the pull requests, the files more than one of them changed (see
   `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
   `--to` do not go with `--review` (exit 2).
+- A big diff is reviewed in pieces. The run remembers which pieces passed, even when the review
+  fails, so the next `preflight --review` only asks about pieces that are new or changed. A piece
+  that had a blocking finding is asked again, and a run that stopped with exit 3 remembers nothing.
+  The report says how many pieces were asked and how many were carried from an earlier run, so a
+  carried pass is never read as a fresh one. `preflight --review --force` reviews every piece again.
+- A small fix changes only the piece it is in. A bigger one can push a file into the next piece, and
+  then the next piece or two are asked again too.
 
 **The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
 both call. It takes the candidate (staging) and production, and returns a report with four
@@ -1047,9 +1061,10 @@ earlier run, so the usual order is: run `triage`, read the table, run `triage --
 - A close posts one comment and then closes the PR. The comment gives the reason, cites the commit
   or PR that made this one unnecessary, and says how the author is credited, read from git and
   stated as it is: author of the carrying commit, named in a `Co-authored-by` line, their own
-  commits on the base, part of the PR that replaces it, or not credited. No email address is
-  posted. The branch is never deleted. A PR someone reopens is not closed again unless new commits
-  bring a new verdict.
+  commits on the base, part of the PR that replaces it under their own name, named there as author or co-author when it
+  rewrote their work, or not credited. No
+  email address is posted. The branch is never deleted. A PR someone reopens is not closed again
+  unless new commits bring a new verdict.
 - A hold adds the `hold` label, which keeps `stage` from merging the PR, and records `held`. The
   PR is then left alone until someone records another action for it.
 - `land` verdicts are left for `stage` and `finish` verdicts for `resolve`. A PR without a settled
@@ -1087,7 +1102,9 @@ path outside the repo, is a config error (exit 2).
 as already on the base when one of these holds, tried in this order:
 
 1. the patch-id of the PR's whole diff equals a base commit's, which is how a squash merge shows up;
-2. a base commit's subject ends in `(#<n>)` for this PR;
+2. base commits whose subject ends in `(#<n>)` for this PR change every file the PR changes and are
+   no older than its newest commit (a subject alone is not evidence: the report names such a commit
+   when it misses files, or when the PR got commits after it);
 3. the head is an ancestor of the base;
 4. `git cherry` shows every commit applied;
 5. merging the head into the base in memory gives the base's own tree.
@@ -1103,8 +1120,9 @@ author, draft, base, mergeable (asked again while GitHub answers "unknown"), whe
 edit the branch, the checks on the head, size without generated files and lockfiles, linked issues,
 unresolved review threads, comments from maintainers, the `hold` label, which path groups the diff
 touches, the other open PRs on the same files with the hunks they share, and whether the change is
-already on the base. A failing check that also fails on the base is marked as not the PR's own. A
-read that fails stops the run (exit 3); it is never reported as "none".
+already on the base. A failing check that also fails on the base is marked as not the PR's own, and
+the CI summary still names it while other checks run. A read that fails stops the run (exit 3);
+it is never reported as "none".
 
 **The verdict** (`cmem_push.triage_verdict`). One reviewer from the jury reads the facts, the PR
 text, the repo's rule files as the base branch has them (`AGENTS.md`, `CLAUDE.md`,
@@ -1750,6 +1768,26 @@ be read is an error (exit 3) and never counts as advisory. GitHub refuses the pe
 accounts without push access, so for those the answer comes from what the repo says about the
 signed-in account, and only when that account is the one running the command.
 
+### Progress while a command runs
+
+A long command says where it is on stderr, one line at a time, with the clock time in front, so a log
+shows how long each wait was:
+
+```
+2026-12-16T09:14:03+00:00 step review
+2026-12-16T09:14:03+00:00 asking cursor: piece 3 of 101
+2026-12-16T09:31:40+00:00 proving blocking finding 1 of 2
+2026-12-16T09:31:40+00:00 proof: asking a model to write a test
+2026-12-16T09:42:15+00:00 step review: failed in 1692.4s
+```
+
+A line is printed when a step starts and ends (with its seconds and outcome), when a reviewer is asked,
+when a blocking finding is put to the proof, and when a configured command runs outside a step (the
+proof's setup and test runs, the base test run, the trial merge's and resolve's commands). Lines hold
+names, counts and numbers only: never text from a model, a pull request, a finding or a file. stdout is
+not touched, so with `--json` it is still one JSON object. In the hourly run these lines land once in
+the schedule's log, beside the run's own lines, which use the same clock time.
+
 ## Schedules
 
 | File | When | Runs |
@@ -2069,7 +2107,7 @@ server started by a deploy script, is not waited for.
 
 ### This repo's own settings
 
-`cmem-push` runs on itself with the `.cmem-push.json` at the root. Two of its settings are not
+`cmem-push` runs on itself with the `.cmem-push.json` at the root. Three of its settings are not
 defaults:
 
 - `stage.ci_account` is `github-actions[bot]`, so the daily promotion trusts the staging status the
@@ -2081,6 +2119,9 @@ defaults:
   #2. With it, a raw score of 0.05 or more is compared as a probability of 0.80 or more and passes
   the 0.80 mark; a lower one gets another review. A blocking finding that was reproduced still
   fails the review at any score.
+- `commands.failures` is `^FAILED (.+?)(?: - .*)?$`, the test name in each `FAILED` line pytest
+  prints. A proof confirms a finding only when a test fails by name, so a model's test file pytest
+  cannot collect (an `ERROR` line) leaves the finding `unproven`.
 
 ## JEV decisions
 

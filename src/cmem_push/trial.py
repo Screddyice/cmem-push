@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import time
 
-from . import baseline, gitio, landing, proc, records
+from . import baseline, gitio, landing, proc, progress, records
 
 BLOCKED = "could not be checked on a trial merge"
 TIMEOUT = 1800  # seconds one command may take: a hung test is a check that did not run
@@ -48,6 +48,7 @@ def on_base(repo, slug, cfg, tip: str):
         return kept["failures"]
     started = time.monotonic()
     with worktree(repo, tip) as tree:
+        progress.say("running the test command on the base, to see what fails there already")
         ran = proc.run(command, cwd=tree, timeout=TIMEOUT)
     names = [] if ran.ok else failing(ran.out + ran.err, cfg.commands.failures)
     if could_not("test", ran) or (not ran.ok and not names):
@@ -84,6 +85,7 @@ def check(repo, slug, cfg, facts: dict, base: str) -> list[str]:
     with worktree(repo, tip) as work:
         gitio.git(work, "read-tree", "-u", "--reset", tree)  # the merged files, with no commit made
         for name, command in commands:
+            progress.say(f"running the {name} command on the merged files")
             ran = proc.run(command, cwd=work, timeout=TIMEOUT)
             if could_not(name, ran):
                 return [f"{BLOCKED}: {could_not(name, ran)}"]

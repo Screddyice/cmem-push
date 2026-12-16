@@ -42,6 +42,7 @@ def test_a_big_pr_is_reviewed_in_pieces_and_the_report_says_so(run_cli, scene, f
     assert "+beta_0 = " in asks[1]["content"] and "+alpha_0 = " not in asks[1]["content"]
     assert [(row["sha"], row["round"], row["score"]) for row in records.reviews("acme/widget", 7)] == [(sha, 1, 0.9)] * 3
     assert "round 1, piece 2 of 3: codex" in err
+    assert all(f"asking codex: piece {at} of 3\n" in err for at in (1, 2, 3)), err
 
 
 def test_a_finding_about_another_pieces_file_gets_its_second_look_end_to_end(run_cli, scene, fake_jury, fake_jev):

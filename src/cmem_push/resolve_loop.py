@@ -16,7 +16,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import CmemError, baseline, gitio, paths, proc, records, router, secrets
+from . import CmemError, baseline, gitio, paths, proc, progress, records, router, secrets
 from . import resolve_tree as rt
 
 COMMAND_SECONDS = 1800  # one lint, typecheck or test run
@@ -114,6 +114,7 @@ def _baseline(job, command) -> list[str]:
     gitio.worktree_add(job.repo, str(path), job.tree.base)
     try:
         began = time.monotonic()
+        progress.say("running the test command on the base, to see what fails there already")
         done = proc.run(command, cwd=path, timeout=COMMAND_SECONDS)
         failing = [] if done.ok else _failing(job.cfg, done.out + done.err)
         records.put_baseline(job.slug, job.tree.base, command, failing, round(time.monotonic() - began, 3))
@@ -128,6 +129,7 @@ def _commands(job, out) -> list[str]:
         command = cfg["commands"][name]
         if not command:
             continue
+        progress.say(f"running the {name} command")
         done = proc.run(command, cwd=job.tree.path, timeout=COMMAND_SECONDS)
         out.ran.append(name)
         if done.ok:
