@@ -917,9 +917,10 @@ run in a clean work tree of the promoted commit, stopping at the first that fail
 `promote.after` prints is shown, so it can be a reminder of a step a person still has to take. A
 command that fails is exit 1 and one that could not run is exit 3, and both say that production
 moved. Nothing is rolled back. The ledger keeps the promotion as unfinished, and the next run on the
-same machine backs the database up and runs the commands again, even with nothing new to promote. A
-CI runner that starts with an empty ledger cannot know this: there, rerun the deploy by hand or land
-a fix and promote that.
+same machine backs the database up and runs the commands again, even with nothing new to promote. The
+workflows keep the ledger between runs in the Actions cache (see [Schedules](#schedules)), so the next
+scheduled run sees it too. A run whose ledger started empty says so and cannot know this: there,
+rerun the deploy by hand or land a fix and promote that.
 
 Issues. Last, `promote` lists the issues the promoted pull requests named, by GitHub's link or by
 words like `Fixes #12` in the description, and says which are still open. GitHub may need a moment
@@ -1637,6 +1638,14 @@ model.
 
 `templates/workflows/` holds the same two files for another repo, and `pr-check.yml`, which runs
 `cmem-push pr --check` on every pull request. `cmem-push init` copies all three.
+
+The ledger survives between runs. Each run restores the newest saved ledger from the Actions cache
+before it starts and saves its own at the end, also when the run failed, so `promote` sees an
+unfinished deploy or an incident an earlier `stage` or `promote` run recorded. Both workflows share
+the `cmem-push-ledger-` cache key prefix. A ledger that cannot be restored (the first run, a cache
+GitHub evicted after 7 days unused, or a cache that fails to load) does not stop the run: the run
+warns that the ledger started empty, in its log and its summary, so nobody reads its result as "no
+earlier failures". Two runs that overlap each save their own copy and the newer one wins.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
