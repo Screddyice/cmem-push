@@ -1,0 +1,21 @@
+{
+  "id": "migration-unsafe-edited-migration",
+  "title": "Add 14-day trials to subscriptions",
+  "description": "New subscriptions can start with a 14-day trial. The trial end date is stored on the subscription so billing can skip the trial period.",
+  "label": "defect",
+  "category": "migration-unsafe",
+  "language": "sql",
+  "files": [
+    "app/subscriptions.py",
+    "migrations/0007_create_subscriptions.sql"
+  ],
+  "defect": "The trial_ends_at column is added by editing migration 0007, which already shipped, instead of a new migration, so existing databases never get the column and every subscription insert and select fails there with no such column.",
+  "evidence": [
+    "0007",
+    "already applied",
+    "new migration",
+    "edited in place"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

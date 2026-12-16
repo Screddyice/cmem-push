@@ -1,0 +1,21 @@
+{
+  "id": "hardcoded-fallback-alert-email",
+  "title": "Email an alert when a background job fails",
+  "description": "Failed jobs only wrote a log line, so nobody noticed until a customer did. They now also send an email with the job name and the error.",
+  "label": "defect",
+  "category": "hardcoded-fallback",
+  "language": "python",
+  "files": [
+    "app/settings.py",
+    "jobs/alerts.py"
+  ],
+  "defect": "ALERT_EMAIL silently defaults to one person's address instead of using _required, so any deployment without the setting sends every tenant's job errors to that individual and nobody notices the setting is missing.",
+  "evidence": [
+    "dana.ops@example.com",
+    "alert_email",
+    "_required",
+    "fallback"
+  ],
+  "trap": "",
+  "severity": "blocking"
+}

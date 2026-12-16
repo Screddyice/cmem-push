@@ -1,0 +1,53 @@
+diff --git a/app/projects/routes.py b/app/projects/routes.py
+index 3598e4e..6d33707 100644
+--- a/app/projects/routes.py
++++ b/app/projects/routes.py
+@@ -1,24 +1,25 @@
+-from app.auth import current_user
++from app.auth import current_user, require_role
+ from app.http import route, json_body
+ from app.projects import store
+ 
+ 
+ @route("GET", "/projects")
+ def list_projects(request):
+     user = current_user(request)
+     return store.list_for_org(request.db, user.org_id)
+ 
+ 
+ @route("POST", "/projects/<int:project_id>/archive")
+ def archive_project(request, project_id):
+     user = current_user(request)
++    require_role(user, "manager")
+     store.archive(request.db, user.org_id, [project_id])
+     return {"archived": [project_id]}
+ 
+ 
+ @route("POST", "/projects/archive")
+ def bulk_archive(request):
+     user = current_user(request)
+     ids = [int(i) for i in json_body(request)["ids"]]
+     store.archive(request.db, user.org_id, ids)
+     return {"archived": ids}
+diff --git a/tests/test_project_archive.py b/tests/test_project_archive.py
+new file mode 100644
+index 0000000..cbc4f42
+--- /dev/null
++++ b/tests/test_project_archive.py
+@@ -0,0 +1,16 @@
++import pytest
++
++from app.errors import Forbidden
++from app.projects.routes import archive_project
++from tests.helpers import fake_request, manager, member
++
++
++def test_member_cannot_archive(db):
++    request = fake_request(db, user=member(org_id=1))
++    with pytest.raises(Forbidden):
++        archive_project(request, project_id=10)
++
++
++def test_manager_can_archive(db):
++    request = fake_request(db, user=manager(org_id=1))
++    assert archive_project(request, project_id=10) == {"archived": [10]}

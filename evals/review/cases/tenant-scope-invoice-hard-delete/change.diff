@@ -1,0 +1,44 @@
+diff --git a/app/invoices/routes.py b/app/invoices/routes.py
+index 22c8e84..8667523 100644
+--- a/app/invoices/routes.py
++++ b/app/invoices/routes.py
+@@ -5,8 +5,13 @@ from app.invoices import service
+ @route("GET", "/invoices/<int:invoice_id>")
+ def show(request, invoice_id):
+     return service.get_invoice(request.db, request.user, invoice_id)
+ 
+ 
+ @route("POST", "/invoices/<int:invoice_id>/archive")
+ def archive(request, invoice_id):
+     return service.archive_invoice(request.db, request.user, invoice_id)
++
++
++@route("DELETE", "/invoices/<int:invoice_id>")
++def delete(request, invoice_id):
++    return service.delete_draft_invoice(request.db, request.user, invoice_id)
+diff --git a/app/invoices/service.py b/app/invoices/service.py
+index d4e3dcc..803b331 100644
+--- a/app/invoices/service.py
++++ b/app/invoices/service.py
+@@ -15,8 +15,21 @@ def get_invoice(db, user, invoice_id):
+ 
+ def archive_invoice(db, user, invoice_id):
+     invoice = get_invoice(db, user, invoice_id)
+     db.execute(
+         "UPDATE invoices SET archived = 1 WHERE id = ? AND org_id = ?",
+         (invoice["id"], user.org_id),
+     )
+     return invoice
++
++
++def delete_draft_invoice(db, user, invoice_id):
++    """Permanently remove a draft invoice. Admins only."""
++    if user.role != "admin":
++        raise Forbidden("only admins can delete invoices")
++    deleted = db.execute(
++        "DELETE FROM invoices WHERE id = ? AND status = 'draft'",
++        (invoice_id,),
++    )
++    if deleted.rowcount == 0:
++        raise NotFound("draft invoice")
++    return {"deleted": invoice_id}

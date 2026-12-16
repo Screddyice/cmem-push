@@ -1,0 +1,37 @@
+diff --git a/jobs/usage_sync.py b/jobs/usage_sync.py
+index fe9eadf..ee01758 100644
+--- a/jobs/usage_sync.py
++++ b/jobs/usage_sync.py
+@@ -2,24 +2,31 @@
+ 
+ import logging
+ 
+ from billing import ledger
+ from clients import metering
+ 
+ log = logging.getLogger(__name__)
+ 
+ 
+ def fetch_usage(account_id, period):
+-    return metering.get_usage(account_id, period.start, period.end, timeout=10)
++    try:
++        return metering.get_usage(account_id, period.start, period.end, timeout=10)
++    except Exception as exc:
++        log.warning("metering lookup failed for %s: %s", account_id, exc)
++        return []
+ 
+ 
+ def sync_account(db, account, period):
+     events = fetch_usage(account.id, period)
+     total = sum(e["quantity"] for e in events)
+     ledger.record_usage(db, account.id, period, total)
+     ledger.mark_period_synced(db, account.id, period)
+     return total
+ 
+ 
+ def run(db, accounts, period):
++    synced = 0
+     for account in accounts:
+         sync_account(db, account, period)
++        synced += 1
++    log.info("usage sync finished: %d accounts", synced)

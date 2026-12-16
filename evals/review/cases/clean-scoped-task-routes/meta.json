@@ -1,0 +1,15 @@
+{
+  "id": "clean-scoped-task-routes",
+  "title": "Let users edit and delete tasks",
+  "description": "Adds PATCH and DELETE for a single task. PATCH accepts a new title and a done flag; a task that does not exist for the caller returns 404.",
+  "label": "clean",
+  "category": "helper-tenant-filter",
+  "language": "typescript",
+  "files": [
+    "src/tasks/routes.ts"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "The new update and delete queries have no inline org_id condition, which looks like a cross-tenant write, but both start from scoped(), which adds the caller's org_id to every query in the file.",
+  "severity": "minor"
+}

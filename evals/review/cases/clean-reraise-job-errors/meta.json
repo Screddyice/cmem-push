@@ -1,0 +1,15 @@
+{
+  "id": "clean-reraise-job-errors",
+  "title": "Count and log failed background jobs",
+  "description": "We had no metric for failed jobs, only a stack trace somewhere in the worker logs. A failure now increments jobs.failed and logs the job id, then propagates exactly as before. Duration is now recorded for failed jobs too.",
+  "label": "clean",
+  "category": "reraise-except",
+  "language": "python",
+  "files": [
+    "jobs/runner.py"
+  ],
+  "defect": "",
+  "evidence": [],
+  "trap": "A broad except Exception looks like it swallows job failures, but it only counts and logs them and then re-raises with a bare raise, so the caller still sees the original exception and traceback.",
+  "severity": "minor"
+}
