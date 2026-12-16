@@ -49,7 +49,7 @@ def binary() -> str:
         found = shutil.which(os.path.expanduser(named))
         if not found:
             raise RouterError(f"the model router was not found or cannot be run: {named} (CMEM_PUSH_ROUTER)")
-        return found
+        return os.path.abspath(found)  # the router is started in another folder, where a relative path is lost
     fallback = Path.home() / ".local" / "bin" / NAME
     found = shutil.which(NAME) or shutil.which(str(fallback))
     if not found:
@@ -93,7 +93,8 @@ def _result(done: proc.Result) -> RouterResult:
         said = _last_line(done.err) or _last_line(done.out) or "it printed nothing"
         raise RouterError(f"the model router gave no result (exit {done.code}): {said}")
     ok, attempts = entry.get("ok"), entry.get("attempts")
-    if not isinstance(ok, bool) or not isinstance(attempts, list) or not all(isinstance(a, dict) for a in attempts):
+    if (not isinstance(ok, bool) or not isinstance(attempts, list) or not all(isinstance(a, dict) for a in attempts)
+            or not isinstance(entry.get("served_models") or [], list)):
         raise RouterError(f"the model router's result has an unknown shape: {json.dumps(entry)[:300]}")
     if ok != (done.code == 0):  # the router exits 0 only when a model served; anything else is a broken router
         raise RouterError(f"the model router's exit code ({done.code}) does not agree with its result "

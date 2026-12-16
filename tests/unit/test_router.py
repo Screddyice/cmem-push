@@ -127,3 +127,17 @@ def test_a_bad_host_an_empty_task_or_a_missing_folder_never_reaches_the_router(f
     with blocked("no such folder"):
         router.run("claude", "task", tmp_path / "gone")
     assert fake_router.calls() == []
+
+
+def test_a_relative_router_path_is_read_from_where_the_command_was_run(fake_router, tmp_path, monkeypatch):
+    here = os.path.dirname(os.environ["CMEM_PUSH_ROUTER"])
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("CMEM_PUSH_ROUTER", "./" + os.path.basename(os.environ["CMEM_PUSH_ROUTER"]))
+    assert router.run("claude", "task", tmp_path).ok  # the router itself starts in tmp_path, not here
+
+
+@pytest.mark.parametrize("served", [1, True, "claude-opus-5-5", {"a": 1}])
+def test_served_models_that_are_not_a_list_are_an_unknown_shape(fake_router, tmp_path, served):
+    fake_router.set(entry={**SERVED, "served_models": served})
+    with blocked("unknown shape"):
+        router.run("claude", "task", tmp_path)
