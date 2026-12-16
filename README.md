@@ -678,6 +678,7 @@ cmem-push preflight                      # origin's staging against origin's pro
 cmem-push preflight --pr 7               # one pull request's head against production
 cmem-push preflight --from main --to v1.4.0   # any two refs, read-only
 cmem-push preflight --no-publish --out report.md
+cmem-push preflight --review             # the combined review: sets cmem-push/integration
 ```
 
 | Way of running | What is checked | Where the status goes |
@@ -698,6 +699,21 @@ cmem-push preflight --no-publish --out report.md
   while it was being fetched.
 - With `--json` the one object on stdout holds `ok`, `blocking`, `warnings`, `sections`, `from`,
   `to`, `status` and `summary`; the report text goes to stderr.
+
+**The combined review.** When two pull requests on staging changed the same file, `promote` also
+wants a `cmem-push/integration` success, because each was reviewed alone. `preflight --review` gives
+it: in place of the checks, it reads the commits production does not have as one diff and has it
+reviewed adversarially by the same code as `review` (a reviewer outside the author's model family,
+blocking findings put to a test before they block, the same merge score, asked about production).
+The status goes on the staging commit that was read, so a commit that landed in the meantime needs
+its own review. It needs models, so run it on your machine; CI never runs it.
+
+- Pass sets `success`, a blocking finding or a low score sets `failure` (exit 1), and with no reviewer
+  or no score it stops with exit 3 and sets nothing.
+- A diff that matches a secret pattern is sent to no model; the review fails and says where.
+- The report names the pull requests, the files more than one of them changed (see
+  `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
+  `--to` do not go with `--review` (exit 2).
 
 **The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
 both call. It takes the candidate (staging) and production, and returns a report with four

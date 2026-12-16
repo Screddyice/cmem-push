@@ -7,8 +7,8 @@ result with emit(args, data, text). Before run, cli sets args.repo (the root as 
 args.slug ("owner/name" or None), args.branch (None when detached), args.sha, args.config and
 args.detail, a dict saved with the ledger row. cli starts that dict with "scheduled": whether a
 schedule started the run (CMEM_PUSH_SCHEDULED=1, or GITHUB_EVENT_NAME=schedule); no command sets it
-itself. It is a fact for bench, never a permission: promote decides who may promote on its own. A module with NEEDS_REPO = False also runs outside
-a git repo; args.repo and args.config are then None.
+itself. It is a fact for bench, never a permission: promote decides who may promote on its own.
+A module with NEEDS_REPO = False also runs outside a git repo; args.repo and args.config are then None.
 """
 import argparse
 import importlib

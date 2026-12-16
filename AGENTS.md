@@ -194,6 +194,15 @@ could fail.
 
 Engines: `sqlite` in full; `postgres` through `psql` for the migration set and live drift.
 
+`preflight --review` is the combined review in place of the checks (`integration.py`). It pins the
+staging and production SHAs, reviews the production-to-staging diff once through the code `review`
+uses (`routing.route`, so never the author's model family; `judging.judge`, with each blocking
+finding put to `proving.Prover` before it blocks; the merge score asked into production), and sets
+`cmem-push/integration` on the staging SHA it read and on no other. A diff that matches a secret
+pattern goes to no model and fails. No reviewer or no score is exit 3 and sets no status. It takes
+no `--pr`, `--from` or `--to`; `--no-publish` reviews and sets nothing. It needs models, so CI never
+runs it.
+
 ### `promote`: staging to production
 
 Requires `cmem-push/staging` success on the staging head and a passing preflight. It pins the
