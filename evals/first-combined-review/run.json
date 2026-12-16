@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-16",
+  "staging": "8b8d83563b312ff6a1ab61356641acc2928fd13f",
+  "production": "22320ec5c97ea61a4c6d5feafdb5fda350d438d1",
+  "diff_bytes": 2444095,
+  "files": 381,
+  "pieces": 102,
+  "seconds": 10030,
+  "blocking": 93,
+  "minor": 250,
+  "outcome": "fail"
+}
