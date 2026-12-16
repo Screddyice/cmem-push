@@ -18,7 +18,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 
-from . import proc
+from . import mcp
 from .secrets import has_secret
 
 SOURCES = (("corpus", "CMEM_PUSH_LESSONS_CORPUS", "corpus_search", "task"),
@@ -90,37 +90,28 @@ def _ask(variable: str, tool: str, arguments: dict, timeout) -> str:
     if not command:
         raise _Down(f"not set up ({variable} names no command)")
     command[0] = os.path.expanduser(command[0])
-    messages = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "cmem-push", "version": "1"}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
-    ]
-    done = proc.run(command, input="".join(json.dumps(message) + "\n" for message in messages), timeout=timeout)
+    done = mcp.call(command, tool, arguments, timeout)
     if done.missing:
         raise _Down(f"could not start {command[0]}")
     if done.timed_out:
         raise _Down(f"timed out after {timeout}s")
-    for line in done.out.splitlines():
-        try:
-            reply = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(reply, dict) or reply.get("id") != 2:
-            continue
-        result = reply.get("result")
-        if "error" in reply or not isinstance(result, dict):
-            raise _Down("refused the call")
-        content = result.get("content")
-        texts = [part["text"] for part in (content if isinstance(content, list) else [])
-                 if isinstance(part, dict) and isinstance(part.get("text"), str)]
-        said = "".join(texts)
-        if result.get("isError"):
-            raise _Down(f"answered with an error: {' '.join(said.split())[:120]}")
-        if not texts:  # an empty text is a source that found nothing; no text at all is not an answer
-            raise _Down("answered with no text")
-        return said
-    raise _Down(f"gave no answer (exit {done.code})")
+    if "error" in (mcp.answer(done.out, 1) or {}):
+        raise _Down("refused the handshake")
+    reply = mcp.answer(done.out, 2)
+    if reply is None:
+        raise _Down(f"gave no answer (exit {done.code})")
+    result = reply.get("result")
+    if "error" in reply or not isinstance(result, dict):
+        raise _Down("refused the call")
+    content = result.get("content")
+    texts = [part["text"] for part in (content if isinstance(content, list) else [])
+             if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    said = "".join(texts)
+    if result.get("isError"):
+        raise _Down(f"answered with an error: {' '.join(said.split())[:120]}")
+    if not texts:  # an empty text is a source that found nothing; no text at all is not an answer
+        raise _Down("answered with no text")
+    return said
 
 
 def _parse(text: str) -> list[tuple]:

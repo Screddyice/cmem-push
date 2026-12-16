@@ -5,8 +5,9 @@ It is started as `lessons_mcp <name>`. State file (JSON, path in CMEM_PUSH_FAKE_
     {"<name>": {"text": "what the tool answers", "mode": "ok"}}
 A "result" in place of "text" is the whole tools/call result, sent as it is.
 Modes: "ok"; "is_error" answers with isError; "rpc_error" answers with a JSON-RPC error; "garbage"
-prints a line that is not JSON; "silent" prints nothing; "exit" exits 1 before reading; "hang" sleeps
-for "seconds" (default 30). Every tools/call is appended to <state file>.log as {"source", "name",
+prints a line that is not JSON and ends; "silent" ends without an answer; "never" reads the call and
+never answers it; "init_error" refuses initialize and would still answer the call; "exit" exits 1
+before reading; "hang" sleeps for "seconds" (default 30). Every tools/call is appended to <state file>.log as {"source", "name",
 "arguments"}.
 """
 import json
@@ -27,16 +28,20 @@ if mode == "hang":
 for line in sys.stdin:
     message = json.loads(line)
     reply = {"jsonrpc": "2.0", "id": message.get("id")}
-    if message.get("method") == "initialize":
+    if message.get("method") == "initialize" and mode == "init_error":
+        reply["error"] = {"code": -32602, "message": "unsupported protocol version"}
+    elif message.get("method") == "initialize":
         reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
     elif message.get("method") == "tools/call":
         with open(path + ".log", "a", encoding="utf-8") as log:
             log.write(json.dumps({"source": name, **message["params"]}) + "\n")
-        if mode == "silent":
+        if mode == "never":
             continue
+        if mode == "silent":
+            break
         if mode == "garbage":
             print("this line is not JSON", flush=True)
-            continue
+            break
         if mode == "rpc_error":
             reply["error"] = {"code": -32000, "message": "internal error"}
         elif "result" in state:

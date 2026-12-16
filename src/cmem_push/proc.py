@@ -4,10 +4,14 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 
 # Children running now, so halt() can stop the ones other threads started: Ctrl-C reaches only the main one.
 _LIVE, _LIVE_LOCK, _HALTED = set(), threading.Lock(), threading.Event()
+
+GRACE = 2     # seconds a command that was talked to gets to end by itself once its input is closed
+PAUSE = 0.01  # seconds between two looks at what it has said
 
 
 @dataclass(frozen=True)
@@ -50,7 +54,34 @@ def _text(raw) -> str:
     return (raw or b"").decode("utf-8", errors="replace")
 
 
-def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
+def _bytes(text) -> bytes:
+    return text.encode("utf-8", errors="replace")
+
+
+def _talk(child, text, reply, out_file, deadline) -> None:
+    """Send text, then whatever reply() answers to the output so far, until it answers None or the child ends."""
+    pipe, left, seen = child.stdin.fileno(), _bytes(text), 0
+    os.set_blocking(pipe, False)  # a child that does not read must not hold us past the deadline
+    while child.poll() is None:
+        size = os.fstat(out_file.fileno()).st_size
+        if size > seen:
+            seen = size
+            more = reply(_text(os.pread(out_file.fileno(), size, 0)))  # pread: the child writes at the shared offset
+            if more is None:
+                return
+            left += _bytes(more)
+        try:
+            left = left[os.write(pipe, left):] if left else left
+        except BlockingIOError:
+            pass
+        except BrokenPipeError:  # it closed its input, but it may still answer
+            left = b""
+        if deadline is not None and time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(child.args, None)
+        time.sleep(PAUSE)
+
+
+def run(cmd, cwd=None, input=None, timeout=None, env=None, reply=None) -> Result:
     """Run cmd: a list of arguments, or a string for the shell. env is merged over the environment.
 
     A non-zero exit never raises. Without input the child reads an empty stdin. Output that is not
@@ -58,6 +89,10 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
     The child runs in its own session, so a timeout or Ctrl-C stops every process it started, and it
     cannot stop to ask a question on the terminal. run() returns when the command itself ends; a
     process it left running in the background is not waited for.
+
+    With reply the command is talked to: input is sent first, and each time there is more output
+    reply(all output so far) gives the text to send next, "" to go on waiting, or None when it has what
+    it needs. Only then is the command's input closed, and it has GRACE seconds to end before it is stopped.
     """
     shell = isinstance(cmd, str)
     # Output goes to files, not pipes: a pipe stays open while any process the command started holds it,
@@ -82,9 +117,19 @@ def run(cmd, cwd=None, input=None, timeout=None, env=None) -> Result:
             if not isinstance(exc, FileNotFoundError):  # it is there, but it may not be run: not "missing"
                 return Result(126, "", f"cannot run {cmd if shell else cmd[0]}: {exc.strerror or exc}")
             return Result(127, "", str(exc), missing=True)
+        deadline = None if timeout is None else time.monotonic() + timeout
         with child:
             try:
-                child.communicate(None if input is None else input.encode("utf-8", errors="replace"), timeout=timeout)
+                if reply is None:
+                    child.communicate(None if input is None else _bytes(input), timeout=timeout)
+                else:
+                    _talk(child, input, reply, out_file, deadline)
+                    child.stdin.close()
+                    try:
+                        child.wait(GRACE if deadline is None else max(0, min(GRACE, deadline - time.monotonic())))
+                    except subprocess.TimeoutExpired:  # it has said what was asked of it, so this is no timeout
+                        _stop(child)
+                        child.wait()
             except subprocess.TimeoutExpired:
                 _stop(child)
                 out, err = said()  # what it said before the timeout often says why it hung
