@@ -27,6 +27,11 @@ Nothing about Claude Mem is hardcoded. Its settings are a recipe (`recipes/claud
 same commands work in any repo. Without write access to a repo the commands run in advisory mode:
 they judge and report but change nothing.
 
+The pipeline measures itself. `eval` runs the reviewers against 24 changes with known answers,
+`bench` shows where each run spends its time and which steps never catch anything, and `policy`
+turns both into a recommended reviewer order and pass mark. It recommends; it never changes the
+settings itself.
+
 ## Install
 
 _Not built yet._
