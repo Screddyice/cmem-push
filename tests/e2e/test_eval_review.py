@@ -255,3 +255,13 @@ def test_resume_refuses_a_selection_of_the_same_size_that_holds_other_cases(benc
     code, answer, _ = bench("review", "--resume", "--cases", "tenant-*")  # also two cases, but not the same two
     assert code == 2 and "clean-move" in answer["error"]
     assert len(peers_asked(bench)) == before and {case for case, _ in rows()} == {"tenant-a", "clean-move"}
+
+
+def test_a_merge_score_jev_answered_without_a_number_is_not_stored_and_resume_asks_it_again(bench):
+    bench.jury.set(chain=["devin"], peers={"devin": CHANGES})
+    bench.jev.set(answers={**JEV, "safe_to_merge": {"noul": 1.7}}, cost=0.001)
+    code, answer, _ = bench("review")
+    assert code == 3 and "safe_to_merge" in answer["error"] and rows() == {}, "JEV's bad reply is not the reviewer's error"
+    bench.jev.set(answers=JEV, cost=0.001)
+    code, answer, err = bench("review", "--resume")
+    assert code == 0 and len(rows()) == 3 and all(not row["error"] for row in rows().values()), err

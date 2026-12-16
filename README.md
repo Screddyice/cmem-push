@@ -1057,9 +1057,9 @@ printed one per line: caught, seen but not stopped, missed, false alarm, or the 
   miss.
 - A reviewer that timed out or gave no usable reply gets a result with the error. An error is never
   a pass.
-- When JEV does not answer, `eval` stores nothing for that reviewer answer. Three in a row end the
-  run. Either way the command exits 3, because the measurement is not complete, and `--resume` asks
-  those again.
+- When JEV does not answer, or answers without a usable number, `eval` stores nothing for that
+  reviewer answer. Three in a row end the run. Either way the command exits 3, because the
+  measurement is not complete, and `--resume` asks those again.
 - When an answer may not go to JEV at all, because it matches the secret pattern or is too long for
   JEV to read whole, `eval` stores it as that reviewer's error. Live `review` could not use such an
   answer either, and asking again would not change it.
