@@ -230,7 +230,9 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
 
     A red run alone does not show that a changed test failed: the base may be red without them. Unless
     known() says what fails there, the same run is made once more without the change's tests. Only a failure
-    that is not in that run counts, and when the failures cannot be told apart the proof is blocked.
+    that is not in that run counts, and when the failures cannot be told apart the proof is blocked. A run
+    that is red and names no test may have hidden an old failure, so then only a failure named in a test
+    file the change adds counts.
     """
     settled = before(cfg, names, reason)
     if settled:
@@ -245,6 +247,12 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
 
     def red_before(ran) -> None:  # a red base is a fact about the base, not a failed step of this change
         ran.outcome, ran.why = "ok", "the base code fails without the changed tests too"
+
+    def brought(failures: list) -> list:
+        """The failures whose name starts with a test file the change adds. A moved or edited file may hold old tests."""
+        added = gitio.git(repo, "diff", "-M", "--diff-filter=A", "--name-only", "-z", base, head).split("\0")
+        files = "|".join(re.escape(name) for name in there if name in added)
+        return [one for one in failures if files and re.match(rf"(?:\./)?(?:{files})(?:[:\s]|$)", one)]
 
     def without() -> Ran | None:
         """The same run with each changed test file as the base has it, or None when it has none to run."""
@@ -272,16 +280,20 @@ def red_first(args, cfg, repo, base: str, head: str, names, reason: str = "", kn
             return
         red = bool(old or (plain and plain.code))
         old = old or set(named(plain) if plain else [])
-        proof.failures = [name for name in names_now if name not in old]
-        if names_now and not proof.failures:
+        new = [name for name in names_now if name not in old]
+        proof.failures = new if old or not red else brought(new)
+        if names_now and not new:
             proof.status = "not_red"
             ran.why = proof.why = ("the changed tests add no failure on the base code: every test that fails "
                                    "there already failed before the change")
-        elif red and not (names_now and old):
+        elif red and not proof.failures:
             proof.status, ran.outcome = "blocked", "blocked"
             ran.why = proof.why = (
                 "the run on the base code failed and named no test, and the base has failing tests of its own, so "
                 "nothing shows the failure is new" if known and pattern else
+                "the run on the base code fails without the changed tests too and names no test there, so nothing "
+                f"shows that the failures are new: {', '.join(new[:5])}. A failure counts then only when its name starts "
+                "with a test file the change adds. Make the base pass, or use --no-tests-reason" if new else
                 "the run on the base code fails without the changed tests too, so nothing shows that a changed test "
                 "failed there. Set commands.failures to a pattern that names failing tests, or use --no-tests-reason")
         else:

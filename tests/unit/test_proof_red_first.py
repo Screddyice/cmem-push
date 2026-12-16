@@ -243,3 +243,53 @@ def test_a_run_without_the_changed_tests_that_cannot_finish_blocks_the_proof(arg
     monkeypatch.setattr(proof.proc, "run", run)
     found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed=OLD))
     assert found.status == "blocked" and "timed out" in found.why
+
+
+GATE = "sh run-tests.sh; echo coverage is under the limit; exit 1"  # red with or without the change, and names no test for it
+
+
+def test_a_failure_named_in_a_new_test_file_is_the_proof_on_a_base_that_is_red_with_no_name(args, git_repo, branch):
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed={"tests/test_old.sh": "true\n"},
+                  test=GATE, failures=NAMED)
+    found = prove(args, git_repo, made)
+    assert (found.status, found.failures) == ("proved", ["tests/test_value.sh"]), found.why
+    assert [(step["name"], step["outcome"]) for step in args.detail["steps"]] == [("red-first", "ok"),
+                                                                                 ("red-first:without", "ok")]
+
+
+def test_an_old_failure_the_run_without_the_changed_tests_did_not_name_proves_nothing(args, git_repo, branch):
+    crash = "[ -e tests/test_value.sh ] || { echo crashed; exit 2; }; sh run-tests.sh"
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": PASSES}, seed=OLD, test=crash,
+                                         failures=NAMED))
+    assert (found.status, found.failures) == ("blocked", []) and "tests/test_old.sh" in found.why, found.why
+    assert "--no-tests-reason" in found.why and "Set commands.failures" not in found.why, "it is set already"
+
+
+@pytest.mark.parametrize("changed, status, failures", [
+    (WANTS_TWO, "proved", ["tests/test_value.sh"]), (PASSES, "blocked", [])], ids=["new-test-fails", "new-test-passes"])
+def test_beside_a_failure_nothing_explains_only_the_new_test_file_decides(args, git_repo, branch, changed, status, failures):
+    crash = "[ -e tests/test_value.sh ] || { echo crashed; exit 2; }; sh run-tests.sh"
+    found = prove(args, git_repo, branch({"value.txt": "2\n", "tests/test_value.sh": changed}, seed=OLD, test=crash,
+                                         failures=NAMED))
+    assert "FAILED tests/test_old.sh" in found.ran.output, "the old failure is there in both cases"
+    assert (found.status, found.failures) == (status, failures), "and it is never credited"
+
+
+@pytest.mark.parametrize("name, status", [
+    ("tests/test_value.sh", "proved"), ("./tests/test_value.sh::one", "proved"), ("tests/test_old.sh", "blocked"),
+    ("tests/test_old.sh[tests/test_value.sh]", "blocked"), ("tests/test_value.sh.old", "blocked"),
+    ("more/tests/test_value.sh", "blocked"), ("TestValue", "blocked")])
+def test_only_a_name_that_starts_with_the_new_test_file_is_tied_to_it(args, git_repo, branch, name, status):
+    says = f"[ ! -e tests/test_value.sh ] || echo 'FAILED {name}'; exit 1"
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": WANTS_TWO}, seed=OLD, test=says, failures=NAMED)
+    assert prove(args, git_repo, made).status == status
+
+
+@pytest.mark.parametrize("was", ["tests/test_value.sh", "tests/test_before.sh"], ids=["edited", "moved"])
+def test_a_test_file_the_base_already_had_is_not_new_though_its_failure_has_a_name(args, git_repo, branch, was):
+    old = "# an old test that is red on the base\n" * 5 + WANTS_TWO
+    crash = f"[ ! -e {was} ] || ! grep -q old {was} || grep -q edited {was} || {{ echo crashed; exit 2; }}; {GATE}"
+    made = branch({"value.txt": "2\n", "tests/test_value.sh": old + "# edited\n"}, seed={"tests/test_old.sh": "true\n", was: old},
+                  removed=[] if was == "tests/test_value.sh" else [was], test=crash, failures=NAMED)
+    found = prove(args, git_repo, made)
+    assert "FAILED tests/test_value.sh" in found.ran.output and found.status == "blocked", found.why

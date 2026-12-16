@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from cmem_push import config, gh, triage_facts as facts, triage_landed as landed
+from cmem_push import config, gh, jury, triage_facts as facts, triage_landed as landed, triage_verdict
+from fakes.model_fakes import fake_jev, fake_jury  # noqa: F401
 from fakes.pr_fakes import pr_world  # noqa: F401
 
 LINES = "".join(f"line {n}\n" for n in range(1, 31))
@@ -127,8 +128,27 @@ def test_unresolved_threads_and_maintainer_comments_are_facts(world):
                                                                              ("maint", False, "a.txt")]
     assert found["threads"][0]["body"] == "P1: the token is logged"
     said, = found["maintainer_comments"]
-    assert said["author"] == "maint" and said["body"].startswith("Hold this") and len(said["body"]) <= 400
+    assert said["author"] == "maint" and said["body"].startswith("Hold this")
+    shown = triage_verdict.facts_text(found)
+    assert "Hold this until the release. xxx" in shown and "[clipped to fit]" in shown and "x" * 400 not in shown
     assert [(c["author"], c["created_at"]) for c in found["comments"]][-1] == ("octo", "2026-12-12T00:00:00Z")
+
+
+SECRET = "ghp_" + "a1B2" * 9
+
+
+@pytest.mark.parametrize("before", ["x" * 900 + " ", "x" * 385 + " "], ids=["after-the-limit", "across-the-limit"])
+@pytest.mark.parametrize("where", ["threads", "comments"])
+def test_a_secret_past_what_is_shown_of_a_thread_or_comment_reaches_no_model(world, fake_jury, fake_jev, where, before):
+    world.pr(7, [("a.txt", "a\n")])
+    getattr(world, where)(7, [{"author": "maint", "association": "OWNER", "body": before + SECRET}])
+    world.publish()
+    fake_jury.set(chain=["codex"], peers={"codex": {"verdict": "approve", "summary": "MERGE: fine.", "findings": []}})
+    fake_jev.set(answers={"verdict": {"choice": "MERGE", "confidence": 0.95, "probabilities": {"MERGE": 0.95}}})
+    found = triage_verdict.judge(jury.Run(), config.load(world.repo.path), gather(world, 7), "Adds a.", "+a\n", "",
+                                 ["codex"], "claude")
+    assert not found.settled and found.by == "rule" and "secret pattern" in found.reason
+    assert fake_jury.calls() == [] and fake_jev.calls() == []
 
 
 def test_a_graphql_error_is_a_failed_call_not_no_threads(world):
