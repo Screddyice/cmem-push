@@ -191,3 +191,81 @@ def test_a_folder_that_is_gone_is_not_reported_as_git_missing(git_repo, tmp_path
     with pytest.raises(gitio.GitError) as caught:
         gitio.git(tmp_path / "gone", "status")
     assert "git not found" not in str(caught.value) and "no such directory" in str(caught.value)
+
+
+def test_git_missing_is_blocked_and_never_reads_as_no_repo(git_repo, tmp_path, monkeypatch):
+    """Without git nothing is known about the folder: that is exit 3, not the usage error "not a repo"."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    for call in (lambda: gitio.root(git_repo.path), lambda: gitio.git(git_repo.path, "status")):
+        with pytest.raises(gitio.GitError) as caught:
+            call()
+        assert str(caught.value) == "git not found" and caught.value.exit_code == 3
+
+
+def test_head_sha_of_an_annotated_tag_is_the_commit_not_the_tag_object(git_repo):
+    commit = git_repo.git("rev-parse", "HEAD")
+    git_repo.git("tag", "-a", "v1", "-m", "release")
+    assert git_repo.git("rev-parse", "v1") != commit
+    assert gitio.head_sha(git_repo.path, "v1") == commit
+
+
+def test_ancestry_of_a_ref_that_does_not_exist_is_an_error_not_a_no(git_repo):
+    """git exits 128 here. Read as "not an ancestor", promote would act on a question nobody answered."""
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.is_ancestor(git_repo.path, "no-such-ref", "HEAD")
+    assert "cannot compare" in str(caught.value) and caught.value.exit_code == 3
+    with pytest.raises(gitio.GitError):
+        gitio.is_ancestor(git_repo.path, "HEAD", "1" * 40)
+
+
+def test_a_worktree_of_a_local_branch_is_detached_so_the_branch_stays_free(git_repo, tmp_path):
+    git_repo.git("branch", "feat")
+    tree = gitio.worktree_add(git_repo.path, tmp_path / "wt", "feat")
+    assert gitio.branch(tree) is None
+    git_repo.git("checkout", "-q", "feat")  # git refuses this when another work tree holds the branch
+
+
+def test_fetch_drops_a_branch_that_was_deleted_on_the_remote(git_repo):
+    """Config picks staging as the base when origin/staging exists, so a stale one must not linger."""
+    assert gitio.ref_exists(git_repo.path, "origin/staging")
+    git_repo.git("push", "-q", "origin", "--delete", "staging", cwd=git_repo.path)
+    git_repo.git("update-ref", "refs/remotes/origin/staging", "HEAD")  # as if this clone never saw the delete
+    gitio.fetch(git_repo.path)
+    assert not gitio.ref_exists(git_repo.path, "origin/staging")
+
+
+def test_push_with_a_lease_stops_a_fast_forward_when_the_remote_moved(git_repo):
+    """The remote moved to a commit inside the one being pushed. Without the lease git would just go on."""
+    repo = git_repo.path
+    seen = gitio.head_sha(repo)
+    moved = git_repo.commit("one.txt", "1\n")
+    sha = git_repo.commit("two.txt", "2\n")
+    git_repo.git("push", "-q", "origin", f"{moved}:refs/heads/main")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(repo, f"{sha}:refs/heads/main", lease=f"main:{seen}")
+    assert "stale info" in str(caught.value)
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == moved
+
+
+@pytest.mark.parametrize("lease", ["main", "main:", ":{old}", ":"])
+def test_a_push_lease_needs_both_the_branch_and_the_sha(git_repo, lease):
+    old = gitio.head_sha(git_repo.path)
+    sha = git_repo.commit("new.txt", "hello\n")
+    with pytest.raises(gitio.GitError) as caught:
+        gitio.push(git_repo.path, f"{sha}:refs/heads/main", lease=lease.format(old=old))
+    assert 'must be "branch:sha"' in str(caught.value)
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == old
+
+
+def test_a_lease_on_another_branch_than_the_one_pushed_is_refused(git_repo):
+    """git checks a lease only on the branch it names; the branch being pushed would go unguarded."""
+    repo = git_repo.path
+    old = gitio.head_sha(repo)
+    sha = git_repo.commit("new.txt", "hello\n")
+    for refspec in (f"{sha}:refs/heads/main", f"{sha}:main"):
+        with pytest.raises(gitio.GitError) as caught:
+            gitio.push(repo, refspec, lease=f"staging:{old}")
+        assert "lease" in str(caught.value) and "main" in str(caught.value)
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == old
+    gitio.push(repo, f"{sha}:refs/heads/main", lease=f"refs/heads/main:{old}")
+    assert git_repo.git("ls-remote", "origin", "refs/heads/main").split()[0] == sha

@@ -5,6 +5,7 @@ from pathlib import Path
 from .. import cli, config, gh, proc
 
 NEEDS_REPO = False
+TIMEOUT = 30  # seconds for one tool to answer
 
 
 def register(subparsers):
@@ -13,7 +14,7 @@ def register(subparsers):
 
 
 def _command(name: str, cmd: list[str]) -> dict:
-    result = proc.run(cmd, timeout=30)
+    result = proc.run(cmd, timeout=TIMEOUT)
     said = (result.out or result.err).strip().splitlines()
     return {"name": name, "required": True, "ok": result.ok, "detail": said[0] if said else ""}
 

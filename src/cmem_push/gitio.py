@@ -128,10 +128,11 @@ def push(repo, refspec, remote="origin", lease=None) -> None:
     """Push refspec ("source:branch") as a fast-forward. It never deletes a branch or rewrites one.
 
     lease="branch:sha" pushes only if the remote branch is still at sha. With a lease git would also
-    replace history, so the source must contain sha or nothing is pushed.
+    replace history, so the source must contain sha or nothing is pushed. git checks a lease only on
+    the branch it names, so that must be the branch being pushed to.
     """
     _plain(remote, refspec)
-    source = refspec.partition(":")[0]
+    source, _, target = refspec.partition(":")
     if not source or source.startswith("+"):
         raise GitError(f"refusing to push {refspec!r}: it would delete or overwrite a branch")
     options = []
@@ -139,6 +140,8 @@ def push(repo, refspec, remote="origin", lease=None) -> None:
         branch, _, sha = lease.partition(":")
         if not branch or not sha:
             raise GitError(f'a push lease must be "branch:sha", not {lease!r}')
+        if branch.removeprefix("refs/heads/") != (target or source).removeprefix("refs/heads/"):
+            raise GitError(f"the lease is on {branch} but the push goes to {target or source}")
         if not is_ancestor(repo, sha, source):
             raise GitError(f"refusing to push {source} over {branch}: it does not contain {sha}")
         options = [f"--force-with-lease={lease}"]

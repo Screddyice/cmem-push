@@ -70,6 +70,8 @@ def load(repo) -> Config:
     if path.exists():
         try:
             data = json.loads(path.read_text())
+        except OSError as exc:  # a folder of that name, or a file this user may not read
+            raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from None
         except ValueError as exc:
             raise ConfigError(f"{path}: invalid JSON ({exc})") from None
         if not isinstance(data, dict):

@@ -19,3 +19,9 @@ def test_to_markdown_shows_result_findings_and_sections():
     assert "FAILED" in text and "- schema drift" in text and "- slow" in text
     assert "## Schema\n\ntable x differs" in text
     assert "PASSED" in Report().to_markdown()
+
+
+def test_to_markdown_has_no_empty_headings_and_trims_section_bodies():
+    assert Report().to_markdown() == "**Result: PASSED**\n"
+    text = Report(ok=False, warnings=["slow"], sections={"Schema": "\n\ntable x differs\n\n"}).to_markdown()
+    assert text == "**Result: FAILED**\n\n### Warnings\n\n- slow\n\n## Schema\n\ntable x differs\n"

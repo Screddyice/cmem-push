@@ -12,6 +12,7 @@ PR_FIELDS = ("number,title,body,url,state,isDraft,author,baseRefName,headRefName
 PR_LIMIT = 1000  # pr_list asks for this many and fails when it gets them, so a cut-off list is never used
 MERGE_METHODS = ("merge", "squash", "rebase")
 STATUS_STATES = ("error", "failure", "pending", "success")
+TIMEOUT = 120  # seconds for one gh call; a gh that hangs is a failed call
 
 
 class GhError(CmemError):
@@ -28,7 +29,7 @@ def binary() -> str:
 
 def run(args, input=None) -> str:
     """Run gh with args and return its stdout."""
-    result = proc.run([binary(), *map(str, args)], input=input, timeout=120)
+    result = proc.run([binary(), *map(str, args)], input=input, timeout=TIMEOUT)
     if result.missing:
         raise GhError(f"gh not found: {binary()}", missing=True)
     if not result.ok:

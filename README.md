@@ -73,9 +73,10 @@ What is left out is detected:
   scripts, then `pyproject.toml` (pytest and ruff). A later file is read only when a command is
   still not found. Set a command to `""` to switch it off.
 
-A config file that is not valid JSON, or that gives a key the wrong type (`"threshold": "high"`,
-`"hosted": "false"`), stops the command with exit code 2 and names the file and the key. `base` and
-`production` must be branch names. A value that would switch a gate off is refused the same way:
+A config file that cannot be read, is not valid JSON, or gives a key the wrong type
+(`"threshold": "high"`, `"hosted": "false"`), stops the command with exit code 2 and names the file
+and the key. `base` and `production` must be branch names. A value that would switch a gate off is
+refused the same way:
 `review.threshold` must be above 0 and at most 1, and `review.max_rounds`, `limits.diff_bytes` and
 `limits.files` must be 1 or more. `trusted_reviewers` and `data_checks` are lists of names, with no
 empty entries. Keys `cmem-push` does not know are kept as they are.
@@ -105,7 +106,8 @@ or `gh` is missing or `gh` is not signed in.
 The tools `cmem-push` starts (`git`, `gh` and later your own lint, test and deploy commands) run
 without a terminal. They cannot stop to ask for a password, so sign in first (`gh auth login`, an
 SSH agent or a credential helper). When one runs out of time, it and everything it started is
-stopped.
+stopped. One `gh` call gets 120 seconds, and each tool `doctor` asks gets 30; a tool that hangs
+is reported as a failed call (exit 3).
 
 ## Development
 
@@ -117,6 +119,9 @@ python3 -m pytest -q                 # everything
 python3 -m pytest -q tests/e2e       # only the end-to-end tests
 PYTHONPATH=src python3 -m cmem_push doctor
 ```
+
+When you add behaviour, break the new line on purpose and check that a test fails. A test that
+still passes with the line broken proves nothing.
 
 Tests never reach the network or your real tools. `tests/conftest.py` gives every test a temp
 `HOME` and `CMEM_PUSH_HOME`, and these fixtures:
@@ -140,7 +145,8 @@ should never do by accident:
   `--output=x`, and git or `gh` would read it as an option.
 - `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`) or forces
   one (`+source:branch`). With `lease="branch:sha"` it pushes only if the remote branch is still at
-  `sha` and the source contains `sha`.
+  `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git
+  checks a lease on that branch alone.
 - `gh.pr_merge` needs the head SHA that was checked and merges only while the PR is still at it.
 - A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
   as "no PRs" or "no statuses".

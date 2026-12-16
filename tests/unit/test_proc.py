@@ -1,5 +1,9 @@
+import os
+import subprocess
 import sys
 import time
+
+import pytest
 
 from cmem_push import proc
 
@@ -62,3 +66,37 @@ def test_a_working_directory_that_is_gone_is_not_a_missing_binary(tmp_path):
     result = proc.run(py("print('hi')"), cwd=tmp_path / "gone")
     assert not result.ok and not result.missing
     assert "no such directory" in result.err and "gone" in result.err
+
+
+def test_the_child_never_reads_the_callers_stdin():
+    """pytest hands tests an empty stdin, so the caller here is a process whose stdin has text in it."""
+    code = ("import sys; from cmem_push import proc; "
+            "print(proc.run([sys.executable, '-c', 'import sys; print(repr(sys.stdin.read()))']).out)")
+    done = subprocess.run(py(code), input="for the caller only", capture_output=True, text=True, timeout=30,
+                          env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    assert done.stdout.strip() == "''", done.stderr
+
+
+def test_env_is_added_to_the_environment_not_put_in_its_place(monkeypatch):
+    monkeypatch.setenv("CMEM_KEPT", "still-here")
+    code = "import os; print(os.environ['CMEM_KEPT'], os.environ['CMEM_X'], 'PATH' in os.environ)"
+    assert proc.run(py(code), env={"CMEM_X": "added"}).out.split() == ["still-here", "added", "True"]
+
+
+def test_a_shell_command_that_does_not_exist_is_missing_too():
+    result = proc.run("cmem-no-such-tool --version")
+    assert result.missing and result.code == 127 and not result.ok
+    assert not proc.run("exit 3").missing
+
+
+def test_ctrl_c_stops_what_the_command_started(tmp_path, monkeypatch):
+    late = tmp_path / "late"
+
+    def interrupted(self, *args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        proc.run(f"(sleep 1; touch '{late}') & wait")
+    time.sleep(1.5)
+    assert not late.exists(), "a process the command started outlived Ctrl-C"

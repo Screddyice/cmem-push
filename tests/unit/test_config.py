@@ -1,5 +1,9 @@
 import json
 import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -207,3 +211,105 @@ def test_a_threshold_that_is_not_a_real_number_is_a_config_error(git_repo, numbe
     with pytest.raises(config.ConfigError) as caught:
         config.load(git_repo.path)
     assert caught.value.exit_code == 2 and "review.threshold" in str(caught.value)
+
+
+def test_a_key_that_is_not_there_is_an_error_not_none(git_repo):
+    """cfg.review.treshold read as None would switch a gate off without a word."""
+    cfg = config.load(git_repo.path)
+    with pytest.raises(AttributeError):
+        cfg.review.treshold
+    with pytest.raises(AttributeError):
+        cfg.nope
+
+
+def test_one_load_cannot_change_the_defaults_of_the_next(git_repo):
+    first = config.load(git_repo.path)
+    first.review.trusted_reviewers.append("mallory")
+    first.database.data_checks.append("x")
+    first.deploy.smoke["staging"] = "true"
+    again = config.load(git_repo.path)
+    assert again.review.trusted_reviewers == [] and again.database.data_checks == []
+    assert again.deploy.smoke.staging == ""
+
+
+def test_repo_is_the_root_even_when_loaded_from_a_subdirectory(git_repo):
+    sub = git_repo.path / "a" / "b"
+    sub.mkdir(parents=True)
+    assert config.load(sub).repo == git_repo.path
+
+
+def test_the_smallest_limits_that_still_gate_are_accepted(git_repo):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps(
+        {"review": {"max_rounds": 1}, "limits": {"diff_bytes": 1, "files": 1}}))
+    cfg = config.load(git_repo.path)
+    assert (cfg.review.max_rounds, cfg.limits.diff_bytes, cfg.limits.files) == (1, 1, 1)
+
+
+def test_a_config_file_that_cannot_be_read_is_a_config_error(git_repo):
+    (git_repo.path / ".cmem-push.json").mkdir()
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2 and ".cmem-push.json" in str(caught.value)
+
+
+def test_pyproject_with_a_tool_that_is_not_a_table_is_a_config_error(git_repo):
+    (git_repo.path / "pyproject.toml").write_text("tool = 5\n")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert caught.value.exit_code == 2 and "pyproject.toml" in str(caught.value)
+
+
+def test_pyproject_e2e_needs_pytest_and_the_e2e_folder(git_repo):
+    (git_repo.path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    assert config.load(git_repo.path).commands == {"lint": "", "test": "python3 -m pytest -q", "e2e": ""}
+    (git_repo.path / "tests" / "e2e").mkdir(parents=True)
+    (git_repo.path / "pyproject.toml").write_text("[tool.ruff]\n")
+    assert config.load(git_repo.path).commands == {"lint": "ruff check .", "test": "", "e2e": ""}
+
+
+def test_only_a_real_makefile_target_counts(git_repo):
+    """A variable (test := x), a recipe line and a longer name (pretest:) are not the target `test`."""
+    (git_repo.path / "Makefile").write_text(
+        "test := pytest\nlint:= ruff\npretest:\n\t@echo e2e: later\nall:\n\techo test: done\n")
+    assert config.load(git_repo.path).commands == {"lint": "", "test": "", "e2e": ""}
+
+
+def test_the_makefile_wins_over_package_json_for_the_same_command(git_repo):
+    (git_repo.path / "Makefile").write_text("test:\n\tpytest\n")
+    (git_repo.path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest", "lint": "eslint ."}}))
+    assert config.load(git_repo.path).commands == {"lint": "npm run lint", "test": "make test", "e2e": ""}
+
+
+def test_the_channel_is_the_one_the_code_is_installed_under(sandbox):
+    """No CMEM_PUSH_CHANNEL: code under CMEM_PUSH_HOME/channels/<name> is that channel, a checkout is dev."""
+    installed = sandbox / ".cmem-push" / "channels" / "production" / "src"
+    shutil.copytree(Path(config.__file__).parent, installed / "cmem_push")
+    code = "from cmem_push import config, ledger; print(config.channel()); print(ledger.path())"
+    done = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(installed)},
+                          capture_output=True, text=True, timeout=30)
+    assert done.stdout.split() == ["production", str(sandbox / ".cmem-push" / "production" / "ledger.db")], done.stderr
+    shutil.move(str(sandbox / ".cmem-push" / "channels" / "production"), str(sandbox / ".cmem-push" / "channels" / "prod"))
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                          env={**os.environ, "PYTHONPATH": str(sandbox / ".cmem-push" / "channels" / "prod" / "src")})
+    assert done.returncode != 0 and "unknown channel 'prod'" in done.stderr
+
+
+def test_jev_and_jury_paths_default_to_the_contract_and_follow_the_overrides(sandbox, monkeypatch):
+    assert config.jev_launcher() == sandbox / ".local/bin/jev-mcp"
+    assert config.jury_module() == sandbox / ".local/lib/llmjury/provider_review_hook.py"
+    monkeypatch.setenv("CMEM_PUSH_JEV", "~/jev")
+    monkeypatch.setenv("CMEM_PUSH_JURY_MODULE", "~/jury.py")
+    assert (config.jev_launcher(), config.jury_module()) == (sandbox / "jev", sandbox / "jury.py")
+
+
+def test_jury_python_is_the_one_beside_llmjury_in_the_jurys_own_config(sandbox, monkeypatch):
+    council = sandbox / ".config" / "llmjury" / "local-council.json"
+    assert config.jury_python() is None  # no config file
+    council.parent.mkdir(parents=True)
+    for broken in ("{not json", "[]", "{}", '{"llmjury": 5}'):
+        council.write_text(broken)
+        assert config.jury_python() is None
+    council.write_text(json.dumps({"llmjury": "~/venvs/jury/bin/llmjury"}))
+    assert config.jury_python() == sandbox / "venvs/jury/bin/python"
+    monkeypatch.setenv("CMEM_PUSH_JURY_PYTHON", "~/other/python")
+    assert config.jury_python() == sandbox / "other/python"

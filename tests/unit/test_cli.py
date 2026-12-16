@@ -23,6 +23,9 @@ def run(args):
         raise CmemError("bad setting", exit_code=2)
     if args.boom == "stop":
         raise KeyboardInterrupt
+    if args.boom == "late":
+        cli.emit(args, {{"where": args.repo}}, "half done")
+        raise CmemError("failed after the answer was printed")
     if args.boom:
         raise RuntimeError("kaboom")
     args.detail["greeting"] = "hi"
@@ -54,7 +57,8 @@ def test_unknown_command_and_no_command_are_exit_2(capsys):
 
 def test_usage_error_with_json_still_prints_json(capsys):
     assert cli.main(["nope", "--json"]) == 2
-    assert json.loads(capsys.readouterr().out)["exit_code"] == 2
+    assert json.loads(capsys.readouterr().out) == {"command": None, "ok": False, "exit_code": 2,
+                                                   "error": "usage error"}
 
 
 def test_a_new_command_file_is_discovered_with_the_shared_flags(hello, git_repo, capsys):
@@ -174,3 +178,25 @@ def test_a_run_stopped_by_hand_is_recorded_as_blocked(hello, git_repo, capsys):
     out, err = capsys.readouterr()
     assert json.loads(out)["error"] == "interrupted" and "Traceback" not in err
     assert ledger.last("hello")["outcome"] == "blocked"
+
+
+def test_a_failure_after_the_answer_was_printed_still_leaves_one_json_object(hello, git_repo, capsys):
+    """--json promises one object on stdout. A second one would break whatever parses it."""
+    hello()
+    assert cli.main(["hello", "--repo", str(git_repo.path), "--boom", "late", "--json"]) == 3
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"where": str(git_repo.path)}  # a Path is printed as text, and only once
+    assert "failed after the answer was printed" in err
+    assert ledger.last("hello")["outcome"] == "blocked"
+
+
+def test_doctor_reports_a_tool_that_hangs_instead_of_hanging_with_it(tmp_path, monkeypatch, capsys):
+    from cmem_push.commands import doctor
+    stuck = tmp_path / "stuck-gh"
+    stuck.write_text("#!/bin/sh\nsleep 30\n")
+    stuck.chmod(0o755)
+    monkeypatch.setenv("CMEM_PUSH_GH", str(stuck))
+    monkeypatch.setattr(doctor, "TIMEOUT", 0.3)
+    assert cli.main(["doctor", "--json"]) == 3
+    found = {check["name"]: check for check in json.loads(capsys.readouterr().out)["checks"]}
+    assert found["git"]["ok"] and not found["gh"]["ok"] and "timed out" in found["gh"]["detail"]

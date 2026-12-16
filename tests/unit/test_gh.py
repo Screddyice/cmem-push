@@ -190,3 +190,46 @@ def test_a_pr_ref_gh_would_read_as_a_flag_is_refused(fake_gh, ref):
             call()
         assert caught.value.exit_code == 3
     assert fake_gh.calls() == []
+
+
+def test_a_gh_that_hangs_is_a_failed_call_not_a_hang(monkeypatch, tmp_path):
+    stuck = tmp_path / "stuck-gh"
+    stuck.write_text("#!/bin/sh\nsleep 30\n")
+    stuck.chmod(0o755)
+    monkeypatch.setenv("CMEM_PUSH_GH", str(stuck))
+    monkeypatch.setattr(gh, "TIMEOUT", 0.3)
+    with pytest.raises(gh.GhError) as caught:
+        gh.current_user()
+    assert "timed out" in str(caught.value) and not caught.value.missing and caught.value.exit_code == 3
+
+
+def test_a_get_with_fields_stays_a_get(fake_gh):
+    """gh api turns a call with fields into a POST unless the method is named."""
+    fake_gh.rule(r"^api ", [])
+    gh.api("repos/acme/widget/pulls", fields={"state": "open"})
+    assert fake_gh.calls()[0]["argv"] == ["api", "repos/acme/widget/pulls", "--method", "GET", "-f", "state=open"]
+
+
+def test_pr_edit_sends_only_what_was_given_and_can_empty_the_body(fake_gh):
+    fake_gh.rule(r"^pr edit 9 ")
+    gh.pr_edit(SLUG, 9, title="Only the title")
+    gh.pr_edit(SLUG, 9, body="")
+    first, second = fake_gh.calls()
+    assert first["argv"] == ["pr", "edit", "9", "--repo", SLUG, "--title", "Only the title"]
+    assert second["argv"] == ["pr", "edit", "9", "--repo", SLUG, "--body-file", "-"] and second["stdin"] == ""
+
+
+def test_a_status_description_is_cut_to_what_github_accepts(fake_gh):
+    fake_gh.rule(r"^api repos/acme/widget/statuses/abc ", {"id": 1})
+    gh.set_status(SLUG, "abc", "cmem-push/review", "failure", "x" * 200)
+    assert fake_gh.calls()[0]["argv"][-1] == "description=" + "x" * 140
+
+
+def test_pages_separated_by_newlines_are_joined_too(fake_gh):
+    fake_gh.rule(r"/statuses", '[{"context": "one", "state": "success"}]\n\n [{"context": "two", "state": "error"}]\n')
+    assert [(s["context"], s["state"]) for s in gh.statuses(SLUG, "abc")] == [("one", "success"), ("two", "error")]
+
+
+def test_a_comment_from_a_deleted_account_or_without_a_body_is_kept(fake_gh):
+    fake_gh.rule(r"/comments", [{"id": 3, "user": None, "body": None, "created_at": "t"}])
+    assert gh.pr_comments(SLUG, 9) == [{"id": 3, "author": "", "body": "", "created_at": "t"}]
