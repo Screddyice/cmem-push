@@ -112,6 +112,43 @@ A value that cannot work stops the command with exit code 2 and names the key:
 
 Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.
 
+## Step timings and modes
+
+Two small helpers for the code behind every command.
+
+`cmem_push.steps` times each step of a command into the `steps` list the ledger keeps with the run:
+
+```python
+from cmem_push import steps
+
+with steps.step(args, "lint"):
+    run_lint()                              # ok when the block ends cleanly
+with steps.step(args, "test") as test:
+    if failures:
+        test.fail("2 tests failed")         # failed, without raising
+steps.skip(args, "e2e", "no e2e command is set")
+print(steps.render(args))                   # lint: 1.2s ok ...
+```
+
+An error inside the block marks the step and still reaches the caller: `blocked` for an exit code 3
+error or a crash, `failed` for any other command error.
+
+`cmem_push.modes` reads what the person running the command may do on the repo, before anything on
+GitHub is changed:
+
+```python
+from cmem_push import config, modes
+
+if modes.mode(args.slug, config.actor()) == modes.ADVISORY:
+    ...                                     # read, check and report; change nothing
+modes.require_full(args.slug, config.actor(), "stage")   # exit 3 with the missing permission
+```
+
+Admin, maintain and write are `full`; triage, read and none are `advisory`. A permission that cannot
+be read is an error (exit 3) and never counts as advisory. GitHub refuses the permission call to
+accounts without push access, so for those the answer comes from what the repo says about the
+signed-in account, and only when that account is the one running the command.
+
 ## Schedules
 
 _Not built yet._
