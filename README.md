@@ -101,8 +101,9 @@ as blocked. Each run of a command adds a row to the ledger at `$CMEM_PUSH_HOME/<
 A usage error adds one too, under the command it named or `(usage)` when it named none, and never
 with what was typed after it; asking for `--help` adds none.
 
-`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing or `gh` is
-not signed in. Each tool it asks gets 30 seconds; one that hangs is reported as a failed call.
+`cmem-push doctor` lists the tools it found and exits 3 when `git` or `gh` is missing, `gh` is
+not signed in, or a command file cannot load. Each tool it asks gets 30 seconds; one that hangs is
+reported as a failed call.
 
 `cmem-push status` reads the ledger back: recent runs in this repo, how long PRs took to open (only
 `pr` runs that ended ok count), and the last `stage` and `promote`.
