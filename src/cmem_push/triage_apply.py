@@ -51,9 +51,17 @@ def credit(repo, row, mine, shapes) -> tuple[str, str, str]:
                 f"{base} already has the change")
     if row["overlaps"] and other:
         marks = [line[:1] for line in gitio.git(repo, "cherry", other["head"], mine["head"]).splitlines() if line]
-        carried = bool(marks) and set(marks) == {"-"}
-        how = (f"Your commits are part of #{other['number']}, so they keep you as their author." if carried else
-               f"#{other['number']} does not contain your commits, so you are not credited there as it stands.")
+        # git cherry lists nothing when every commit is in the other PR itself, so that is checked directly
+        contained = set(marks) == {"-"} if marks else gitio.is_ancestor(repo, mine["head"], other["head"])
+        authors = {email for email, _ in _people(repo, "--no-merges", f"{mine['fork']}..{mine['head']}")}
+        theirs = {email for email, _ in _people(repo, "--no-merges", f"{other['fork']}..{other['head']}")}
+        if contained and authors & theirs:
+            how = f"Your commits are part of #{other['number']}, so they keep you as their author."
+        elif contained:
+            how = (f"#{other['number']} has the same changes as your commits, but under another author, "
+                   "so you are not credited there as it stands.")
+        else:
+            how = f"#{other['number']} does not contain your commits, so you are not credited there as it stands."
         return f"Replaced by #{other['number']} ({other['title']}).", how, f"replaced by #{other['number']}"
     return ("No commit or pull request replaces it.", "Nothing of it was merged, so there is no credit to record.",
             "declined")

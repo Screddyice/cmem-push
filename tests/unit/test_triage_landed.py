@@ -71,6 +71,17 @@ def test_a_base_commit_named_for_the_pr_is_found_by_its_subject(repo):
     assert (found.there, found.how, found.commit, found.carrier_pr) == (True, "subject", squash, 7)
 
 
+def test_a_base_commit_named_for_the_pr_that_misses_its_files_does_not_land_it(repo):
+    sha = pr_branch(repo, 7, [("app.py", changed("LINE ONE\n")), ("util.py", "helper\n")])
+    named = repo.commit("notes.txt", "nothing to do with app.py\n", "Fix a typo in the notes (#7)")
+    found = check(repo, 7, sha)
+    assert (found.there, found.how, found.commit) == (False, "", None), found.detail
+    assert named[:7] in found.detail and "app.py" in found.detail
+    repo.commit("app.py", changed("LINE ONE\n"), "Land half of it (#7)")
+    found = check(repo, 7, sha)
+    assert not found.there and "util.py" in found.detail, "a commit that carries part of the PR does not land it"
+
+
 def test_a_head_that_is_an_ancestor_of_the_base_is_there(repo):
     sha = pr_branch(repo, 7, [("app.py", changed("LINE ONE\n"))])
     repo.git("merge", "-q", "--no-ff", "-m", "Merge the branch", "pr-7")

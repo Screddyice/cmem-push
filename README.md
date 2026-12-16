@@ -1047,9 +1047,9 @@ earlier run, so the usual order is: run `triage`, read the table, run `triage --
 - A close posts one comment and then closes the PR. The comment gives the reason, cites the commit
   or PR that made this one unnecessary, and says how the author is credited, read from git and
   stated as it is: author of the carrying commit, named in a `Co-authored-by` line, their own
-  commits on the base, part of the PR that replaces it, or not credited. No email address is
-  posted. The branch is never deleted. A PR someone reopens is not closed again unless new commits
-  bring a new verdict.
+  commits on the base, part of the PR that replaces it under their own name, or not credited. No
+  email address is posted. The branch is never deleted. A PR someone reopens is not closed again
+  unless new commits bring a new verdict.
 - A hold adds the `hold` label, which keeps `stage` from merging the PR, and records `held`. The
   PR is then left alone until someone records another action for it.
 - `land` verdicts are left for `stage` and `finish` verdicts for `resolve`. A PR without a settled
@@ -1087,7 +1087,8 @@ path outside the repo, is a config error (exit 2).
 as already on the base when one of these holds, tried in this order:
 
 1. the patch-id of the PR's whole diff equals a base commit's, which is how a squash merge shows up;
-2. a base commit's subject ends in `(#<n>)` for this PR;
+2. base commits whose subject ends in `(#<n>)` for this PR change every file the PR changes (a
+   subject alone is not evidence, and the report names such a commit when it misses files);
 3. the head is an ancestor of the base;
 4. `git cherry` shows every commit applied;
 5. merging the head into the base in memory gives the base's own tree.
@@ -1103,8 +1104,9 @@ author, draft, base, mergeable (asked again while GitHub answers "unknown"), whe
 edit the branch, the checks on the head, size without generated files and lockfiles, linked issues,
 unresolved review threads, comments from maintainers, the `hold` label, which path groups the diff
 touches, the other open PRs on the same files with the hunks they share, and whether the change is
-already on the base. A failing check that also fails on the base is marked as not the PR's own. A
-read that fails stops the run (exit 3); it is never reported as "none".
+already on the base. A failing check that also fails on the base is marked as not the PR's own, and
+the CI summary still names it while other checks run. A read that fails stops the run (exit 3);
+it is never reported as "none".
 
 **The verdict** (`cmem_push.triage_verdict`). One reviewer from the jury reads the facts, the PR
 text, the repo's rule files as the base branch has them (`AGENTS.md`, `CLAUDE.md`,

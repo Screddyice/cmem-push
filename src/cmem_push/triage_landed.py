@@ -5,9 +5,9 @@
     found.there, found.how, found.commit, found.applied, found.total, found.left, found.detail
 
 The checks run in the contract's order and stop at the first that holds: the patch-id of the PR's
-whole diff equals a base commit's (a squash merge), a base commit's subject ends in (#n), the head
-is an ancestor of the base, git cherry shows every commit applied, or merging the head into the base
-in memory gives the base's own tree. Nothing from the PR is checked out or run.
+whole diff equals a base commit's (a squash merge), base commits whose subject ends in (#n) change
+every file the PR changes, the head is an ancestor of the base, git cherry shows every commit
+applied, or merging the head into the base in memory gives the base's own tree. Nothing from the PR is checked out or run.
 """
 import hashlib
 import json
@@ -115,11 +115,16 @@ def already_there(repo, number, head_ref, base_ref, patch_ids=None) -> Landed:
     for commit, patch in on_base.items():
         if mine and patch == mine:
             return _cited(repo, "patch-id", commit)
+    named, touched = [], set()  # base commits whose subject names this PR, and the files they change
     for line in gitio.git(repo, "log", "--format=%H %s", f"{fork}..{base}").splitlines():
         commit, _, subject = line.partition(" ")
-        named = _NUMBER.search(subject)
-        if named and int(named[1]) == int(number):
-            return _cited(repo, "subject", commit)
+        found = _NUMBER.search(subject)
+        if found and int(found[1]) == int(number):
+            named.append(commit)
+            touched.update(gitio.diff_names(repo, f"{commit}^", commit))
+    missed = sorted(set(gitio.diff_names(repo, fork, head)) - touched)
+    if named and not missed:  # a subject alone is not evidence: the named commits must change every file of the PR
+        return _cited(repo, "subject", named[0])
     if gitio.is_ancestor(repo, head, base):
         return Landed(True, "ancestor", detail=f"already on the base: its head {head[:7]} is part of the base")
     marks = [line.split() for line in gitio.git(repo, "cherry", base, head).splitlines() if line.strip()]
@@ -137,6 +142,9 @@ def already_there(repo, number, head_ref, base_ref, patch_ids=None) -> Landed:
     detail = "not on the base"
     if applied:
         detail = f"{applied} of {total} commits are on the base already; left: " + "; ".join(left)
+    if named:
+        detail += (f"; commit {named[0][:7]} names #{int(number)} in its subject but the PR's changes to "
+                   + ", ".join(missed) + " are not in it")
     return Landed(False, applied=applied, total=total, left=left, detail=detail)
 
 
