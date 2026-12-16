@@ -100,7 +100,7 @@ def run(args) -> int:
     if not args.slug:
         raise CmemError("promote needs a repo whose origin is on GitHub (owner/name)", exit_code=2)
     cfg, slug, repo, dry = args.config, args.slug, args.repo, args.dry_run
-    args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
+    args.detail.update(dry_run=bool(dry))  # bench reads this, nothing_to_do, and scheduled (set by cli)
     found = {"repo": slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(dry),
              "manual": bool(args.manual), "nothing": "", "refused": [], "would_promote": None, "promoted": None,
              "preflight": None, "prs": [], "overlap": {}, "issues": [], "would_run": [], "backup": "", "tag": "",

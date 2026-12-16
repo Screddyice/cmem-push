@@ -254,7 +254,7 @@ def run(args) -> int:
     if args.close_incident is not None:
         return _close(args)
     cfg, dry = args.config, args.dry_run
-    args.detail.update(scheduled=staging.scheduled(), dry_run=bool(dry))  # bench reads these two and nothing_to_do
+    args.detail.update(dry_run=bool(dry))  # bench reads this, nothing_to_do, and scheduled (set by cli)
     if not dry:  # stage exists to change the base branch: without the right to, nothing is read either
         modes.require_full(args.slug, config.actor(), "stage")
     trust = staging.Trust(args.slug, cfg.review.trusted_reviewers)

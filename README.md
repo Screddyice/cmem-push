@@ -656,7 +656,7 @@ A fork's branch is not ours to push to and is not restacked. The machine that ru
 git identity (`user.name` and `user.email`) for that commit.
 
 For `bench`, every `stage` and `promote` run records three things in its ledger detail: `scheduled`
-(the repo's schedule started it), `dry_run`, and `nothing_to_do` (the run ended without finding any
+(a schedule started it: `CMEM_PUSH_SCHEDULED=1` or a GitHub schedule), `dry_run`, and `nothing_to_do` (the run ended without finding any
 work). A run held by an incident or by a red base branch had work it could not do, so it does not
 count as having nothing to do.
 
@@ -1374,8 +1374,9 @@ flow
 - The opening time comes from GitHub (`gh pr list`). When GitHub does not answer, or the repo has no
   GitHub origin, `bench` uses the ledger's first record of the PR and prints why. GitHub is not asked
   at all when no PR landed in the window.
-- A run says how it was started in its ledger detail: `scheduled` is true for a run a schedule started,
-  and `nothing_to_do` is true when it found no work. Runs without `scheduled` are counted as "no
+- A run says how it was started in its ledger detail: `scheduled` is true for a run a schedule started
+  (`CMEM_PUSH_SCHEDULED=1`, which the hourly run sets, or a GitHub schedule); every command records it.
+  `nothing_to_do` is true when it found no work. Older runs without `scheduled` are counted as "no
   trigger recorded" and are left out of the share.
 
 The escapes section lists merged PRs that look like they let a defect through:

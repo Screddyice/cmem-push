@@ -5,12 +5,15 @@ subparsers.add_parser(name, help=...), which already carries --repo and --json, 
 parser.set_defaults(func=run). run(args) returns the exit code or raises CmemError, and prints its
 result with emit(args, data, text). Before run, cli sets args.repo (the root as a Path),
 args.slug ("owner/name" or None), args.branch (None when detached), args.sha, args.config and
-args.detail, a dict saved with the ledger row. A module with NEEDS_REPO = False also runs outside
+args.detail, a dict saved with the ledger row. cli starts that dict with "scheduled": whether a
+schedule started the run (CMEM_PUSH_SCHEDULED=1, or GITHUB_EVENT_NAME=schedule); no command sets it
+itself. It is a fact for bench, never a permission: promote decides who may promote on its own. A module with NEEDS_REPO = False also runs outside
 a git repo; args.repo and args.config are then None.
 """
 import argparse
 import importlib
 import json
+import os
 import pkgutil
 import sys
 import time
@@ -70,6 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def scheduled() -> bool:
+    """Whether a schedule started this run, for the ledger: the hourly run sets CMEM_PUSH_SCHEDULED=1, and
+    GitHub sets GITHUB_EVENT_NAME=schedule on a scheduled workflow."""
+    return os.environ.get("CMEM_PUSH_SCHEDULED") == "1" or os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+
+
 def _record(command, where, branch, sha, started, clock, code, detail) -> None:
     """One ledger row. The contract has three outcomes: a usage or config error (2) is failed, like 1."""
     try:
@@ -114,11 +123,12 @@ def main(argv=None) -> int:
             named = argv[0] if argv and argv[0] in parser.command_names else None
             if "--json" in argv:
                 print(json.dumps({"command": named, "ok": False, "exit_code": code, "error": "usage error"}))
-            _record(named or "(usage)", "", "", "", started, clock, code, {"error": "usage error"})
+            _record(named or "(usage)", "", "", "", started, clock, code,
+                    {"scheduled": scheduled(), "error": "usage error"})
         return code
     target = Path(args.repo).expanduser().resolve()
     args.repo = args.slug = args.branch = args.sha = args.config = None
-    args.detail, args.emitted, args.answer, error = {}, False, None, ""
+    args.detail, args.emitted, args.answer, error = {"scheduled": scheduled()}, False, None, ""
     for name, why in BROKEN.items():
         if name != args.command:
             print(f"cmem-push: warning: {why}", file=sys.stderr)

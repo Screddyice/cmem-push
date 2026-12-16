@@ -102,6 +102,8 @@ branch. The gates here govern what the pipeline merges, not what people push by 
 
 Ledger table `runs(id, command, repo, branch, sha, started_at, duration_ms, outcome, detail_json)`.
 `outcome` is `ok`, `failed` or `blocked`. Every command records one row, including failures.
+Every row's detail has `scheduled`, set in one place (`cli.py`): true when `CMEM_PUSH_SCHEDULED=1`
+or `GITHUB_EVENT_NAME=schedule`. It is a fact for `bench`, never a permission.
 
 ## Commands
 
