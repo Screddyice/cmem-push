@@ -48,11 +48,11 @@ def tool_repo(git_repo, only_sandbox_agents):
 
 def land(repo, branch, name="change.txt", content="changed\n") -> str:
     """One new commit on the origin's branch, leaving the work tree where it was."""
-    was = repo.git("rev-parse", "HEAD")
+    was, branch_was = repo.git("rev-parse", "HEAD"), repo.git("rev-parse", "--abbrev-ref", "HEAD")
     repo.git("fetch", "-q", "origin")
     repo.git("checkout", "-q", "--detach", f"origin/{branch}")
     sha = repo.commit(name, content, f"change {name}")
     repo.git("push", "-q", "origin", f"HEAD:{branch}")
-    repo.git("checkout", "-q", "main")
+    repo.git("checkout", "-q", was if branch_was == "HEAD" else branch_was)  # "HEAD" is a detached commit
     assert repo.git("rev-parse", "HEAD") == was
     return sha

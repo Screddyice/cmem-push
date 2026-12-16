@@ -28,6 +28,16 @@ def say(ident, **body):
     print(json.dumps({"jsonrpc": "2.0", "id": ident, **body}), flush=True)
 
 
+def stop_if_hung_up():
+    """End when the client closes its input within 0.3s. What it sends meanwhile is kept for line()."""
+    global held
+    while select.select([0], [], [], 0.3)[0]:
+        more = os.read(0, 65536)
+        if not more:
+            sys.exit(0)
+        held += more
+
+
 hello = line()
 early = bool(held or select.select([0], [], [], 0.3)[0]) or hello["method"] != "initialize"
 say(hello["id"], result={"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
@@ -39,8 +49,7 @@ while True:
         ready = not early
     elif not ready:
         say(message["id"], error={"code": -32600, "message": "request before initialization was complete"})
-    elif select.select([0], [], [], 0.3)[0] and not os.read(0, 1):
-        sys.exit(0)  # the client hung up, so the call is cancelled
     else:
+        stop_if_hung_up()  # a client that is gone has cancelled its calls
         say(message["id"], result={"content": [{"type": "text", "text": "[7] Check the tenant id."}],
                                    "structuredContent": {"answers": {"safe": {"noul": 0.9}}, "usage": {"cost": 0.001}}})
