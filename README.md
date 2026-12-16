@@ -947,6 +947,61 @@ Two cases ask no model. A PR that touches a `paths.protected` path without an ow
 gets `triage.protected_verdict`. A PR whose diff or description matches a secret pattern is sent
 nowhere and stays without a verdict until its author removes it.
 
+### resolve
+
+`cmem-push resolve --pr N | --all` finishes a PR that cannot land as it is: its branch conflicts
+with the base, it carries generated files, triage gave it a `finish` verdict with a gap list, or
+review left open blocking findings (those are the gap list). The result stays in a worktree and
+the report says what would be pushed. Nothing is pushed or posted.
+
+```
+#7 finished in 1 attempt(s); would push 3f2a9c1 to fix/login (2 new commit(s), kept in ~/.cmem-push/dev/resolve/1a2b3c4d/pr-7)
+#9 blocked after 2 attempts: test failed: tests/test_api.py::test_login | diagnosis: FILES: api.py ...
+#12 nothing: nothing to finish: no conflict, no generated file, no open gap
+```
+
+- `--all` looks at every open PR into the base and production branches and works only on the ones
+  with something to finish. It leaves a PR alone when its last record on the same head is
+  `blocked`, `held` or `incident`, so a PR that could not be finished is not tried again every
+  hour; a new commit by the author puts it back. `--pr N` works on that PR whatever its record.
+- A PR that touches a `paths.protected` path without an owner's sign-off is not worked on.
+- Exit 0 when every PR ended finished or with nothing to do. Exit 1 when a PR could not be
+  finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
+  Exit 3 when no router or no model could be used (the remaining PRs are then not tried) or a
+  PR could not be read. Exit 2 without `--pr` or `--all`, or for a PR that is not open.
+
+**The worktree** (`cmem_push.resolve_tree`). The work happens in a clean worktree of the PR head
+under `CMEM_PUSH_HOME`, on a detached HEAD. Your own checkout and every branch stay as they are.
+
+- The base is merged in with a merge commit. Nothing is rebased, so the author's commits keep
+  their SHAs and their author.
+- Every `paths.generated` file the PR changed is put back to the base's version, and one the PR
+  added is removed, in one commit. Each becomes a gap ("make this edit in its source"), so the
+  edit is not dropped silently. A conflict in a generated file takes the base's copy without a model.
+- Conflicts git cannot settle are left open for the next step, with the conflicted regions, the
+  base commits that touched those files, and a record of every file git did settle on its own.
+
+**The loop** (`cmem_push.resolve_loop`). Conflicts and gaps go through the same three steps, through
+the model router (`route-model`, or `CMEM_PUSH_ROUTER`; `resolve.host` picks the host).
+
+1. Identify. The router's model for diagnosis runs read-only on the conflicted regions or the gap
+   list, the PR text, the repo's rules and the base commits behind the conflict. It answers with
+   the files its plan changes, the plan and the cause.
+2. Solve. The router's model for implementation applies the plan in the worktree. For a gap list
+   it writes the failing test first. It does not commit; the tool does.
+3. Verify, with no model: no conflict markers are left; the merge commit has the PR head and the
+   base as its parents; every file git merged on its own is as git left it unless the plan named
+   it, and no unnamed file is new; `paths.forbidden`, `paths.generated` and `paths.protected`
+   hold; then the configured `lint`, `typecheck` and `test` commands pass. With
+   `commands.baseline` on, a test that also fails on the base (run once per base commit and kept)
+   does not count against the PR.
+
+A failed attempt starts again from a clean state with the failure attached and the router told to
+escalate, up to `resolve.max_attempts` (2). Each attempt is one `resolutions` row: kind (`merge`
+or `gaps`), attempt, the models that diagnosed and solved, seconds, verified or the reason not.
+No router, every model failing, or a secret in what would be sent is exit 3 and no attempt. A
+diagnosis in no known shape is a failed attempt, never "nothing to do".
+
 ### install, init, status, doctor
 
 _Not built yet._
