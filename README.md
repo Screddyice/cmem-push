@@ -378,11 +378,11 @@ the head with `commands.test` and a time limit of 15 minutes.
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
 | `unproven` | No test command, no router, a timeout, or a head whose tests already fail | The finding blocks, as it would without a proof, and the report says why no proof was made |
 
-Only files the model added are run: anything it changed in an existing file is undone first, so
-its own fix cannot make its test pass. A proof runs the PR's own code, so for a head on a fork it
-is not made: the finding stays `unproven` and blocks, and the report says so. Set
-`CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that holds no credentials
-worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
+Only files the model added are run: anything it changed in an existing file is undone first, even
+when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the
+PR's own code, so for a head on a fork it is not made: the finding stays `unproven` and blocks, and
+the report says so. Set `CMEM_PUSH_PROVE_FORKS=1` on a runner that may run a fork's code (one that
+holds no credentials worth taking) to prove those findings too. With a score under the threshold and nothing confirmed, the
 next round asks a different reviewer.
 
 **The verdict.** `src/cmem_push/verdicts.py` holds the result of one PR's review and publishes it.

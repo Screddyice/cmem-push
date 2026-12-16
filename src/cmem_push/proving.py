@@ -13,7 +13,8 @@ and a time limit:
     unproven    the proof could not be made: no test command, no router, a timeout, or a head whose
                 tests already fail. The finding blocks as it would have without a proof.
 
-Nothing the model changes in an existing file is used: only the files it added are run.
+Nothing the model changes in an existing file is used, whether left in the tree, staged or committed:
+only the files it added are run.
 
 A proof runs the pull request's own code. For a head on a fork that is somebody else's code on a
 machine that holds this tool's credentials, so it is not run unless CMEM_PUSH_PROVE_FORKS=1 says this
@@ -77,6 +78,7 @@ class Prover:
         if not written.ok:
             return UNPROVEN, f"no model could be asked for a test: {written.reason}", ""
         model = written.model or "a model"
+        gitio.git(tree, "reset", "-q", self.sha)  # anything it staged or committed is back in the tree, unstaged
         gitio.git(tree, "checkout", "-q", "--", ".")  # the model's edits to existing files are not part of the proof
         added = gitio.git(tree, "ls-files", "--others", "--exclude-standard").splitlines()
         if not added:
@@ -111,7 +113,7 @@ class Prover:
         """The work tree of the head, with nothing in it the head does not have."""
         if self.tree is None:
             self.tree = gitio.worktree_add(self.repo, Path(tempfile.mkdtemp(prefix="cmem-prove-")) / "head", self.sha)
-        gitio.git(self.tree, "checkout", "-q", "--", ".")
+        gitio.git(self.tree, "reset", "-q", "--hard", self.sha)
         gitio.git(self.tree, "clean", "-fdqx")
         return self.tree
 
