@@ -749,7 +749,7 @@ Combined review. Each PR was reviewed alone, so when two or more staged PRs touc
 `promote` also needs a `cmem-push/integration` status on the staging SHA from a trusted account.
 `preflight --review` sets it on a person's machine: one adversarial review of the production to
 staging diff, scored like any review. A success may carry known findings (`promote.hold_on`); its text
-names their issues. With no overlap the status is not needed and the report
+names their issues, and `promote` prints that text. With no overlap the status is not needed and the report
 says so. A shared file is looked for after leaving out the globs in `promote.overlap_ignore`
 (default `["README.md"]`: every PR updates it, so two that did say nothing) and `paths.generated`.
 
