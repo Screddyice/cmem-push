@@ -141,8 +141,11 @@ def load(repo) -> Config:
                               f'set "base" in {FILE}')
     given = data.get("commands", {})
     for name, command in cfg["commands"].items():
-        if isinstance(command, str):  # baseline is a yes/no setting, not a command line
-            cfg["commands"][name] = command.strip()
+        if isinstance(DEFAULTS["commands"].get(name), bool):  # baseline is a yes/no setting, not a command line
+            continue
+        if not isinstance(command, str):  # a command the defaults do not name is still a command line
+            raise ConfigError(f'{path}: "commands.{name}" must be a string')
+        cfg["commands"][name] = command.strip()
     # "" written on purpose means "no such command here". Only spaces is a slip: detect, as for a missing key.
     unset = [name for name in DETECTED if name not in given or (given[name] and not given[name].strip())]
     cfg["commands"].update(_detect_commands(root, unset))

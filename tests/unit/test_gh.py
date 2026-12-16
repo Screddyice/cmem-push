@@ -412,3 +412,21 @@ def test_a_status_description_is_sent_as_one_line(fake_gh):
     gh.set_status(SLUG, "abc", "cmem-push/review", "success", "score 0.91\nsecond line")
     sent = " ".join(fake_gh.calls(r"/statuses/")[0]["argv"])
     assert "description=score 0.91 second line" in sent
+
+
+def test_fewer_check_runs_than_github_counted_is_an_error(fake_gh):
+    """A page lost on the way would otherwise hide a failing check."""
+    fake_gh.rule(r"/check-runs", {"total_count": 3, "check_runs": [
+        {"name": "a", "status": "completed", "conclusion": "success"},
+        {"name": "b", "status": "completed", "conclusion": "success"}]})
+    with pytest.raises(gh.GhError) as caught:
+        gh.check_runs(SLUG, "abc")
+    assert "2 of 3" in str(caught.value)
+
+
+@pytest.mark.parametrize("fields", ["--help", "-R other/repo", "number, title", "", "number;rm"])
+def test_the_field_list_is_checked_before_it_reaches_gh(fake_gh, fields):
+    for call in (lambda: gh.pr_view(SLUG, 7, fields), lambda: gh.pr_list(SLUG, fields=fields)):
+        with pytest.raises(gh.GhError):
+            call()
+    assert fake_gh.calls() == []

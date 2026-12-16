@@ -54,6 +54,11 @@ def _text(value) -> str:
     return _EMAIL.sub("[email removed]", "" if value is None else str(value))
 
 
+def scrub(text) -> str:
+    """text as the ledger keeps it: any email address replaced. Compare a stored baseline name with this."""
+    return _text(text)
+
+
 def _name(value, what) -> str:
     value = "" if value is None else str(value)
     if _EMAIL.search(value):
@@ -117,6 +122,8 @@ def _numbers(**values) -> None:
 
 def _insert(conn, table, **values) -> int:
     _numbers(**values)
+    for column, value in values.items():  # free text was scrubbed before it got here; what is left is a name
+        _name(value if isinstance(value, str) else "", column)
     marks = ", ".join("?" * len(values))
     return conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({marks})", list(values.values())).lastrowid
 
@@ -245,7 +252,7 @@ def open_incidents(repo, db=None) -> list[dict]:
 
 def add_resolution(repo, pr, sha, kind, attempt=1, diagnoser="", solver="", seconds=0.0, verified=False, reason="",
                    run_id=None, db=None) -> int:
-    """One attempt by resolve. pr is None only for kind "instructions"."""
+    """One attempt by resolve. pr may be None only when kind is "instructions"."""
     _one_of(kind, KINDS, "kind")
     with _ledger(db, "record the resolution", write=True) as conn:
         return _insert(conn, "resolutions", run_id=run_id, repo=repo, pr=_pr(pr, kind == "instructions"), sha=sha, kind=kind,
@@ -260,28 +267,33 @@ def resolutions(repo=None, db=None) -> list[dict]:
 
 
 def put_baseline(repo, sha, command, failures, seconds, db=None) -> None:
-    """Keep the names of the tests that fail on this sha with this command. Putting again replaces them."""
+    """Keep the names of the tests that fail on this sha with this command. Putting again replaces them,
+    and created_at becomes the time of the run now stored. A test id or a command may carry an email
+    address (a parametrized case): both are kept scrubbed, so compare a fresh name through scrub()."""
     if not isinstance(failures, (list, tuple)) or not all(isinstance(name, str) for name in failures):
         raise LedgerError("a baseline's failures must be a list of test names")
     _numbers(seconds=seconds)
+    repo, sha, command, failures = _name(repo, "repo"), _name(sha, "sha"), _text(command), [_text(name) for name in failures]
     with _ledger(db, "record the baseline", write=True) as conn:
         conn.execute("INSERT INTO baselines (repo, sha, command, failures_json, seconds, created_at) "
                      "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (repo, sha, command) DO UPDATE SET "
                      "failures_json = excluded.failures_json, seconds = excluded.seconds, created_at = excluded.created_at",
-                     (repo, sha, command, json.dumps(list(failures)), seconds, _now()))
+                     (repo, sha, command, json.dumps(failures), seconds, _now()))
 
 
 def get_baseline(repo, sha, command, db=None) -> dict | None:
     """{"failures": [names], "seconds", "created_at", ...}, or None when this sha was never run."""
     with _ledger(db, "read the baseline") as conn:
         rows = _dicts(conn.execute("SELECT * FROM baselines WHERE repo = ? AND sha = ? AND command = ?",
-                                   (repo, sha, command)), "baseline")
+                                   (repo, sha, _text(command))), "baseline")
     return rows[0] if rows else None
 
 
 def start_eval_run(suite, cases, reviewers, db=None) -> int:
     """cases is how many cases (a number, or the cases themselves); reviewers is a list of names."""
-    names = reviewers.split(",") if isinstance(reviewers, str) else list(reviewers)
+    names = reviewers.split(",") if isinstance(reviewers, str) else reviewers
+    if not isinstance(names, (list, tuple)) or not names or not all(isinstance(name, str) for name in names):
+        raise LedgerError(f"an eval run needs its reviewers as a list of names, not {reviewers!r}")
     names = [_name(name, "a reviewer").strip() for name in names]
     if not all(names):
         raise LedgerError("a reviewer name is empty")
@@ -292,7 +304,8 @@ def start_eval_run(suite, cases, reviewers, db=None) -> int:
 
 def add_eval_result(eval_run_id, case_id, label, reviewer, category="", model="", verdict="", named=None, caught=None,
                     evidence_match=None, false_alarm=None, noise=0, score=None, seconds=0.0, error="", db=None) -> int:
-    """One reviewer's answer on one case; a second answer for the same case and reviewer in a run is refused.
+    """One reviewer's answer on one case. A second answer for the same case and reviewer in a run is refused
+    by the table itself: eval_results is UNIQUE (eval_run_id, case_id, reviewer) in 0002_records.sql.
 
     named is JEV's answer that a finding names the defect. caught, evidence_match and false_alarm stay
     None when they do not apply or the reviewer gave no answer (error says why)."""
@@ -305,6 +318,7 @@ def add_eval_result(eval_run_id, case_id, label, reviewer, category="", model=""
 
 
 def finish_eval_run(eval_run_id, jev_cost, db=None) -> None:
+    """Close the run with its whole JEV cost. A resumed run is finished again and the later call wins."""
     _numbers(eval_run_id=eval_run_id, jev_cost=jev_cost)
     with _ledger(db, "finish the eval run", write=True) as conn:
         done = conn.execute("UPDATE eval_runs SET finished_at = ?, jev_cost = ? WHERE id = ?",
