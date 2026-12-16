@@ -260,7 +260,8 @@ def resolutions(repo=None, db=None) -> list[dict]:
 
 
 def put_baseline(repo, sha, command, failures, seconds, db=None) -> None:
-    """Keep the names of the tests that fail on this sha with this command. Putting again replaces them."""
+    """Keep the names of the tests that fail on this sha with this command. Putting again replaces them,
+    and created_at becomes the time of the run now stored."""
     if not isinstance(failures, (list, tuple)) or not all(isinstance(name, str) for name in failures):
         raise LedgerError("a baseline's failures must be a list of test names")
     _numbers(seconds=seconds)
@@ -292,7 +293,8 @@ def start_eval_run(suite, cases, reviewers, db=None) -> int:
 
 def add_eval_result(eval_run_id, case_id, label, reviewer, category="", model="", verdict="", named=None, caught=None,
                     evidence_match=None, false_alarm=None, noise=0, score=None, seconds=0.0, error="", db=None) -> int:
-    """One reviewer's answer on one case; a second answer for the same case and reviewer in a run is refused.
+    """One reviewer's answer on one case. A second answer for the same case and reviewer in a run is refused
+    by the table itself: eval_results is UNIQUE (eval_run_id, case_id, reviewer) in 0002_records.sql.
 
     named is JEV's answer that a finding names the defect. caught, evidence_match and false_alarm stay
     None when they do not apply or the reviewer gave no answer (error says why)."""
@@ -305,6 +307,7 @@ def add_eval_result(eval_run_id, case_id, label, reviewer, category="", model=""
 
 
 def finish_eval_run(eval_run_id, jev_cost, db=None) -> None:
+    """Close the run with its whole JEV cost. A resumed run is finished again and the later call wins."""
     _numbers(eval_run_id=eval_run_id, jev_cost=jev_cost)
     with _ledger(db, "finish the eval run", write=True) as conn:
         done = conn.execute("UPDATE eval_runs SET finished_at = ?, jev_cost = ? WHERE id = ?",
