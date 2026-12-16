@@ -102,8 +102,8 @@ def _calibration(found: dict) -> list[str]:
         lines.append("  no cut has a case, so no review.calibration is recommended")
     else:
         lines += ["  ready to paste: " + json.dumps({"calibration": found["recommended"]})[1:-1],
-                  "  each point is no higher than any share at a higher cut, rounded down, so none says more than "
-                  "its rows show"]
+                  "  each point is rounded down and is no higher than the share at any higher cut that holds an "
+                  "unsafe case; a higher cut whose cases were all safe lowers nothing"]
     return lines + [now]
 
 
