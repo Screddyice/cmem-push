@@ -47,6 +47,14 @@ def test_the_base_is_left_to_detection_so_adding_staging_later_needs_no_edit(git
     assert out["branches"]["base"] == "staging" and "base" not in out["config"]
 
 
+def test_the_schedules_are_only_mentioned_when_a_workflow_file_was_written(git_repo, capsys):
+    assert cli.main(["init", "--repo", str(git_repo.path), "--no-workflows"]) == 0
+    said = capsys.readouterr().out
+    assert "pull request" in said and "schedule" not in said, "no workflow file was written, so no schedule starts"
+    assert cli.main(["init", "--repo", str(git_repo.path), *TOOL]) == 0
+    assert "The two schedules start once the workflow files reach main" in capsys.readouterr().out
+
+
 def test_the_copied_workflows_fetch_the_tool_from_the_repo_and_ref_given(git_repo, capsys):
     init(capsys, git_repo, tool=("--tool-repo", "someone/their-fork", "--tool-ref", "release/1.x"))
     for name in WORKFLOWS:

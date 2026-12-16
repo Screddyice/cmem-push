@@ -93,7 +93,41 @@ cmem-push install --channel staging --uninstall
 `--uninstall` removes the channel's launcher, links and checkout, and only the ones `install` made
 that are still as it left them. Anything changed since is kept and listed. A checkout that holds
 uncommitted files, a stash or commits that are not at its source is kept, and the run exits 1. The
-channel's ledger always stays. `--dry-run` works here too.
+channel's ledger always stays. `--dry-run` works here too. Run through the installed launcher, the
+uninstall is still recorded in that ledger: the checkout is removed as the last thing the command
+does.
+
+### Review every hour
+
+A plain `install` never sets up a schedule. To have a repo's open pull requests reviewed every hour
+on this machine, ask for it:
+
+```sh
+cmem-push install --schedule --repo PATH             # turn it on for that repo (default: this folder)
+cmem-push install --schedule --repo PATH --dry-run   # is it on? prints the file, changes nothing
+cmem-push install --unschedule --repo PATH           # turn it off and remove its files
+```
+
+What one run does, and what keeps it from going in circles, is under
+[The hourly review](#the-hourly-review). Every run can spend model credits. `--schedule` needs write
+access to the repo and is refused without it (exit 3).
+
+| System | Files | To look at it yourself |
+|---|---|---|
+| macOS | `~/Library/LaunchAgents/cmem-push.review.<owner>.<name>.plist` | `launchctl print gui/$(id -u)/cmem-push.review.<owner>.<name>` |
+
+Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<owner>.<name>.log`; past
+5 MB it is moved to `.log.1`. `cmem-push status` lists the runs.
+
+- The schedule runs the copy of `cmem-push` that set it up, so use the installed launcher.
+  Uninstalling that channel turns its schedules off first.
+- A timer does not read your shell profile. `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the
+  `CMEM_PUSH_*` settings that name tools are copied into the file. After changing one, run
+  `--schedule` again. A token such as `GH_TOKEN` is never copied: sign in with `gh auth login`.
+- If it cannot be loaded, its files are removed again and the run exits 3.
+- A file `cmem-push` did not write, or one edited since, is left as it is and the run exits 3.
+- Turning it off also stops a run that is going.
+- `CMEM_PUSH_LAUNCHCTL` names another `launchctl`.
 
 ## Commands
 
@@ -1114,7 +1148,8 @@ cmem-push init --branches        # say which branch model the repo is in; writes
 - `init` never commits and never creates a branch. In a repo with one long-lived branch,
   `--branches` prints the one command an admin would run to add `staging`.
 
-Read what it wrote, then send it through a pull request.
+Read what it wrote, then send it through a pull request. GitHub runs scheduled workflows from the
+default branch only, so the two schedules start once the workflow files reach it.
 
 A recipe is a ready config for one kind of repo, kept in `recipes/<name>/` with a `README.md` that
 says what it assumes:
@@ -1605,6 +1640,33 @@ GitHub starts no workflow for a push made with a workflow's own token. So when `
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
 repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
 commit statuses. The workflows use it when it is set and the workflow token when it is not.
+
+### The hourly review
+
+CI never calls a model, so reviews run on a person's machine, on a schedule that
+[`cmem-push install --schedule`](#review-every-hour) turns on. `python -P -m cmem_push.hourly --repo
+PATH --slug owner/name` is one unattended run for one repo:
+
+1. `cmem-push resolve --pr N --push` for each open PR into the base branch that comes from a branch
+   of this repo, is not a draft, and cannot land as it is: it conflicts with the base, has open
+   blocking findings or a triage gap list, or carries generated files. A contributor's branch is left
+   to you. After an hour no further PR is started on.
+2. `cmem-push review --all`, which reviews every open PR that has no status on its head.
+
+A run with nobody watching must not go round in circles or spend twice on the same work:
+
+- One run per repo at a time. A run that starts while the last one, or a command it started, is still
+  going exits at once. The lock holds the owner's process id, and one left by a dead process is
+  taken over.
+- `resolve` gets one turn per head commit. If it did not work, or ran out of time (2 hours), the PR
+  waits for a new commit. You can still run `cmem-push resolve --pr N --push` yourself.
+- Without write access to the repo nothing runs and the exit code is 3. A review that may not set a
+  status would be done again, and paid for again, every hour.
+- The LLM Jury's own Stop hook is off (`LLMJURY_CROSS_REVIEW=off`) in what the run starts. With it on,
+  every answer from a model that works on a PR would set off another review.
+
+A review is stopped after 6 hours, and the next run goes on with the PRs that have no status yet. The
+exit code is the worst of what ran. Everything it starts has `CMEM_PUSH_SCHEDULED=1` set.
 
 ## Path rules
 

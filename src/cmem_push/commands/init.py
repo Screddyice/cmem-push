@@ -173,8 +173,9 @@ def run(args) -> int:
               f"{config.FILE} away and run: cmem-push init --recipe {recipe.name}" for recipe in fitting]
     lines.append(_said(branches))
     if written:
-        lines.append("Read what was written, then send it through a pull request (cmem-push pr). The schedules "
-                     f"start once the workflow files reach {branches['production']}.")
+        lines.append("Read what was written, then send it through a pull request (cmem-push pr).")
+    if any(name != config.FILE for name in written):  # scheduled workflows run from the default branch only
+        lines.append(f"The two schedules start once the workflow files reach {branches['production']}.")
     args.detail.update(written=len(written), kept=len(kept))
     cli.emit(args, {"written": written, "kept": [{"path": name, "why": THERE} for name in kept],
                     "config": settings if wrote_config else None, "not_found": not_found, "tool": tool,

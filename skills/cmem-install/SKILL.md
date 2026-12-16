@@ -10,6 +10,8 @@ cmem-push install --dry-run             # say what would change and change nothi
 cmem-push install                       # the production channel, the default
 cmem-push install --channel staging
 cmem-push install --channel staging --uninstall
+cmem-push install --schedule            # review this repo's open PRs every hour
+cmem-push install --unschedule          # turn that off
 ```
 
 It keeps a checkout of the channel's branch in `~/.cmem-push/channels/<channel>` and moves it only
@@ -19,6 +21,9 @@ from a checkout, run it as `PYTHONPATH=src python3 -m cmem_push install`.
 
 It never replaces a file or link it did not make. A skill of your own with the same name stays
 and is reported as kept. `--uninstall` removes only what install made and keeps the ledger.
+
+`--schedule` is only for when hourly reviews were asked for: each run can spend model credits. With
+`--dry-run` it says whether the schedule is on. `--repo PATH` names another repo.
 
 - `--source URL-or-path` names where to clone from. The default is where this code came from.
 - `CMEM_PUSH_BIN` names another folder for the launcher.
@@ -32,4 +37,5 @@ and is reported as kept. `--uninstall` removes only what install made and keeps 
 - 2: a wrong flag, or a source that is not this tool. Correct `--source` and run again.
 - 3: blocked. Something of yours is in the way (a file where the launcher goes, a folder where
   the checkout goes, commits of your own in the checkout) or git failed. Nothing was
-  overwritten. Move it away, or set `CMEM_PUSH_BIN`, and run again.
+  overwritten. Move it away, or set `CMEM_PUSH_BIN`, and run again. A schedule needs macOS
+  and write access to the repo.
