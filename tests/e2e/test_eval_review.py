@@ -231,3 +231,13 @@ def test_resume_needs_a_run_and_the_same_selection_of_cases(bench):
     code, answer, _ = bench("review", "--resume", "--limit", "1")
     assert code == 2 and "3 cases" in answer["error"] and "selects 1" in answer["error"]
     assert len(peers_asked(bench)) == 3
+
+
+def test_resume_refuses_a_selection_of_the_same_size_that_holds_other_cases(bench):
+    bench.jury.set(chain=["codex", "devin"], peers={"codex": LIMIT, "devin": CHANGES})
+    assert bench("review", "--limit", "2")[0] == 0  # tenant-a and clean-move
+    bench.jury.set(chain=["codex", "devin"], peers={"codex": APPROVE, "devin": CHANGES})
+    before = len(peers_asked(bench))
+    code, answer, _ = bench("review", "--resume", "--cases", "tenant-*")  # also two cases, but not the same two
+    assert code == 2 and "clean-move" in answer["error"]
+    assert len(peers_asked(bench)) == before and {case for case, _ in rows()} == {"tenant-a", "clean-move"}
