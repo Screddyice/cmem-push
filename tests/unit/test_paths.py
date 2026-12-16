@@ -458,3 +458,19 @@ def test_measure_fails_loudly_on_a_ref_that_does_not_exist_or_looks_like_an_opti
         paths.measure(git_repo.path, "--output=/tmp/x", "HEAD")
     with pytest.raises(gitio.GitError):
         paths.measure(git_repo.path, "HEAD", "main\0x")
+
+@pytest.mark.parametrize("path, glob, wanted", [
+    ("a", "[!]]", True), ("]", "[!]]", False), ("a", "[^]]", True), ("]", "[]]", True), ("a", "[]]", False),
+    ("]", "[]a]", True), ("b", "[!]a]", True), ("a", "[!]a]", False),
+])
+def test_a_bracket_right_after_the_opening_is_a_member_of_the_class(path, glob, wanted):
+    """As in git and fnmatch. Closing the class one bracket early made a rule quietly match nothing."""
+    assert paths.matches(path, [glob]) is wanted
+
+
+@pytest.mark.parametrize("group", ["generated", "forbidden", "protected", "flagged"])
+@pytest.mark.parametrize("entries", ["LICENSE", {"glob": "LICENSE"}])
+def test_a_group_that_is_not_a_list_is_refused_not_read_as_nothing(group, entries):
+    with pytest.raises(CmemError, match=f"paths.{group}") as caught:
+        paths.groups(["LICENSE"], **{group: entries})
+    assert caught.value.exit_code == 2

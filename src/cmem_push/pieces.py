@@ -27,6 +27,9 @@ _TEST_NAMES = [re.compile(r"test_(.+)", re.I), re.compile(r"(.+)[._-](?:test|spe
 _JS_IMPORT = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\b(?:require|mock|doMock|requireActual|importActual)"""
                         r"""\s*\(\s*)(['"])([^'"\n]+)\1""")
 _NOT_A_SUMMARY = re.compile(r"!|-\*-|coding[:=]|eslint|pylint|noqa|mypy:|type:|@ts-|vim:|SPDX|copyright", re.I)
+# A quoted relative or aliased path, whatever it is handed to: jest.requireMock("./x"), new URL("./x", ...),
+# lazy(`./x`). A list of function names always misses one. A bare "." counts only in the lines above.
+_JS_PATH = re.compile(r"""(['"`])((?:\.{1,2}|[@~])/[^'"`\n$]+)\1""")
 
 
 def _config(message: str) -> CmemError:
@@ -63,7 +66,7 @@ def units(names, pairs=()) -> list[list[str]]:
 
     A test joins the changed source its name points at (src/x/foo.py with tests/**/test_foo.py, foo.ts
     with foo.test.ts or foo.spec.ts, conn.go with conn_test.go, Foo.java with FooTest.java), in the same
-    language; with several candidates, the one whose folders match best. Each entry of pairs
+    language; with several candidates, the one whose folders match best, or all that tie. Each entry of pairs
     (split.pairs) is a list of globs, or an object whose values are globs: every changed file that
     matches any of them is one unit. Every name ends up in exactly one unit.
     """
@@ -91,8 +94,10 @@ def units(names, pairs=()) -> list[list[str]]:
             sources.setdefault((_family(name), name.rpartition("/")[2].rpartition(".")[0]), []).append(name)
     for name in names:
         found = sources.get((_family(name), _subject(name)))
-        if found:
-            leader[find(name)] = find(max(found, key=lambda source: _near(name, source)))
+        best = max((_near(name, source) for source in found), default=None) if found else None
+        for source in found or ():  # a tie joins them all: picking one would leave the other without its test
+            if _near(name, source) == best:
+                leader[find(source)] = find(name)
     grouped = {}
     for name in names:
         grouped.setdefault(find(name), []).append(name)
@@ -132,7 +137,7 @@ def _js_key(path: str) -> str:
 
 def _js_imports(name: str, text: str, by_key: dict, owner: dict, unclear: set) -> set:
     found = set()
-    for _, spec in _JS_IMPORT.findall(text):
+    for spec in dict.fromkeys(spec for rule in (_JS_IMPORT, _JS_PATH) for _, spec in rule.findall(text)):
         if spec.startswith("."):  # the file with that very name, or else every file the name could mean
             path = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
             files = {path} & set(owner) or set(by_key.get(_js_key(path), ()))
@@ -152,7 +157,7 @@ def order(units, read_file) -> dict:
     """Units ordered so none comes before a unit it imports from: {"units", "sure", "notes", "cycles"}.
 
     read_file(name) returns the file's text, or None for a file the change deletes. Python imports are
-    read with ast and import, require and mock lines in JS and TS with a regex; only imports of other
+    read with ast. In JS and TS a regex reads import and require lines and every quoted path; only imports of other
     changed files count, and a Python test or conftest.py also needs each changed conftest.py above it.
     Ties keep the order given. Units that import each other, directly or in a longer ring, only pass
     their tests together, so they come back merged into one unit at the place of the first; each ring
