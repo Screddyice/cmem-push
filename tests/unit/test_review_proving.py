@@ -477,10 +477,11 @@ def test_a_passing_run_clears_a_finding_only_when_the_ignored_test_was_named_to_
 
 def test_what_setup_and_test_runs_leave_at_ignored_paths_is_no_test_of_the_models(repo, fake_router):
     """Dependencies, caches, logs and built output: the model ran the tests, wrote none and said why."""
-    ignoring(repo, "deps/", "cache/", "*.bin", "*.log", "built/", setup="mkdir -p deps/lib/tests; echo exit 1 > deps/lib/tests/own.sh")
+    ignoring(repo, "deps/", "cache/", "*.bin", "*.log", "*.lock", "built/", setup="mkdir -p deps/lib/tests; echo exit 1 > deps/lib/tests/own.sh")
     config_file = json.loads((repo.path / ".cmem-push.json").read_text())
-    (repo.path / ".cmem-push.json").write_text(json.dumps({**config_file, "paths": {"generated": ["built/**"]}}))
-    left = {"cache/last.sh": "x\n", "tests/cache/base.bin": "x\n", "tests/out.log": "x\n", "call.log": "x\n", "built/tests/base.sh": "exit 1\n"}
+    (repo.path / ".cmem-push.json").write_text(json.dumps({**config_file, "paths": {"generated": ["built/**", "tests/*.log"]}}))
+    left = {"cache/last.sh": "x\n", "tests/base.bin": "x\0", "tests/own.lock": "", "tests/cache/CACHEDIR.TAG": "x\n",
+            "tests/cache/names": "x\n", "tests/out.log": "x\n", "call.log": "x\n", "built/tests/base.sh": "exit 1\n"}
     fake_router.set(entry=WROTE, files=left)
     item = finding()
     with prover(repo) as proof:
@@ -505,6 +506,19 @@ def test_ignored_files_that_cannot_be_told_apart_leave_the_finding_unproven(repo
         proof.prove(item)
     assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
     assert "tests/secret_a.sh" in item.why and "git ignores" in item.why
+
+
+def test_an_ignored_file_among_the_tests_that_is_not_known_for_one_never_clears_a_finding(repo, fake_router):
+    """Its ending is not that of a test here and the answer does not name it, so it is not run. It may still be
+    the test, so the finding is not disputed."""
+    ignoring(repo, "*secret*", proof=ONLY)
+    fake_router.set(entry=WROTE, files={"tests/secret.data": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
+    assert item.why == ("claude-opus-5-5 named no test, but left tests/secret.data at a path git ignores, so it cannot be "
+                        "told whether it wrote one")
 
 
 def test_an_ignored_file_the_model_names_is_its_test_wherever_it_is_and_a_link_is_not_followed(

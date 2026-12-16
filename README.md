@@ -578,9 +578,13 @@ asked. A link the model adds is not followed.
 
 The model is told to use a path git does not ignore. A test it leaves at an ignored path is still found:
 the one ignored file it names in its answer, or that has a test's name or folder and the file ending of a
-test on the head, outside `paths.generated`. What the setup command made never counts. An ignored file that
-is neither is taken for what a test run left, such as a cache or a log. With several possible tests, or one beside a test git does see, nothing tells which is the test and the finding is `unproven`. So is one
-whose ignored test was in a whole `commands.test` run that passed, because runners skip ignored places.
+test on the head, outside `paths.generated`. What the setup command made never counts. With several
+possible tests, or one beside a test git does see, nothing tells which is the test and the finding is
+`unproven`. So is one whose ignored test was in a whole `commands.test` run that passed, because runners
+skip ignored places, and one where the only new file has a test's name or folder but another ending. Caches
+(a folder with a `CACHEDIR.TAG`), binary and empty files do not count. If test runs here leave text files
+such as logs among the tests, list them in `paths.generated`. An ignored file elsewhere that the answer does
+not name is taken for what a run left.
 
 Only files the model added are run: anything it changed in an existing file is undone first, even
 when it staged or committed the change, so its own fix cannot make its test pass. A proof runs the

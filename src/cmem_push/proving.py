@@ -119,11 +119,14 @@ class Prover:
         gitio.git(tree, "reset", "-q", self.sha)  # anything it staged or committed is back in the tree, unstaged
         gitio.git(tree, "checkout", "-q", "--", ".")  # the model's edits to existing files are not part of the proof
         added = [name for name in self._untracked(tree) if name not in self._here.there]
-        hidden = self._hidden(tree, written.output)
+        hidden, unclear = self._hidden(tree, written.output)
         if len(hidden) > 1 or (added and hidden):
             return UNPROVEN, (f"{model} left files at paths git ignores that may be tests ({', '.join(hidden)[:300]}), so "
                               "it cannot be told which file is its test"), ""
         added = added or hidden
+        if not added and unclear:
+            return UNPROVEN, (f"{model} named no test, but left {', '.join(unclear)[:300]} at a path git ignores, so it "
+                              "cannot be told whether it wrote one"), ""
         if not added:
             return DISPUTED, f"{model} wrote no test for it: {' '.join(written.output.split())[:300]}", ""
         odd = [name for name in added if (tree / name).is_symlink() or not (tree / name).is_file()]
@@ -249,19 +252,32 @@ class Prover:
         self._here.there = {*self._untracked(tree), *self._untracked(tree, "--ignored")}
         return tree
 
-    def _hidden(self, tree, answer) -> list:
+    def _hidden(self, tree, answer) -> tuple:
         """The new files at paths git ignores that may be the model's test: named in its answer, or a test by
-        name or folder, with the file ending of a test the head has and not in paths.generated."""
+        name or folder, with the file ending of a test the head has and not in paths.generated. Then
+        the other files with a test's name or folder, less what runs leave: caches, binary and empty files."""
         new = [name for name in self._untracked(tree, "--ignored") if name not in self._here.there]
         if not new:
-            return []
+            return [], []
         built = proof._generated(self.cfg)
         own = proof.kinds(gitio.git(tree, "ls-tree", "-r", "-z", "--name-only", self.sha).split("\0"), built)["tests"]
         endings = {PurePosixPath(name).suffix for name in own}
-        alike = {name for name in proof.kinds(new, built)["tests"]
-                 if not endings or PurePosixPath(name).suffix in endings}
-        return [name for name in new
-                if name in alike or re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w/-])", answer)]
+        placed = proof.kinds(new, built)["tests"]
+        alike = {name for name in placed if not endings or PurePosixPath(name).suffix in endings}
+        hidden = [name for name in new
+                  if name in alike or re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w/-])", answer)]
+        return hidden, [name for name in placed if name not in hidden and not self._left_by_a_run(tree, name)]
+
+    @staticmethod
+    def _left_by_a_run(tree, name) -> bool:
+        path = tree / name
+        if path.is_symlink() or not path.is_file():
+            return False
+        if any((tree / folder / "CACHEDIR.TAG").is_file() for folder in PurePosixPath(name).parents[:-1]):
+            return True  # the marker tools put in a cache folder
+        with path.open("rb") as file:
+            start = file.read(8000)
+        return not start or b"\0" in start
 
     @staticmethod
     def _untracked(tree, *which) -> list:
