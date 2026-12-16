@@ -185,7 +185,7 @@ def survey(args, landing_now: bool, trust) -> dict:
     found = {"repo": args.slug, "base": cfg.base, "production": cfg.production, "dry_run": bool(args.dry_run),
              "open": len(looked), "ready": [], "landed": [], "skipped": [], "needs_review": [],
              "waiting_approval": [], "warnings": [], "incident": None, "retargeted": [], "readied": [],
-             "restacked": [], "could_not_check": [], "staging": None}
+             "restacked": [], "could_not_check": [], "staging": None, "ci": None}
     for decided in walk(looked, args, _Run(args, found, trust) if landing_now else None):
         facts, reasons = decided["facts"], decided["reasons"]
         entry = {key: facts[key] for key in ("number", "title", "author", "sha", "base", "head", "url")}
@@ -229,6 +229,13 @@ def render(found: dict) -> str:
     if found["staging"]:
         lines.append(f"{staging.STAGING} is {found['staging']['state']} on {found['staging']['sha'][:8]}: "
                      f"{found['staging']['description']}")
+    if found["ci"]:
+        ci, at = found["ci"], found["ci"]["sha"][:8]
+        lines.append({"started": f"asked GitHub to start {ci['workflow']} on {found['base']}: {at} had no run of it",
+                      "has a run": f"{ci['workflow']} has a run on {at}",
+                      "failed": f"CI was not started on {at}: {ci['why']}",
+                      "not checked": f"{ci['why']}, so stage did not look whether CI runs on {at}. promote refuses a "
+                                     "commit that has no checks."}[ci["state"]])
     if found["red"]:
         red = found["red"]
         lines.append(f"{found['base']} is red: {', '.join(red['checks'])} failing on {red['tip'][:8]}. It turned red with "
@@ -281,13 +288,14 @@ def run(args) -> int:
     found = survey(args, go, trust)
     found.update(incidents=still, closed_incidents=closed, red=red, would_run=[name for name, _ in staged.commands(cfg)])
     after = staged.finish(args, found, trust) if go else 0
+    ci = staged.start_ci(args, found) if go else 0
     args.detail.update({key: [pr["number"] for pr in found[key]] for key in ("ready", "landed", "skipped")})
     args.detail["incidents"] = [entry["number"] for entry in still] + ([found["incident"]["number"]] if found["incident"] else [])
     args.detail.update(staging=found["staging"], red=red, nothing_to_do=not (still or red or any(found[key] for key in (
-        "ready", "landed", "retargeted", "readied", "restacked", "closed_incidents", "could_not_check", "staging"))))
+        "ready", "landed", "retargeted", "readied", "restacked", "closed_incidents", "could_not_check", "staging", "ci"))))
     cli.emit(args, found, render(found))
     if found["incident"] and found["incident"]["number"] in found["could_not_check"]:
         return 3
     if found["incident"] or after == 1 or ((still or red) and not dry):
         return 1
-    return 3 if found["could_not_check"] or after == 3 else 0
+    return 3 if found["could_not_check"] or 3 in (after, ci) else 0

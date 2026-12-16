@@ -16,7 +16,7 @@ hub.set(**keys)       top-level state: user (who gh is signed in as, default "ci
                       ({login: level}; boss is admin, ci has write), default_checks (the check runs of a
                       commit nobody set checks for, default one green run), people ({login: "Name <email>"}),
                       merge_as and squash_author (make a merge go wrong), merge_then_fail (gh reports this error
-                      after a merge that was done), fail ([{"match", "stderr", "times"}]).
+                      after a merge that was done), push_starts (the workflow file a merge starts), fail ([{"match", "stderr", "times"}]).
 hub.checks(sha, runs), hub.status(sha, context, state, creator)   set what a commit carries
 hub.actions(sha, file, event, conclusion, job="stage") -> check run   one finished GitHub Actions run on a commit,
                       with its only job as a check run beside the ones the commit has

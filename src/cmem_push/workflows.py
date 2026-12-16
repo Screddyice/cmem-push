@@ -1,9 +1,13 @@
-"""GitHub Actions runs on a commit: which of its checks are only this tool's own scheduled jobs."""
+"""GitHub Actions runs on a commit: which checks are only this tool's own scheduled jobs, and starting
+the repo's CI on a commit that got none."""
+import time
+
 from . import gh
 
 FOLDER = ".github/workflows/"
 OWN = ("to-staging.yml", "staging-to-production.yml")  # the scheduled workflows `init` copies into a repo
 BY_SCHEDULE = ("schedule", "workflow_dispatch")  # how those two start; a pull request can start neither way
+ASKS, WAIT = 3, 5.0  # how often a commit is asked for its CI run, and the seconds between two asks
 
 
 def on_commit(slug, sha) -> list[dict]:
@@ -34,3 +38,18 @@ def checks_of_code(slug, sha) -> list[dict]:
         return found
     own = {run["id"] for run in on_commit(slug, sha) if run["file"] in OWN and run["event"] in BY_SCHEDULE}
     return [check for check in found if check.get("run") not in own]
+
+
+def start_ci(slug, file, branch, sha, sleep=time.sleep) -> bool:
+    """Start the CI workflow on the branch, whose tip is sha, unless sha has a run of it. True when GitHub
+    took the request. A push made with a person's token starts CI itself, and that run may show up a few
+    seconds late, so it is asked for ASKS times before a second one is started beside it."""
+    for left in reversed(range(ASKS)):
+        if any(run["file"] == file for run in on_commit(slug, sha)):
+            return False
+        if left:
+            sleep(WAIT)
+    # gh.run, not gh.api: GitHub may answer a dispatch with no text at all
+    gh.run(["api", f"repos/{gh._repo(slug)}/actions/workflows/{gh._seg(file, 'the CI workflow')}/dispatches",
+            "--method", "POST", "-f", f"ref={gh._branch(branch, 'the base branch')}"])
+    return True

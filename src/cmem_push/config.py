@@ -9,7 +9,7 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import CmemError, calibration, gh, gitio
+from . import CmemError, calibration, gh, gitio, workflows
 
 FILE = ".cmem-push.json"
 CHANNELS = ("dev", "staging", "production")
@@ -42,7 +42,8 @@ DEFAULTS = {
     "resolve": {"host": "claude", "max_attempts": 2},
     "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "",
                 "overlap_ignore": ["README.md"]},  # every PR updates it, so two that did meet nowhere
-    "stage": {"retarget": True, "ci_account": ""},  # the account CI runs as: trusted for what CI sets only
+    "stage": {"retarget": True, "ci_account": "",  # the account CI runs as: trusted for what CI sets only
+              "ci_workflow": ""},  # the file name of the CI workflow stage starts on a landing that got no CI run
     "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
                "max_clean_blocked": 0.25, "max_error_rate": 0.3},
     "bench": {"escape_days": 7},
@@ -235,6 +236,9 @@ def _check(cfg: Config, root: Path, bad) -> None:
         raise bad("database.version.pattern", "must have one group, around the number")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", cfg["resolve"]["host"]):  # it becomes a command argument
         raise bad("resolve.host", "must be a plain name")
+    file = cfg["stage"]["ci_workflow"]  # it becomes part of an API path, and our own runs are never CI
+    if file and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml", file) or file in workflows.OWN):
+        raise bad("stage.ci_workflow", "must be the file name of the repo's CI workflow, such as ci.yml")
     for glob in cfg["promote"]["overlap_ignore"]:  # what is left once the root markers are gone must name a file
         if not [name for name in glob.split("/") if name not in ("", ".")]:
             raise bad("promote.overlap_ignore", f"{glob!r} is not a glob that names a file")

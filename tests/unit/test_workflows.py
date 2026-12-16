@@ -1,4 +1,4 @@
-"""Which checks on a commit are this tool's own scheduled jobs."""
+"""Which checks on a commit are this tool's own scheduled jobs, and starting CI on a commit that has none."""
 import pytest
 
 from cmem_push import assets, gh, staging, workflows
@@ -71,3 +71,23 @@ def test_runs_in_a_shape_github_does_not_send_are_an_error(fake_gh, answer):
     fake_gh.rule(r"actions/runs", answer)
     with pytest.raises(gh.GhError, match="unexpected answer"):
         workflows.on_commit(SLUG, "abc")
+
+
+def test_ci_is_started_once_and_a_run_that_shows_up_late_is_waited_for(hub):
+    sha, waits = hub.tip("staging"), []
+    assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, sleep=waits.append) is True
+    assert waits == [workflows.WAIT] * (workflows.ASKS - 1)
+    assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, sleep=waits.append) is False
+    assert len(hub.calls(r"/dispatches --method POST -f ref=staging$")) == 1
+
+    other = hub.tip("main")
+    hub.set(actions_runs={})
+    late = lambda _: hub.set(actions_runs={other: [{"id": 5, "path": ".github/workflows/ci.yml", "event": "push"}]})
+    assert workflows.start_ci(SLUG, "ci.yml", "main", other, sleep=late) is False, "a push that does start CI is enough"
+    assert len(hub.calls(r"/dispatches")) == 1
+
+
+def test_a_run_of_another_workflow_is_not_ci(hub):
+    sha = hub.tip("staging")
+    hub.actions(sha, "to-staging.yml")
+    assert workflows.start_ci(SLUG, "ci.yml", "staging", sha, sleep=lambda _: None) is True

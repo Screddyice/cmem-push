@@ -733,8 +733,8 @@ failed once is retried without anyone asking. A dry run runs none of this and sa
 `--json` prints one object with `ready` (a dry run), `landed` (a real run, each with its `commit`),
 `skipped` (each entry with its `reasons`), `needs_review`, `waiting_approval`, `warnings`,
 `incident` (the one this run hit, or null), `incidents` (still open), `closed_incidents`,
-`retargeted`, `restacked`, `could_not_check`, `staging` (the status this run set, or null) and
-`red` (what is failing on the base tip, or null).
+`retargeted`, `restacked`, `could_not_check`, `staging` (the status this run set, or null), `ci`
+(whether CI was started on the base tip, or null) and `red` (what is failing on the base tip, or null).
 
 Retargeting. Contributors open pull requests against the production branch. When the repo has a
 staging branch, `stage` points a ready one at the base branch before it merges it (`stage.retarget`,
@@ -1746,7 +1746,7 @@ are the defaults:
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
-  "stage": {"retarget": true, "ci_account": ""},
+  "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7},
@@ -1843,7 +1843,7 @@ the schedule's log, beside the run's own lines, which use the same clock time.
 
 | File | When | Runs |
 |---|---|---|
-| `.github/workflows/ci.yml` | every pull request, and pushes to `staging` and `main` | the tests |
+| `.github/workflows/ci.yml` | every pull request, pushes to `staging` and `main`, and when `stage` starts it | the tests |
 | `.github/workflows/to-staging.yml` | hourly at minute 17, and on demand | `cmem-push stage` |
 | `.github/workflows/staging-to-production.yml` | every 24 hours at 05:43 UTC, and on demand by an admin | `cmem-push promote` |
 
@@ -1891,9 +1891,14 @@ When a promote run in CI has the variable named by
 cached folder, so the backup lives in the Actions cache and can be evicted with it: keep a copy
 elsewhere if the backup matters.
 
-GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
-merges a pull request, `ci.yml` does not run on the new staging commit, and `promote` refuses a commit
-that has no checks. A `CMEM_PUSH_TOKEN` (below) gets that run.
+GitHub [starts no workflow](https://docs.github.com/en/actions/concepts/security/github_token) for a
+merge made with a workflow's own token, except one started by `workflow_dispatch`, and `promote`
+refuses a commit that has no checks. So set `stage.ci_workflow` to the file name of your CI workflow
+(here `ci.yml`) and give that workflow a `workflow_dispatch` trigger, also on the default branch. When
+the base tip has no run of it, `stage` starts one, which is why `to-staging.yml` has `actions: write`.
+A start GitHub refuses ends the run red (exit 3) and the next run tries again. When the setting is
+empty, `stage` says so after a landing and starts nothing. If your CI cancels older runs, put
+`github.event_name` in its concurrency group, or a started run could cancel a push's own.
 
 A workflow's token cannot be given the right to change workflow files: the
 [`permissions` key](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)

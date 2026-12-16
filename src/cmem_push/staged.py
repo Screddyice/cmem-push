@@ -94,3 +94,26 @@ def finish(args, found: dict, trust) -> int:
     gh.set_status(slug, sha, staging.STAGING, state, description)
     found["staging"] = {"sha": sha, "state": state, "description": description, "ran": list(ran)}
     return EXIT[state]
+
+
+def start_ci(args, found: dict) -> int:
+    """Start CI on the base tip when it has no run there. GitHub starts no workflow for a merge made with
+    a workflow's own token, and promote refuses a commit without checks. The tip is looked at also when
+    nothing landed, so a start that failed is tried again. Returns the exit code this adds to the run."""
+    cfg = args.config
+    file, sha = cfg.stage.ci_workflow, gitio.head_sha(args.repo, f"origin/{cfg.base}")
+    if found["incident"] or not (file or found["landed"]):
+        return 0
+    if not file:
+        found["ci"] = {"workflow": file, "sha": sha, "state": "not checked", "why": "stage.ci_workflow is not set"}
+        return 0
+    with steps.step(args, "start CI") as step:
+        try:
+            started = workflows.start_ci(args.slug, file, cfg.base, sha)
+        except gh.GhError as failed:
+            step.block(str(failed))
+            found["ci"] = {"workflow": file, "sha": sha, "state": "failed", "why": str(failed)}
+            return EXIT["error"]
+    if started or found["landed"]:
+        found["ci"] = {"workflow": file, "sha": sha, "state": "started" if started else "has a run", "why": ""}
+    return 0
