@@ -1,5 +1,7 @@
 """trial.check on a throwaway repo: the cases the end-to-end tests do not reach."""
-from cmem_push import config, trial
+import pytest
+
+from cmem_push import config, gitio, trial
 
 SLUG = "acme/widget"
 
@@ -57,6 +59,14 @@ def test_a_command_that_hangs_did_not_run_and_the_work_tree_is_cleaned_up(git_re
     assert trial.check(git_repo.path, SLUG, cfg(git_repo, test="sleep 30"), facts, "staging") == [
         "could not be checked on a trial merge: the test command timed out after 1s"]
     assert git_repo.git("worktree", "list").count("\n") == 0, "only the repo's own work tree is left"
+
+
+def test_a_work_tree_that_cannot_be_made_leaves_no_folder_behind(git_repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(trial.tempfile, "tempdir", str(tmp_path / "scratch"))
+    (tmp_path / "scratch").mkdir()
+    with pytest.raises(gitio.GitError), trial.worktree(git_repo.path, "no-such-commit"):
+        pass
+    assert list((tmp_path / "scratch").iterdir()) == []
 
 
 def test_a_red_base_that_names_no_test_cannot_be_told_from_the_change(git_repo):

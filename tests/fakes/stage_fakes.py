@@ -15,7 +15,8 @@ hub.commit(number, files, author=None) -> sha   one more commit on that PR's bra
 hub.set(**keys)       top-level state: user (who gh is signed in as, default "ci"), permissions
                       ({login: level}; boss is admin, ci has write), default_checks (the check runs of a
                       commit nobody set checks for, default one green run), people ({login: "Name <email>"}),
-                      merge_as and squash_author (make a merge go wrong), fail ([{"match", "stderr", "times"}]).
+                      merge_as and squash_author (make a merge go wrong), merge_then_fail (gh reports this error
+                      after a merge that was done), fail ([{"match", "stderr", "times"}]).
 hub.checks(sha, runs), hub.status(sha, context, state, creator)   set what a commit carries
 hub.state() -> the whole state; hub.pr(number) -> one PR; hub.calls(match=None) -> logged calls
 hub.tip(branch) -> the SHA of a branch in the origin
@@ -107,6 +108,7 @@ def hub(sandbox, git_repo, monkeypatch):
     path = sandbox / "hub.json"
     monkeypatch.setenv("CMEM_PUSH_GH", str(HUB))
     monkeypatch.setenv("CMEM_PUSH_HUB_STATE", str(path))
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)  # set when CI runs these tests, and promote reads it
     return Hub(path, git_repo)
 
 

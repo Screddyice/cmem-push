@@ -1,6 +1,6 @@
 """After the last merge of a stage run: the staging deploy, its smoke check and the repo's own
 end-of-run check, on the tip of the base branch, and the cmem-push/staging status that says how it went."""
-from . import gh, gitio, incidents, proc, staging, steps, trial
+from . import gh, gitio, incidents, proc, secrets, staging, steps, trial
 
 EXIT = {"success": 0, "failure": 1, "error": 3}
 DEPTH = 10  # how many commits back a red streak is traced
@@ -63,6 +63,8 @@ def sequence(args, sha: str, todo) -> tuple[str, str, dict]:
                     return "error", f"{name} could not run: {trial.could_not(name, done)}", ran
                 if not done.ok:
                     said = ((done.out + done.err).strip().splitlines() or [f"exit {done.code}"])[-1].strip()
+                    if secrets.has_secret(said):  # this ends up in a commit status anyone can read
+                        said = "its last line looks like it holds a secret, so it is not shown"
                     step.fail(said)
                     return "failure", f"{name} failed: {said}", ran
     return "success", "", ran

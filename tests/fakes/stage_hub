@@ -96,6 +96,8 @@ def merge(state, pr, argv):
                 git(work, "cherry-pick", commit)
         git(work, "push", "-q", "origin", f"HEAD:refs/heads/{pr['base']}")
         pr["state"], pr["merge_commit"] = "MERGED", git(work, "rev-parse", "HEAD")
+    if state.get("merge_then_fail"):  # the merge was done, and the answer got lost on the way back
+        raise Refused(state["merge_then_fail"])
     return ""
 
 

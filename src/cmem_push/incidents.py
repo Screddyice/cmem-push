@@ -1,4 +1,5 @@
-"""Incidents: a landing that cost a contributor the credit. One is open while it is the newest
+"""Incidents: a landing that cost a contributor the credit, or one that could not be read back to
+see. One is open while it is the newest
 pr_actions row of its PR. Nobody clears one by hand: each real stage run looks again, and when the
 cause is gone it writes a landed row, which closes it."""
 import re
@@ -9,7 +10,7 @@ _ON_STATUS = re.compile(r"incident on #(\d+): ")
 
 
 def note(base: str, commit: str, reason: str) -> str:
-    return f"landed on {base} as {commit}, but {reason}"
+    return f"landed on {base}" + (f" as {commit}" if commit else "") + f", but {reason}"
 
 
 def comment(base: str, commit: str, reason: str) -> str:

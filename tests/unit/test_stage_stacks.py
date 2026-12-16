@@ -40,6 +40,8 @@ def test_why_a_pull_request_is_parked_comes_from_its_last_blocked_record(sandbox
     records.add_pr_action(SLUG, 7, "a" * 40, "blocked", note="4 heads reviewed, 2 confirmed findings still open")
     records.add_pr_action(SLUG, 8, "b" * 40, "triaged", verdict="MERGE")
     assert staging.parked_why(SLUG, 7) == "4 heads reviewed, 2 confirmed findings still open"
+    records.add_pr_action(SLUG, 9, "c" * 40, "blocked", verdict="parked", note="parked: out of rounds")
+    assert staging.parked_why(SLUG, 9) == "out of rounds", "review writes the word parked in front of its note"
     assert staging.parked_why(SLUG, 8) == "", "a row that is not a blocked record says nothing about parking"
 
 

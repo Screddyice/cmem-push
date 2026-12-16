@@ -104,6 +104,21 @@ class _Run:
         return [f"was restacked on {cfg.base} as {new[:8]} after #{parent['number']} landed: it lands once its "
                 "checks and its review are green on that head"]
 
+    def _read_back(self, facts: dict) -> tuple[str, str, bool]:
+        """(the commit the PR became, what is wrong with it, whether that could be checked at all). An
+        empty commit with nothing wrong: GitHub has not merged it yet."""
+        cfg, repo, commit = self.args.config, self.args.repo, ""
+        try:
+            commit = landing.landed_commit(self.args.slug, facts["number"]) or ""
+            if not commit:
+                return "", "", True
+            gitio.fetch(repo, "origin", f"+refs/heads/{cfg.base}:refs/remotes/origin/{cfg.base}")
+            if not gitio.is_ancestor(repo, commit, f"origin/{cfg.base}"):
+                raise CmemError(f"GitHub says it merged as {commit}, but origin/{cfg.base} does not hold it")
+            return commit, landing.credit(repo, self.args.slug, facts, cfg.merge.method, commit), True
+        except CmemError as failed:
+            return commit, f"what landed could not be checked: {failed}", False
+
     def land(self, facts: dict) -> list[str]:
         """Merge one ready PR and record it. Returns why it did not land; an empty list means it did."""
         args, found = self.args, self.found
@@ -119,20 +134,26 @@ class _Run:
             try:
                 landing.merge(slug, facts, cfg.merge.method, cfg.merge.subject)
             except gh.GhError as refused:
-                step.skip(_said(refused))
-                return [f"GitHub refused the merge: {_said(refused)}"]
-            commit = landing.landed_commit(slug, number)
-            if not commit:
+                said = _said(refused)
+                # It may have merged all the same, with only the answer lost. A read-back that fails too is
+                # held like any other landing that could not be read back, so the next run looks again.
+                commit, lost, checked = self._read_back(facts)
+                if not commit and not lost:
+                    step.skip(said)
+                    return [f"GitHub refused the merge: {said}"]
+            else:
+                commit, lost, checked = self._read_back(facts)
+            if not commit and not lost:
                 step.skip("not merged yet")
                 return ["GitHub took the merge but has not done it yet (a merge queue or auto-merge)"]
-            gitio.fetch(args.repo, "origin", f"+refs/heads/{cfg.base}:refs/remotes/origin/{cfg.base}")
-            if not gitio.is_ancestor(args.repo, commit, f"origin/{cfg.base}"):
-                raise CmemError(f"GitHub says #{number} merged as {commit}, but origin/{cfg.base} does not hold it")
-            lost = landing.credit(args.repo, slug, facts, cfg.merge.method, commit)
             if lost:  # it is on the base and cannot be taken back: write it down and stop the run
                 records.add_pr_action(slug, number, facts["sha"], "incident",
                                       note=incidents.note(cfg.base, commit, lost))
                 found["incident"] = {"number": number, "commit": commit, "reason": lost}
+                if not checked:  # nothing the author has to know: the next run looks again
+                    found["could_not_check"].append(number)
+                    step.block(lost)
+                    return []
                 step.fail(lost)
                 said = incidents.comment(cfg.base, commit, lost)
             else:
@@ -254,6 +275,8 @@ def run(args) -> int:
     args.detail.update(staging=found["staging"], red=red, nothing_to_do=not (still or red or any(found[key] for key in (
         "ready", "landed", "retargeted", "restacked", "closed_incidents", "could_not_check", "staging"))))
     cli.emit(args, found, render(found))
+    if found["incident"] and found["incident"]["number"] in found["could_not_check"]:
+        return 3
     if found["incident"] or after == 1 or ((still or red) and not dry):
         return 1
     return 3 if found["could_not_check"] or after == 3 else 0
