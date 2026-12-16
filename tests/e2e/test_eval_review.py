@@ -245,3 +245,13 @@ def test_an_answer_that_may_not_be_sent_to_jev_is_that_reviewers_error_and_is_no
     assert len(rows()) == 6 and answer["jev"]["calls"] == 3, "codex's three scores; nothing of devin's reached JEV"
     before = len(peers_asked(bench))
     assert bench("review", "--resume")[0] == 0 and len(peers_asked(bench)) == before
+
+
+def test_resume_refuses_a_selection_of_the_same_size_that_holds_other_cases(bench):
+    bench.jury.set(chain=["codex", "devin"], peers={"codex": LIMIT, "devin": CHANGES})
+    assert bench("review", "--limit", "2")[0] == 0  # tenant-a and clean-move
+    bench.jury.set(chain=["codex", "devin"], peers={"codex": APPROVE, "devin": CHANGES})
+    before = len(peers_asked(bench))
+    code, answer, _ = bench("review", "--resume", "--cases", "tenant-*")  # also two cases, but not the same two
+    assert code == 2 and "clean-move" in answer["error"]
+    assert len(peers_asked(bench)) == before and {case for case, _ in rows()} == {"tenant-a", "clean-move"}

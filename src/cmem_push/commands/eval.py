@@ -45,7 +45,7 @@ def run(args) -> int:
     author, into = settings["review"]["author"], settings["base"] or "staging"
     with steps.step(args, "cases"):
         cases = evalcases.select(evalcases.load(evalcases.folder(args.repo)), args.cases, args.limit)
-        earlier = _earlier(len(cases)) if args.resume else None
+        earlier = _earlier([case.id for case in cases]) if args.resume else None
     models = reviewing.Run()
     with steps.step(args, "reviewers"):
         order = jury.reviewers(author, models)
@@ -104,16 +104,23 @@ def run(args) -> int:
     return 0
 
 
-def _earlier(cases: int) -> dict:
-    """The newest review run and its results, for --resume."""
+def _earlier(case_ids: list[str]) -> dict:
+    """The newest review run and its results, for --resume. The selection must be the run's: the same
+    number of cases, and every case the run already holds a result for. Otherwise the run would end up
+    measuring its reviewers on different cases and its numbers would compare nothing."""
     runs = records.eval_runs("review")
     if not runs:
         raise CmemError("no eval run to resume; run `cmem-push eval review` first", exit_code=2)
     run = runs[-1]
-    if run["cases"] != cases:
-        raise CmemError(f"eval run {run['id']} was started on {run['cases']} cases and this command selects {cases}; "
-                        "pass the same --cases and --limit as that run", exit_code=2)
-    return {**run, "rows": records.eval_results(run_id=run["id"])}
+    if run["cases"] != len(case_ids):
+        raise CmemError(f"eval run {run['id']} was started on {run['cases']} cases and this command selects "
+                        f"{len(case_ids)}; pass the same --cases and --limit as that run", exit_code=2)
+    rows = records.eval_results(run_id=run["id"])
+    other = sorted({row["case_id"] for row in rows} - set(case_ids))
+    if other:
+        raise CmemError(f"eval run {run['id']} holds results for cases this command does not select "
+                        f"({', '.join(other[:3])}); pass the same --cases and --limit as that run", exit_code=2)
+    return {**run, "rows": rows}
 
 
 def _out(models) -> list[str]:
