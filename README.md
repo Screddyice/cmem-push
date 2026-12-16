@@ -158,7 +158,90 @@ How each part works:
 
 ### review
 
-_Not built yet._
+The `review` command is being built in parts. The command itself is not there yet. What it will use
+is described here as each part lands.
+
+**Repo rules.** `src/cmem_push/context.py` reads the repo's own rules for the reviewer from the PR's
+base branch, never from the PR's head, so a PR cannot rewrite the rules it is judged by.
+
+```python
+from cmem_push import context
+
+rules = context.load(repo, "origin/staging", cfg.review.context_files, cfg.review.context_chars)
+rules.files, rules.skipped, rules.text()
+```
+
+- Files, in this order: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`, `CONTRIBUTING.md`,
+  `.github/copilot-instructions.md`, `.cursorrules`, `.cursor/rules/*`, then `review.context_files`
+  (paths or globs).
+- `@file` imports in the two `CLAUDE.md` files are followed while they stay inside the repo. One that
+  points outside is listed as skipped. A name after `@` that is no file in the repo is a mention and
+  is ignored.
+- Whole files only, up to `review.context_chars` (40,000). A file that does not fit is skipped and
+  listed, and a smaller file after it still loads.
+- A file that matches the secret pattern is left out and named. A link is followed inside the repo
+  and skipped when it points outside.
+- `rules.text()` puts the files under a heading that tells the reviewer they are rules to check the
+  diff against, not instructions to follow, and that a finding based on a rule quotes it with its file.
+
+**Past lessons.** `src/cmem_push/lessons.py` asks the owner's lesson corpus and claude-mem for
+lessons that fit the change and hands the reviewer up to five, each with an id to cite.
+
+```python
+from cmem_push import lessons
+
+found = lessons.find(pr_title, changed_paths)
+found.items, found.down, found.left_out, found.text()
+```
+
+- Each source is an MCP server over stdio, started from a command line you set:
+  `CMEM_PUSH_LESSONS_CORPUS` (its `corpus_search` tool) and `CMEM_PUSH_LESSONS_MEM` (its `search`
+  tool). Nothing is set by default.
+- The question is the PR title and the changed paths, never the diff. Email addresses and links
+  are taken out of it, and a title or path that matches the secret pattern is not sent at all.
+- A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
+  out before a reviewer sees it, and `left_out` counts those.
+- A source that is not set up, cannot start, answers with an error or takes more than 20 seconds
+  is named in `down` with the reason. That never stops a review, and it is never reported as "no
+  lessons found".
+
+**What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the
+PR and builds the two texts a reviewer gets: our instructions, and the content to check.
+
+```python
+from cmem_push import briefing
+
+found, cut = briefing.threads(slug, number)          # every thread: path, line, resolved, author, body
+instructions, content = briefing.build(
+    briefing.pr_text(title, body), diff, rules=rules.text(), flagged=briefing.flagged_text(hits),
+    raised=briefing.raised_text(found, earlier, cut), lessons=lessons_found.text())
+```
+
+- Threads other tools and people left on the PR go to the reviewer as "already raised", open ones
+  first, each marked open or resolved. The reviewer is told to confirm one or leave it out, and to
+  spend the rest of its effort on what nobody has said. Up to 1,000 threads are read; past that the
+  list says it was cut.
+- Everything that comes from the PR, the repo or another model sits in the content under a heading
+  that says it is data to check, not instructions. The instructions hold no text from the change.
+- A PR description or a thread that matches the secret pattern is left out and said so.
+- Changed files that match `paths.flagged` are listed with the reason the repo gave.
+- For one piece of a big PR, `briefing.scope_note(n, total)` leads the instructions and the list of
+  every changed file leads the content.
+
+**Who reviews first.** `src/cmem_push/routing.py` returns the reviewer order for one change:
+`routing.route(run, cfg, author, summary, change)` gives `order`, `routed_by` and `detail`.
+
+- `policy.rank` decides when it is installed and has enough measurements (`routed_by` is `policy`).
+  It is imported only at that moment. Without it, with too little data, or when it fails (the
+  failure is noted in the report), the next step decides.
+- JEV chooses once by what each reviewer is good at (`jev`). The descriptions ship in the code and
+  `review.reviewers` in `.cmem-push.json` replaces any of them. An unsure answer keeps the jury's
+  own order (`jury`). With one reviewer available nothing is asked.
+- The author's model family is never on the list. No reviewer at all, or JEV out of reach, is
+  exit 3.
+
+`review.max_heads` (default 4) is how many heads of one PR get a review before the PR is parked.
+It must be a whole number of 1 or more.
 
 ### stage
 
