@@ -1035,6 +1035,107 @@ diagnosis in no known shape is a failed attempt, never "nothing to do".
 
 _Not built yet._
 
+### eval
+
+```sh
+cmem-push eval review                           # every reviewer, every case
+cmem-push eval review --reviewers devin,codex --cases 'tenant-*' --limit 4
+cmem-push eval review --jobs 4                  # ask four reviewers at the same time (default 3)
+cmem-push eval review --resume                  # go on with the newest run
+```
+
+Before it starts, `eval` prints how many reviewer calls and JEV calls the run will make. Each reviewer
+is then asked each case once. The results go to the ledger (`eval_runs`, `eval_results`) and are
+printed one per line: caught, seen but not stopped, missed, false alarm, or the error.
+
+- A reviewer that is signed out, out of credits or listed as out by the jury is skipped for the rest
+  of the run. It is named in the output with the reason and gets no result, so it is never counted as
+  a miss.
+- A reviewer that timed out or gave no usable reply gets a result with the error. An error is never
+  a pass.
+- An answer that JEV could not judge is not stored. Three in a row end the run. Either way the
+  command exits 3, because the measurement is not complete; `--resume` asks those again.
+- With no jury, no JEV or no reviewer that answered, the command exits 3. JEV is checked before the
+  first reviewer is asked.
+
+After the results comes a summary for each reviewer:
+
+```text
+devin (swe-2): answered 22/24 (92%), median 41.0s
+  caught 11/15 of the defects it answered (73%), 11/16 of all defects (69%) with an error counted as a miss; seen, not stopped: 2
+  evidence phrase in 12/15 (80%)
+  JEV and the evidence phrases disagree on: boundary-pagination-off-by-one
+  false alarms 1/7 (14%), noise 9
+  median score 0.31 on defects, 0.86 on clean
+tenant-scope: devin 2/2, cursor 1/2
+codex: skipped, not measured (not signed in)
+```
+
+There are two catch rates. The first is over the defects the reviewer answered. The second is over all
+defects and counts an error as a miss, so a reviewer cannot look good by failing on the hard cases.
+`policy` reads the second. A rate with nothing under it prints as "none answered", never as zero. The
+summary also counts the answers where JEV was close to a guess on whether the defect was named. With
+`--json` the same numbers are under `summary`.
+
+`--jobs N` asks up to N reviewers at the same time. One reviewer still gets one case at a time, so the
+seconds measured for it are its own and not the length of its queue. A reviewer that turns out to be
+signed out is asked once, not once per case.
+
+`--resume` goes on with the newest run instead of starting one. It asks only the case and reviewer
+pairs that have no result yet: the ones JEV could not judge, the ones a stopped run never reached, and
+the reviewers that were skipped last time. A pair that already has a result is not asked again, even
+when that result is a timeout, because the timeout is part of the measurement. The reviewers are the
+ones the run started with unless `--reviewers` names others. Pass the same `--cases` and `--limit` as
+the first time; a different number of cases is refused with exit 2. The cost of every sitting is added
+up on the run.
+
+`eval` works from any folder and needs no repo. It never runs in CI. `eval triage` is not built yet:
+it replays the `triage` command, so it comes after that command.
+
+The cases are small pull requests whose answer is known. `cmem_push.evalcases` reads them:
+
+```python
+from cmem_push import evalcases
+
+cases = evalcases.select(evalcases.load(evalcases.folder(repo)), glob="tenant-*", limit=4)
+```
+
+A repo that has its own `evals/review/cases` folder uses it. Every other repo gets the 24 cases that
+ship with CMEM PUSH. Each case is checked as it is read: the label, the severity, the answer key on a
+defect case, an empty answer key on a clean case, and a diff in git format. A case that breaks a rule
+stops the run with exit 2 and the name of the case. A case that matches the secret pattern is refused
+the same way and is never sent to a model. A folder with no cases is exit 3, because nothing could be
+measured.
+
+`--cases` takes a glob over case ids. `--limit N` takes N of them: a defect, then a clean case, then
+a defect again, so a short run still measures both kinds.
+
+`cmem_push.evalscore` judges one reviewer's answer on one case:
+
+```python
+from cmem_push import evalscore, reviewing
+
+review = reviewing.ask_review(run, ["devin"], reviewing.INSTRUCTIONS, evalscore.content(case), author)
+scored = evalscore.judge(run, case, review)   # named, caught, evidence_match, false_alarm, noise, score
+```
+
+The reviewer is sent the title, the description and the diff, and nothing from the answer key. JEV
+judges two things only:
+
+- Whether a finding names the seeded defect. It is one call, and it is skipped when the review has no
+  findings. On a `blocking` defect the catch counts only when the finding that names it is
+  `[blocking]`. If the defect is named only as `[minor]`, the result is "seen, not stopped". When the
+  review holds both labels, the same call also asks whether a `[blocking]` finding names the defect.
+- The merge score, with the question `review` asks. A case has no CI, so the scorer is told the checks
+  are taken as passing and the score moves with the findings.
+
+Everything else is counted without a model. `evidence_match` says whether a finding holds one of the
+case's evidence phrases. On a clean case, `false_alarm` is any `[blocking]` finding and `noise` is the
+number of `[minor]` ones. On a `blocking` defect case, `false_alarm` means a `[blocking]` finding was
+raised and none of them names the defect: the change would have been stopped for another reason.
+`policy` needs that to tell which defects would have merged. When JEV gives no usable answer the
+result is not stored and the run is blocked (exit 3).
+
 ## Records
 
 The ledger keeps what each command needs to know the next time it runs. Migration `0002_records.sql`
