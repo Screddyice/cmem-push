@@ -109,7 +109,7 @@ def current_user() -> str:
 def default_branch(slug) -> str:
     found = api(f"repos/{_repo(slug)}")
     with _shape("the repo"):
-        return found["default_branch"]
+        return _text(found["default_branch"], "the default branch")
 
 
 def _pr(ref) -> str:
@@ -123,9 +123,16 @@ def _pr(ref) -> str:
 def _branch(name, what) -> str:
     """A branch name as one gh argument: nothing gh could read as a flag, no spaces or control characters."""
     name = "" if name is None else str(name)
-    if not name or name.startswith("-") or any(c.isspace() or ord(c) < 32 for c in name):
+    if (not name or name.startswith("-") or ".." in name
+            or any(c.isspace() or ord(c) < 32 or c in ":~^?*[\\" for c in name)):  # owner:branch, a revision
         raise GhError(f"refusing {what} {name!r}: not a branch name gh can be given safely")
     return name
+
+
+def _text(value, what) -> str:
+    if not isinstance(value, str) or not value:
+        raise GhError(f"gh gave an unexpected answer for {what}: {value!r}, not text")
+    return value
 
 
 def _title(title) -> str:
@@ -175,8 +182,8 @@ def pr_merge(slug, number, sha, method="squash") -> None:
         raise ValueError(f"merge method must be one of {MERGE_METHODS}")
     if not sha:
         raise ValueError("pr_merge needs the head sha that was checked")
-    if not re.fullmatch(r"[0-9a-fA-F]{1,64}", str(sha)):
-        raise GhError(f"refusing to merge at {sha!r}: not a commit id")
+    if not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", str(sha)):
+        raise GhError(f"refusing to merge at {sha!r}: not a full commit id")
     run(["pr", "merge", _pr(number), "--repo", _repo(slug), f"--{method}", "--match-head-commit", sha])
 
 
@@ -203,7 +210,7 @@ def pr_mergeable(slug, number) -> str:
     """MERGEABLE, CONFLICTING or UNKNOWN."""
     found = pr_view(slug, number, "mergeable")
     with _shape("the PR mergeable state"):
-        return found["mergeable"]
+        return _text(found["mergeable"], "the PR mergeable state")
 
 
 def check_runs(slug, sha) -> list[dict]:
