@@ -91,6 +91,14 @@ def test_a_generated_or_forbidden_entry_may_be_a_plain_glob(git_repo):
     assert cfg.paths.generated[0] == "dist/**" and cfg.paths.generated[1].glob == "build/**"
     assert cfg.paths.forbidden[0] == "docs/CHANGELOG.md" and cfg.paths.forbidden[1].why == "legal"
 
+def test_the_failures_pattern_is_kept_as_written_and_only_spaces_is_not_one(git_repo):
+    cfg = load(git_repo, {"commands": {"test": " pytest ", "failures": "^FAIL (\\S+) "}})
+    assert (cfg.commands.test, cfg.commands.failures) == ("pytest", "^FAIL (\\S+) ")  # a pattern is not trimmed
+    assert load(git_repo, {"commands": {"failures": "   "}}).commands.failures == ""
+    with pytest.raises(config.ConfigError) as caught:
+        load(git_repo, {"commands": {"baseline": True, "failures": "   "}})
+    assert '"commands.failures" must be set when "commands.baseline" is true' in str(caught.value)
+
 
 PATTERN = {"name": "n", "pattern": "x"}
 
