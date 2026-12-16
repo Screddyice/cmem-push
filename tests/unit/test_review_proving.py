@@ -439,3 +439,112 @@ def test_this_repos_own_pattern_tells_a_failed_test_from_a_file_pytest_could_not
         proof.prove(item)
     assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
     assert item.why.endswith("so it cannot be told whether that test ran: 1 error in 0.10s")
+
+
+WROTE = {**SERVED, "reply": "The filter is applied by the caller."}
+
+
+def ignoring(repo, *lines, **commands):
+    """A head whose .gitignore holds these lines, and the commands of its config."""
+    repo.sha = repo.commit(".gitignore", "".join(f"{line}\n" for line in lines))
+    only_new(repo, **{"test": TESTS, "proof": "", **commands})
+
+
+@pytest.mark.parametrize("proof", ["", ONLY], ids=["whole test command", "commands.proof"])
+def test_a_failing_test_at_a_path_git_ignores_is_run_and_confirms(repo, fake_router, proof):
+    ignoring(repo, "*secret*", proof=proof)
+    fake_router.set(entry=WROTE, files={"tests/secret_tenant.sh": FAILING})
+    item = finding()
+    with prover(repo) as proof_run:
+        proof_run.prove(item)
+    assert (item.state, item.blocks) == ("confirmed", True), item.why
+    assert Path(item.test).name == "secret_tenant.sh" and Path(item.test).read_text() == FAILING
+
+
+@pytest.mark.parametrize("proof, state", [("", "unproven"), (ONLY, "disputed")], ids=["whole test command", "commands.proof"])
+def test_a_passing_run_clears_a_finding_only_when_the_ignored_test_was_named_to_it(repo, fake_router, proof, state):
+    """Test runners skip ignored places, so a whole run that passes does not show that the test ran."""
+    ignoring(repo, "*secret*", proof=proof)
+    fake_router.set(entry=WROTE, files={"tests/secret_tenant.sh": "exit 0\n"})
+    item = finding()
+    with prover(repo) as proof_run:
+        proof_run.prove(item)
+    assert (item.state, item.test) == (state, ""), item.why
+    if not proof:
+        assert item.why == ("the test command passes with the test claude-opus-5-5 wrote (tests/secret_tenant.sh), but "
+                            "git ignores that path, so it cannot be told whether that test ran")
+
+
+def test_what_setup_and_test_runs_leave_at_ignored_paths_is_no_test_of_the_models(repo, fake_router):
+    """Dependencies, caches, logs and built output: the model ran the tests, wrote none and said why."""
+    ignoring(repo, "deps/", "cache/", "*.bin", "*.log", "built/", setup="mkdir -p deps/lib/tests; echo exit 1 > deps/lib/tests/own.sh")
+    config_file = json.loads((repo.path / ".cmem-push.json").read_text())
+    (repo.path / ".cmem-push.json").write_text(json.dumps({**config_file, "paths": {"generated": ["built/**"]}}))
+    left = {"cache/last.sh": "x\n", "tests/cache/base.bin": "x\n", "tests/out.log": "x\n", "call.log": "x\n", "built/tests/base.sh": "exit 1\n"}
+    fake_router.set(entry=WROTE, files=left)
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "disputed", item.why
+    assert item.why == "claude-opus-5-5 wrote no test for it: The filter is applied by the caller."
+    fake_router.set(entry=WROTE, files={**left, "tests/tenant.sh": "exit 0\n"})
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
+
+
+@pytest.mark.parametrize("files", [
+    {"tests/secret_a.sh": FAILING, "tests/secret_b.sh": "exit 0\n"},
+    {"tests/tenant.sh": "exit 0\n", "tests/secret_a.sh": FAILING},
+], ids=["two ignored", "one seen and one ignored"])
+def test_ignored_files_that_cannot_be_told_apart_leave_the_finding_unproven(repo, fake_router, files):
+    ignoring(repo, "*secret*", proof=ONLY)
+    fake_router.set(entry=WROTE, files=files)
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
+    assert "tests/secret_a.sh" in item.why and "git ignores" in item.why
+
+
+def test_an_ignored_file_the_model_names_is_its_test_wherever_it_is_and_a_link_is_not_followed(
+        repo, fake_router, monkeypatch, sandbox):
+    ignoring(repo, "scratch/", "*secret*", proof=ONLY)
+    fake_router.set(entry={**SERVED, "reply": "I added scratch/probe.check."}, files={"scratch/probe.check": FAILING})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert item.state == "confirmed" and Path(item.test).name == "probe.check", item.why
+    private, real = sandbox / "private.txt", proving.router.run
+    private.write_text("mine\n")
+
+    def links(host, task, tree, **more):
+        (tree / "tests" / "secret.sh").symlink_to(private)
+        return real(host, task, tree, **more)
+    monkeypatch.setattr(proving.router, "run", links)
+    fake_router.set(entry=WROTE)
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks, item.test) == ("unproven", True, ""), item.why
+
+
+@pytest.mark.parametrize("again", ["works", "fails"])
+def test_the_setup_command_runs_again_when_a_second_model_is_asked(repo, fake_router, monkeypatch, sandbox, again):
+    """The tree is cleaned between the two models. Without what setup makes, any test would fail."""
+    count = sandbox / "setups"
+    monkeypatch.setenv("CMEM_SETUPS", str(count))
+    ignoring(repo, "deps", proof=f"test -e deps || exit 9; {ONLY}",
+             setup='echo x >> "$CMEM_SETUPS"; echo ready > deps' + (
+                 '; [ $(wc -l < "$CMEM_SETUPS") -lt 2 ] || { echo no network; exit 1; }' if again == "fails" else ""))
+    fake_router.set(entries=[{**SERVED, "served_models": ["gpt-5.5"]}, SERVED], files={"tests/tenant.sh": "exit 0\n"})
+    item = finding(reviewer="codex")
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert len(count.read_text().splitlines()) == 2, item.why
+    if again == "works":
+        assert item.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
+    else:
+        assert (item.state, item.blocks) == ("unproven", True)
+        assert item.why == "the setup command (commands.setup) did not pass on this head: no network"
+        assert len(fake_router.calls()) == 1, "no second model is asked for a test that could not be run"

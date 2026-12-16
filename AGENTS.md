@@ -759,6 +759,8 @@ of six pieces had still not passed.
   already fails. The trade: a new test that fails only beside the rest of the suite is missed. A
   failed run alone does not show the new test ran: with `commands.failures` set, a test must fail
   by name or the finding is `unproven`; without it, the evidence says only that the command failed. A
+  test at a path git ignores counts too, and one that cannot be told from what a run left there, or shown
+  to have run, leaves the finding `unproven`, never `disputed`. A
   finding no test can show (docs, config, design) is put to the different model with the lines it names: it confirms it, or disputes it with evidence it can quote. No answer leaves the
   finding blocking. A disputed finding is listed with its evidence, shown to the scorer as disproven
   with the reviewer's own summary left out, and does not block; the score still can. Wherever this
