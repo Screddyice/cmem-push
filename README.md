@@ -499,7 +499,10 @@ incident and goes on. While the cause is still there the run lands nothing and e
 A merge that could not be read back (GitHub stopped answering right after it) is held the same way,
 because nobody has seen yet whether the credit is right. That run exits 3 and says nothing on the
 pull request, and the next run settles it. When `gh` reports an error on a merge GitHub did do, the
-pull request counts as landed.
+pull request counts as landed. When `gh` reports an error on a merge and the read-back after it fails
+too, nobody knows whether it merged, so it is held the same way: an incident, exit 3, and the next
+run looks again. If that pull request in fact never merged, the incident stays open until an admin
+closes it.
 
 When the cause will not go away (the commit stays as it is and the people involved accept it), an
 admin closes the incident and says why: `cmem-push stage --close-incident 7 --why "..."`. The reason
