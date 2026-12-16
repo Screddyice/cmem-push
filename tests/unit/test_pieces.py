@@ -292,3 +292,29 @@ def test_units_and_pack_put_every_file_of_a_random_change_in_exactly_one_place(s
         assert part["over"] == (part["bytes"] > limit or part["count"] > limit_files)
         assert not part["over"] or len(part["units"]) == 1
     assert pieces.order(units, lambda name: "")["units"] == units
+
+
+@pytest.mark.parametrize("line", [
+    "const dep = jest.requireMock('./dep')", "jest.unstable_mockModule('./dep', () => ({}))",
+    "const dep = await vi.importMock('./dep')", "vi.unmock('./dep')", "const load = lazy(`./dep`)",
+    "new Worker(new URL('./dep.ts', import.meta.url))", "jest.setMock('@/dep', {})",
+])
+def test_a_quoted_path_to_a_changed_file_is_an_import_whatever_function_it_is_given_to(line):
+    """A list of function names always misses one; a path that resolves to a changed file does not."""
+    files = {"src/a.test.ts": line, "src/dep.ts": "export const dep = 1"}
+    result = pieces.order([["src/a.test.ts"], ["src/dep.ts"]], files.get)
+    assert result["units"] == [["src/dep.ts"], ["src/a.test.ts"]] and result["sure"]
+
+
+def test_a_dot_in_quotes_that_is_not_an_import_is_not_a_path():
+    files = {"src/a.ts": "const parts = name.split('.')", "src/index.ts": "import './a'"}
+    result = pieces.order([["src/a.ts"], ["src/index.ts"]], files.get)
+    assert result["units"] == [["src/a.ts"], ["src/index.ts"]] and result["cycles"] == []
+
+
+def test_a_test_that_fits_two_sources_equally_well_travels_with_both():
+    """Picking one left the other to be opened with no test."""
+    assert pieces.units(["src/foo.py", "lib/foo.py", "tests/test_foo.py"]) == [
+        ["lib/foo.py", "src/foo.py", "tests/test_foo.py"]]
+    assert pieces.units(["src/x/foo.py", "src/y/foo.py", "tests/x/test_foo.py"]) == [
+        ["src/x/foo.py", "tests/x/test_foo.py"], ["src/y/foo.py"]]  # one clearly nearer is still the one
