@@ -126,7 +126,7 @@ def run(args) -> int:
             trust = staging.Trust(slug, cfg.review.trusted_reviewers)
             found["refused"] = promotion.why_not(repo, slug, cfg, candidate, production, trust)
             changed, loose = promotion.cargo(repo, slug, production, candidate)
-            found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed)
+            found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed, promotion.ignored(cfg))
             found["refused"] += promotion.combined(slug, candidate, found["overlap"], trust)
             if loose:
                 found["warnings"].append(f"no merged pull request was found for {len(loose)} commit{'s' * (len(loose) > 1)} "

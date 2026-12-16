@@ -540,7 +540,8 @@ Combined review. Each PR was reviewed alone, so when two or more staged PRs touc
 `promote` also needs a `cmem-push/integration` status on the staging SHA from a trusted account.
 `preflight --review` sets it on a person's machine: one adversarial review of the production to
 staging diff, scored like any review. With no overlap the status is not needed and the report
-says so.
+says so. A shared file is looked for after leaving out the globs in `promote.overlap_ignore`
+(default `["README.md"]`: every PR updates it, so two that did say nothing) and `paths.generated`.
 
 Issues. A merge into `staging` does not close the issues a PR fixes; the fast-forward to
 production does. After a promotion `promote` lists the issues the promoted PRs named and says
@@ -798,7 +799,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
   "stage": {"retarget": true},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},

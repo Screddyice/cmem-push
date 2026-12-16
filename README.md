@@ -885,7 +885,9 @@ two commits, not about branch names that can move:
   running;
 - two pull requests that changed the same file were reviewed together. Each one was reviewed alone, so
   when two or more in this promotion touch one file, the staging commit also needs a
-  `cmem-push/integration` success from a trusted account. With no overlap the report says it is not
+  `cmem-push/integration` success from a trusted account (set by `cmem-push preflight --review`).
+  Files that match `promote.overlap_ignore` (default `["README.md"]`, which every pull request
+  updates) or `paths.generated` are not counted as shared. With no overlap the report says it is not
   needed. A commit that came from no merged pull request is named as a warning;
 - preflight passes. `promote` loads `cmem_push.preflight` only at this point and calls
   `run_preflight(config, <staging commit>, <production commit>)`. If it cannot be loaded the run is
@@ -1557,7 +1559,7 @@ are the defaults:
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
   "stage": {"retarget": true},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
@@ -1583,6 +1585,7 @@ A value that cannot work stops the command with exit code 2 and names the key:
   and `HOLD`. `triage.protected_verdict` must be one of the names.
 - `database.version` needs both `file` and `pattern`, and the pattern has one group around the number.
 - `promote.tag` must produce a tag name git accepts; `""` means no tag.
+- `promote.overlap_ignore` is a list of globs, each naming a file; `[]` makes every shared file count.
 - The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
 
 Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.

@@ -37,7 +37,8 @@ DEFAULTS = {
     "gate": {"after_stage": ""},
     "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
     "resolve": {"host": "claude", "max_attempts": 2},
-    "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
+    "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "",
+                "overlap_ignore": ["README.md"]},  # every PR updates it, so two that did meet nowhere
     "stage": {"retarget": True},
     "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
                "max_clean_blocked": 0.25, "max_error_rate": 0.3},
@@ -223,6 +224,9 @@ def _check(cfg: Config, root: Path, bad) -> None:
         raise bad("database.version.pattern", "must have one group, around the number")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", cfg["resolve"]["host"]):  # it becomes a command argument
         raise bad("resolve.host", "must be a plain name")
+    for glob in cfg["promote"]["overlap_ignore"]:  # what is left once the root markers are gone must name a file
+        if not [name for name in glob.split("/") if name not in ("", ".")]:
+            raise bad("promote.overlap_ignore", f"{glob!r} is not a glob that names a file")
     tag = cfg["promote"]["tag"]
     if tag:  # empty means no tag; anything else becomes a git argument
         try:
