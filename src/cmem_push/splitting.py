@@ -6,8 +6,10 @@
 
 plan() groups the changed files into units that travel together (pieces.units), orders the units by
 their imports (pieces.order), and packs them into parts that fit the limits (pieces.pack). Units that
-import each other become one unit. When the order cannot be read from the files, the model router is
-asked for one; its answer is only an order, and proving each part decides whether it was right.
+import each other become one unit. Each part then gets its own part of the README change (readme.py),
+because the README rule holds for every pull request. When the order cannot be read from the files,
+the model router is asked for one; its answer is only an order, and proving each part decides whether
+it was right.
 
 build() makes one commit per part. Part k's commit holds the base plus parts 1 to k, so the last
 one holds exactly the change. Every part but the last is checked out into a clean work tree and
@@ -20,7 +22,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import CmemError, config, gitio, paths, pieces, proc, proof, router
+from . import CmemError, config, gates, gitio, paths, pieces, proc, proof, readme, router
 
 COMMANDS = ("setup", "lint", "typecheck", "test")  # what a part must pass; e2e runs on the whole change
 
@@ -84,6 +86,19 @@ def _with_tests(parts: list, cfg, notes: list) -> list:
     return parts
 
 
+def _readme(cfg, repo, change, units: list) -> tuple | None:
+    """(name, text before, text after) of the README when every part needs a change to it and its text can
+    be shared out, else None: the rule is off, or README.md is new, gone, left out of the size or tied to
+    other files, or is not plain text."""
+    name = next((unit[0] for unit in units if len(unit) == 1 and unit[0].lower() == "readme.md"), None)
+    if not cfg.gates.readme or name is None or name not in change.size.sizes or len(units) < 2:
+        return None
+    texts = [gitio.run(repo, "show", f"{ref}:{name}") for ref in (change.base, change.head)]
+    if not all(text.ok and "\ufffd" not in text.out for text in texts):
+        return None
+    return name, texts[0].out, texts[1].out
+
+
 def plan(cfg, repo, change, needs_tests: bool = True, propose=...) -> Plan:
     """Which files of the change go in which part.
 
@@ -100,6 +115,10 @@ def plan(cfg, repo, change, needs_tests: bool = True, propose=...) -> Plan:
 
     renames = [[item.old_path, item.path] for item in paths.split_diff(change.diff) if item.old_path != item.path]
     units, notes = _joined(pieces.units(change.names, cfg.split.pairs), renames), []
+    shared, room = _readme(cfg, repo, change, units), 0
+    if shared:  # every part carries some of the README's change, so it is no unit of its own
+        units.remove([shared[0]])
+        room = readme.room(*shared[1:], change.size.bytes - change.size.sizes[shared[0]], cfg.limits.diff_bytes)
     for _ in range(len(units) + 1):  # every pass with a cycle in it leaves fewer units
         found = pieces.order(units, read)
         if not found["cycles"]:
@@ -122,8 +141,12 @@ def plan(cfg, repo, change, needs_tests: bool = True, propose=...) -> Plan:
             notes.append(f"the order was proposed by {asked or 'a model'}; proving each part decides whether it is right")
         else:
             notes.append(f"the model router was asked for an order and the order was kept as computed: {why}")
-    parts = pieces.pack(units, change.size.sizes, cfg.limits.diff_bytes, cfg.limits.files)
-    return Plan(_with_tests(parts, cfg, notes) if needs_tests else parts, notes, sure, asked)
+    parts = pieces.pack(units, change.size.sizes, cfg.limits.diff_bytes - room,
+                        max(1, cfg.limits.files - bool(shared)))
+    parts = _with_tests(parts, cfg, notes) if needs_tests else parts
+    if shared:
+        notes += readme.share(parts, *shared, cfg.limits.diff_bytes, cfg.limits.files)
+    return Plan(parts, notes, sure, asked)
 
 
 @dataclass
@@ -149,7 +172,8 @@ def _git(repo, *args, env=None, input=None) -> str:
 
 def _trees(repo, start: str, head: str, parts: list) -> list[str]:
     """The tree of each part: start's files, with the files of this part and of every part before it
-    as they are at head. Built in an index of its own, so neither the folder nor its index changes."""
+    as they are at head. A part's own README text ("readme") goes in as it is. Built in an index of its
+    own, so neither the folder nor its index changes."""
     trees = []
     config.home().mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="split-", dir=config.home()) as folder:
@@ -158,6 +182,10 @@ def _trees(repo, start: str, head: str, parts: list) -> list[str]:
         for part in parts:
             listed = _git(repo, "--literal-pathspecs", "ls-tree", "-r", "-z", head, "--", *part["files"])
             entries = dict(reversed(entry.split("\t", 1)) for entry in listed.split("\0") if entry)
+            if "readme" in part:
+                name = next(name for name in part["files"] if name.lower() == "readme.md")
+                blob = _git(repo, "hash-object", "-w", "--stdin", input=part["readme"])
+                entries[name] = f"{entries[name].split()[0]} blob {blob}"
             lines = [f"{meta.split()[0]} {meta.split()[2]}\t{name}" for name, meta in entries.items()]
             lines += [f"0 {'0' * len(start)}\t{name}" for name in part["files"] if name not in entries]  # deleted
             _git(repo, "update-index", "-z", "--index-info", env=env, input="".join(line + "\0" for line in lines))
@@ -179,43 +207,60 @@ def on_origin(repo, branch: str) -> dict:
     return found
 
 
-def _by_hand(repo, old: str, head: str) -> tuple[list, str]:
-    """The commits at the end of a part branch that `pr` did not make and whose change head does not
-    hold, each as "sha subject", and the last commit before them that `pr` did make ("" when none)."""
+def _by_hand(repo, old: str, head: str, base: str) -> tuple[list, str]:
+    """The commits at the end of a part branch that `pr` did not make and that neither head nor the base
+    holds, each as "sha subject", and the last commit before them that `pr` did make ("" when none)."""
     log = [line.split("\x1f", 1) for line in _git(repo, "log", "--first-parent", "--format=%H%x1f%s", "-200", old).splitlines()]
     ours = next((sha for sha, subject in log if re.search(r" \(part \d+ of \d+\)$", subject)), "")
     listed = _git(repo, "cherry", "-v", head, old, *([ours] if ours else []))  # "+" marks a change head lacks
-    return [line[2:14] + line[42:] for line in listed.splitlines() if line.startswith("+ ")], ours
+    new = set(_git(repo, "rev-list", old, "--not", head, base).splitlines())  # "Update branch" brings in the base's own
+    found = [line[2:].split(" ", 1) for line in listed.splitlines() if line.startswith("+ ")]
+    return [f"{sha[:12]} {subject}" for sha, subject in found if sha in new], ours
 
 
-def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ran: list, judges_for=None) -> list[Part]:
+def check_parts(repo, branch: str, base: str, head: str, there: dict) -> None:
+    """Stop (exit 3) when building on the part branches origin already has would lose something.
+
+    A commit made by hand on one, which head does not hold, would be dropped. And a part that was brought
+    up to date with the base ("Update branch", or `stage` after the part below it landed) holds base
+    commits: a new commit on top of it whose files come from an older base would undo them when it merges.
+    """
+    for name, old in there.items():
+        lost, since = _by_hand(repo, old, head, base)
+        if lost:
+            raise CmemError(f"origin's {name} has commits that `pr` did not make and that {branch} does not hold: "
+                            f"{'; '.join(lost[:5])}. Building the stack again would drop them. Bring them into {branch} "
+                            f"first (git cherry-pick {since[:12] + '..' if since else ''}origin/{name}), then run `pr` "
+                            "again. Nothing was pushed or opened.")
+        if not gitio.is_ancestor(repo, gitio.merge_base(repo, base, old), head):
+            raise CmemError(f"origin's {name} holds newer commits of {base} than {branch} does. Building the stack again "
+                            f"from {branch} would undo them. Bring {branch} up to date first (git merge {base}), then run "
+                            "`pr` again. Nothing was pushed or opened.")
+
+
+def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ran: list, judges_for=None,
+          base: str = "") -> list[Part]:
     """Turn the plan into proven commits, one per part, each on top of the one before.
 
     last_ran is what the commands gave on the whole change, which is the last part's tree. judges_for
     (folder) returns the judges for a run in that folder (the baseline's). A part that fails a command
     is joined to the next one and the plan's notes say so; a part that cannot be checked (a timeout, a
-    command that cannot start) stops everything with exit 3.
+    command that cannot start) stops everything with exit 3. base is the ref the first part goes into
+    (default: where the change starts).
 
     A part branch that origin already has is built on: a part that did not change keeps its commit, and
-    a changed one gets the old commit as a second parent, so pushing it is always a fast-forward. A part
-    branch that ends with a commit made by hand, which the change does not hold, stops the build (exit 3).
+    a changed one gets the old commit as a second parent, so pushing it is always a fast-forward. When
+    that would lose something (see check_parts) the build stops (exit 3).
     """
     start, head = gitio.head_sha(repo, change.base), gitio.head_sha(repo, change.head)
     trees = _trees(repo, start, head, found.parts)
     if trees[-1] != _git(repo, "rev-parse", f"{head}^{{tree}}"):
         raise CmemError("the parts do not add up to the change, so no part was made. This is a fault in cmem-push.")
     there = on_origin(repo, branch)
-    for name, old in there.items():  # before any test runs: a commit made by hand on a part branch is not ours to drop
-        lost, since = _by_hand(repo, old, head)
-        if lost:
-            raise CmemError(f"origin's {name} has commits that `pr` did not make and that {branch} does not hold: "
-                            f"{'; '.join(lost[:5])}. Building the stack again would drop them. Bring them into {branch} "
-                            f"first (git cherry-pick {since[:12] + '..' if since else ''}origin/{name}), then run `pr` "
-                            "again. Nothing was pushed or opened.")
-    groups, open_group = [], {"files": [], "bytes": 0, "count": 0}
+    check_parts(repo, branch, base or start, head, there)  # before any part is run
+    groups, open_group = [], {"files": []}
     for at, (part, tree) in enumerate(zip(found.parts, trees)):
-        open_group = {"files": open_group["files"] + part["files"], "bytes": open_group["bytes"] + part["bytes"],
-                      "count": open_group["count"] + part["count"], "tree": tree, "ran": last_ran}
+        open_group = {"files": list(dict.fromkeys(open_group["files"] + part["files"])), "tree": tree, "ran": last_ran}
         if at < len(trees) - 1:
             number = len(groups) + 1
             with proof.worktree(repo, _commit(repo, tree, [start], f"cmem-push: trying part {number}")) as folder:
@@ -232,7 +277,7 @@ def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ra
                 continue
             open_group["ran"] = ran
         groups.append(open_group)
-        open_group = {"files": [], "bytes": 0, "count": 0}
+        open_group = {"files": []}
     parent, parts = start, []
     for number, group in enumerate(groups, 1):
         name, old = f"{branch}-part-{number}", there.get(f"{branch}-part-{number}")
@@ -241,7 +286,8 @@ def build(args, cfg, repo, change, found: Plan, branch: str, title: str, last_ra
         listed = "\n".join(f"- {file}" for file in group["files"])
         commit = old if same else _commit(repo, group["tree"], [parent] + ([old] if old else []),
                                           f"{title} (part {number} of {len(groups)})\n\n{listed}")
-        over = group["bytes"] > cfg.limits.diff_bytes or group["count"] > cfg.limits.files
-        parts.append(Part(number, name, commit, parent, group["files"], group["bytes"], group["count"], over, group["ran"]))
+        size = gates.read(cfg, repo, parent, commit).size  # measured, because the plan's sizes are an estimate
+        over = bool(paths.size_gate(size, cfg.limits.diff_bytes, cfg.limits.files))
+        parts.append(Part(number, name, commit, parent, group["files"], size.bytes, size.files, over, group["ran"]))
         parent = commit
     return parts

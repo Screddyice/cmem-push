@@ -104,7 +104,7 @@ def test_publish_pushes_the_commit_and_opens_the_pr(git_repo, branch, fake_gh):
     fake_gh.rule(r"pr create", URL + "\n")
     done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "Show the right time zone",
                            block(), draft=True)
-    assert done == {"number": 12, "url": URL, "created": True, "draft": True}
+    assert done == {"number": 12, "url": URL, "created": True, "draft": True, "retargeted": None}
     assert git_repo.git("ls-remote", "origin", "refs/heads/feat").split()[0] == branch[1]
     call = fake_gh.calls("pr create")[0]
     assert "--base staging --head feat --title Show the right time zone" in call["joined"] and "--draft" in call["argv"]
@@ -124,7 +124,7 @@ def test_publish_updates_the_pr_that_is_already_open_and_keeps_its_words(git_rep
     fake_gh.rule(r"pr list", [pr(7, body="My own intro.", isDraft=True)])
     fake_gh.rule(r"pr edit 7", "")
     done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "Show the right time zone", block())
-    assert done == {"number": 7, "url": "https://github.com/acme/widget/pull/7", "created": False, "draft": True}
+    assert done == {"number": 7, "url": "https://github.com/acme/widget/pull/7", "created": False, "draft": True, "retargeted": None}
     assert fake_gh.calls("pr create") == []
     call = fake_gh.calls("pr edit")[0]
     assert call["stdin"] == f"My own intro.\n\n{block()}" and "--title" not in call["argv"], "a title someone edited is kept"
@@ -140,3 +140,24 @@ def test_publish_never_overwrites_a_branch_and_opens_nothing_when_the_push_fails
     assert stopped.value.exit_code == 3 and "never overwrites" in str(stopped.value)
     assert git_repo.git("ls-remote", "origin", "refs/heads/feat").split()[0] == branch[1]
     assert fake_gh.calls() == []
+
+
+def test_publish_moves_an_open_pr_to_the_base_it_was_measured_against(git_repo, branch, fake_gh):
+    fake_gh.rule(r"pr list", [pr(7, base="feat-part-1", isDraft=True)])
+    fake_gh.rule(r"pr (edit|ready) 7", "")
+    done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "T", block())
+    assert done["retargeted"] == "feat-part-1" and done["number"] == 7 and done["draft"] is True
+    assert [call["argv"][-2:] for call in fake_gh.calls("pr edit 7") if "--base" in call["argv"]] == [["--base", "staging"]]
+    assert fake_gh.calls("pr ready") == []
+    done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "T", block(), ready=True)
+    assert done["draft"] is False and len(fake_gh.calls("pr ready 7")) == 1
+
+
+def test_publish_updates_the_pr_into_this_base_when_the_branch_has_several(git_repo, branch, fake_gh):
+    fake_gh.rule(r"pr list", [pr(7), pr(8, base="main")])
+    fake_gh.rule(r"pr edit", "")
+    done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "main", "T", block())
+    assert done["number"] == 8 and done["retargeted"] is None and fake_gh.calls("pr edit 7") == []
+    with pytest.raises(Exception) as stopped:
+        opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "next", "T", block())
+    assert stopped.value.exit_code == 3 and "#7" in str(stopped.value)

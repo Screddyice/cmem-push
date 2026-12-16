@@ -135,7 +135,9 @@ How each part works:
 
   The description sits between two markers, `<!-- cmem-push:pr -->` and `<!-- /cmem-push:pr -->`.
   When the pull request is already open, only that block is replaced: what you wrote around it
-  stays, and so does a title you edited. The push sends the exact commit that was checked, not
+  stays, and so does a title you edited. A pull request that is open into another branch than the one
+  the change was measured against (you gave `--base`, or the part below it landed) is moved to that
+  base, and the output says from where. `--draft` only applies to a new pull request. The push sends the exact commit that was checked, not
   whatever the branch has become since. It never overwrites a branch: if origin's branch has commits
   yours does not (after a rebase or an amend, say), nothing is pushed or opened and the run ends
   with exit code 3, telling you to pull or to push the rewritten branch yourself.
@@ -380,9 +382,14 @@ will take it in pieces. If no part passes on its own, the change is opened as on
 with a warning. Run `pr` again after a fix and the parts are updated in place; a part left on
 origin by an earlier, longer split is named in a warning so you can close it.
 
-What it does not do yet: the README change stays in the one part that holds `README.md`, so the
-other parts fail the `readme` gate under `pr --check` until someone writes theirs, and nothing
-retargets the next part when a part lands.
+Each part carries its own piece of your `README.md` change, because the `readme` gate holds for every
+pull request. `cmem_push/readme.py` cuts the change into paragraphs (and into list items and table
+rows when there are fewer paragraphs than parts) and gives each to the part whose files it names. The
+last part ends with exactly your README. Nothing is written for you: when there is too little to go
+round, the parts left without one are named in a warning, and so is any part that fails another diff
+gate on its own, because `pr --check` will fail on it.
+
+What it does not do yet: nothing retargets the next part when a part lands.
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 
@@ -394,8 +401,8 @@ retargets the next part when a part lands.
    does not parse), the model router is asked once, read-only, to propose one. The proposal only
    decides what the imports left open, and each part still has to prove itself. No router, or an
    answer that is not an order, changes nothing: the computed order is kept and the plan says so.
-4. Units fill parts up to `limits.diff_bytes` and `limits.files`. A unit over the limit on its own
-   is its own part and is flagged.
+4. Units fill parts up to `limits.diff_bytes` and `limits.files`, with some room kept for the part's
+   piece of the README change. A unit over the limit on its own is its own part and is flagged.
 5. A part that adds production code and no test is joined to the part after it, because it could
    prove nothing on its own. `--no-tests-reason` switches this rule off.
 
@@ -412,8 +419,10 @@ code 3. `e2e` runs on the whole change only.
 Running it again is safe. A part that origin already has and that did not change keeps its commit.
 A part that changed gets a new commit on top of the old one, so pushing it never needs a force.
 A commit someone made straight on a part branch is never dropped: if your branch does not hold
-its change, the build stops before any test runs (exit code 3) and prints the `git cherry-pick`
-command that brings it in.
+its change, the build stops before any part is tested (exit code 3) and prints the `git cherry-pick`
+command that brings it in. It also stops when a part branch holds newer commits of the base than
+your branch does (someone pressed "Update branch" on the part), because building on it from older
+files would undo those commits. Merge the base into your branch and run `pr` again.
 
 The pieces it is built from:
 
