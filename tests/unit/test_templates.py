@@ -3,7 +3,10 @@
 There is no YAML library here (standard library only), so these are checks on the text: the keys a
 workflow needs, the schedule the contract states, the command each one runs, and what it may write.
 """
+import os
 import re
+import subprocess
+import textwrap
 
 import pytest
 
@@ -41,7 +44,9 @@ def test_it_has_the_shape_of_a_workflow(path):
         assert lines.count(key) == 1, f"{path.name} needs one top-level `{key}`"
     assert all((len(line) - len(line.lstrip(" "))) % 2 == 0 for line in lines), "indent by two spaces"
     assert text.count("${{") == text.count("}}") and not re.search(r"\$\{\{[^}]*\n", text)
-    assert re.search(r"^    runs-on: \S+$", text, re.M) and re.search(r"^    timeout-minutes: \d+$", text, re.M)
+    assert re.search(r"^    runs-on: \S+$", text, re.M)
+    jobs = re.findall(r"^  [\w-]+:$", text.split("\njobs:\n", 1)[1], re.M)
+    assert jobs and len(re.findall(r"^    timeout-minutes: \d+$", text, re.M)) == len(jobs), "each job has its own limit"
     uses = re.findall(r"^ +(?:- )?uses: (\S+)", text, re.M)
     assert uses and all(re.fullmatch(r"actions/[a-z-]+(/[a-z-]+)?@v\d+", used) for used in uses), uses
 
@@ -129,36 +134,110 @@ HOME = "${{ runner.temp }}/cmem-push"
 LEDGER_KEY = "cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}"
 
 
-@pytest.mark.parametrize("folder", (OURS, TEMPLATES), ids=("ours", "template"))
-@pytest.mark.parametrize("name", SCHEDULED)
-def test_the_ledger_is_kept_between_runs_in_the_actions_cache(folder, name):
+RESTORE, STOP, EMPTY = ("Restore the ledger", "Stop when the ledger could not be restored",
+                        "Say when the ledger started empty")
+SAVE, LOOK, UNSAVED = "Save the ledger", "Look up the saved ledger", "Fail the run when the ledger was not saved"
+KEPT = "always() && steps.ledger.outcome == 'success' && steps.empty.outcome != 'failure'"
+scheduled = [pytest.param(folder / name, id=f"{kind}/{name}") for kind, folder in (("ours", OURS), ("template", TEMPLATES))
+             for name in SCHEDULED]
+
+
+@pytest.mark.parametrize("path", scheduled)
+def test_the_ledger_is_kept_between_runs_in_the_actions_cache(path):
     """stage and promote read earlier runs (an incident, an unfinished deploy), so the ledger is restored
-    first and saved last, also after a failure. Both workflows share one key prefix: promote reads what
-    stage recorded. A plain miss (the first run, an evicted cache) is said and the run goes on. A restore
-    that errored stops the job before the command runs and saves nothing: an empty ledger saved under a
-    newer key would be the one every later run restores, and the incident in the older one would be lost."""
-    text = (folder / name).read_text(encoding="utf-8")
+    first and saved after the command, also after a failure. Both workflows share one key prefix: promote
+    reads what stage recorded. A plain miss (the first run, an evicted cache) is said and the run goes on.
+    A restore that errored stops the job before the command runs and saves nothing: an empty ledger saved
+    under a newer key would be the one every later run restores, and the incident in the older one lost."""
+    text = path.read_text(encoding="utf-8")
     steps = re.findall(r"^      - (?:name: (.+)|uses: (\S+))$", text, re.M)
     order = [named or used for named, used in steps]
-    restore, stop, empty, save = ("Restore the ledger", "Stop when the ledger could not be restored",
-                                  "Say when the ledger started empty", "Save the ledger")
     command = next(step for step in order if step.startswith(("Land ready", "Promote staging")))
-    assert (order.index(restore) < order.index(stop) < order.index(empty) < order.index(command)
-            < order.index(save) == len(order) - 1)
-    got = _step(text, restore)
+    assert order.index(RESTORE) < order.index(STOP) < order.index(EMPTY) < order.index(command)
+    assert order[order.index(command) + 1:] == [SAVE, LOOK, UNSAVED]
+    got = _step(text, RESTORE)
     assert "uses: actions/cache/restore@v4" in got and "id: ledger" in got and "continue-on-error: true" in got
     assert f"path: {HOME}" in got and f"key: {LEDGER_KEY}" in got and "restore-keys: cmem-push-ledger-" in got
-    halted = _step(text, stop)
+    halted = _step(text, STOP)
     assert "if: steps.ledger.outcome == 'failure'" in halted and "::error" in halted and "exit 1" in halted
-    said = _step(text, empty)
+    said = _step(text, EMPTY)
     assert "if: steps.ledger.outcome == 'success' && steps.ledger.outputs.cache-matched-key == ''" in said
-    assert "::warning" in said and "started empty" in said and "GITHUB_STEP_SUMMARY" in said
+    assert "id: empty" in said
     assert "if:" not in _step(text, command), "the command runs only when every step before it passed"
-    kept = _step(text, save)
-    assert "uses: actions/cache/save@v4" in kept and "continue-on-error: true" in kept
-    assert "if: always() && steps.ledger.outcome == 'success'" in kept, "a failed restore saves no empty ledger"
+    kept = _step(text, SAVE)
+    assert "uses: actions/cache/save@v4" in kept and f"if: {KEPT}" in kept, "a failed restore saves no empty ledger"
     assert f"path: {HOME}" in kept and f"key: {LEDGER_KEY}" in kept
     assert f"CMEM_PUSH_HOME: {HOME}" in _step(text, command), "the folder saved is the one the command wrote"
+
+
+@pytest.mark.parametrize("path", scheduled)
+def test_a_ledger_that_was_not_saved_turns_the_run_red(path):
+    """The next run would restore an older ledger and never know. actions/cache/save only warns and exits 0
+    when its upload fails, so its own result proves nothing: the copy is looked up under this run's exact key."""
+    text = path.read_text(encoding="utf-8")
+    look, fail = _step(text, LOOK), _step(text, UNSAVED)
+    assert "uses: actions/cache/restore@v4" in look and "id: saved" in look and "lookup-only: true" in look
+    assert f"path: {HOME}" in look and f"key: {LEDGER_KEY}" in look and "restore-keys" not in look, "this run's copy only"
+    assert f"if: {KEPT}" in look, "also after a failed command"
+    assert f"if: {KEPT} && steps.saved.outputs.cache-matched-key != format(" in fail
+    prefix, _, _ = LEDGER_KEY.partition("${{")
+    assert f"format('{prefix}{{0}}-{{1}}', github.run_id, github.run_attempt)" in fail, "the key it was saved under"
+    for step in (_step(text, SAVE), look, fail):
+        assert "continue-on-error" not in step, "nothing here may be swallowed"
+
+
+def _run_step(path, name, tmp_path, **env):
+    """Run a step's script the way GitHub does (bash -e) with the fake gh on the PATH. Returns (code, output, summary)."""
+    script = textwrap.dedent(_step(path.read_text(encoding="utf-8"), name).split("run: |\n", 1)[1])
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "gh").symlink_to(os.environ["CMEM_PUSH_GH"])
+    (tmp_path / "step.sh").write_text(script)
+    summary = tmp_path / "summary"
+    ran = subprocess.run(["bash", "-e", str(tmp_path / "step.sh")], capture_output=True, text=True, timeout=60, env={
+        **os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_REPOSITORY": "acme/widget", "GITHUB_REF": "refs/heads/main", **env})
+    return ran.returncode, ran.stdout, summary.read_text() if summary.exists() else ""
+
+
+@pytest.mark.parametrize("path", scheduled)
+def test_the_unsaved_ledger_is_named_in_the_log_and_the_summary(path, tmp_path):
+    code, out, summary = _run_step(path, UNSAVED, tmp_path)
+    assert code == 1 and out.startswith("::error title=cmem-push ledger::") and "was not saved" in out
+    assert "was not saved" in summary
+
+
+@pytest.mark.parametrize("path", scheduled)
+def test_an_empty_start_goes_on_only_when_github_has_no_saved_ledger(path, tmp_path, fake_gh):
+    """The restore step reports a failed download as a plain miss, so GitHub is asked what it has."""
+    fake_gh.rule(r"^api repos/acme/widget/actions/caches\?key=cmem-push-ledger-&ref=refs/heads/main ", stdout="0")
+    code, out, summary = _run_step(path, EMPTY, tmp_path)
+    assert code == 0 and "::warning" in out and "started empty" in out and "started empty" in summary
+
+
+@pytest.mark.parametrize("answer", ({"stdout": "3"}, {"stderr": "HTTP 403", "code": 1}, {"stdout": ""}),
+                         ids=("a ledger is there", "gh failed", "no answer"))
+@pytest.mark.parametrize("path", scheduled)
+def test_an_empty_start_stops_when_a_saved_ledger_was_missed_or_nobody_can_tell(path, answer, tmp_path, fake_gh):
+    fake_gh.rule("actions/caches", **answer)
+    code, out, summary = _run_step(path, EMPTY, tmp_path)
+    assert code == 1 and "::error" in out and "could not be restored" in out and "could not be restored" in summary
+    assert "started empty" not in out
+
+
+@pytest.mark.parametrize("path", scheduled)
+def test_the_question_about_saved_ledgers_is_asked_with_a_token_that_may_ask_it(path):
+    """The workflow's own token, with actions: read. A CMEM_PUSH_TOKEN need not have that permission."""
+    text = path.read_text(encoding="utf-8")
+    assert re.search(r"^  actions: read\b", text.split("\npermissions:\n")[1].split("\n\n")[0], re.M)
+    assert "GH_TOKEN: ${{ github.token }}" in _step(text, EMPTY)
+
+
+def test_this_repos_stage_run_can_run_the_test_command_of_a_trial_merge():
+    """stage runs commands.test on the merged files when a pull request is behind staging. This repo's is
+    pytest, which a fresh runner does not have: without it no pull request that is behind could land."""
+    text = (OURS / "to-staging.yml").read_text(encoding="utf-8")
+    assert "python3 -m pytest" in (assets.ROOT / ".cmem-push.json").read_text(encoding="utf-8")
+    assert 0 < text.find('python -m pip install "pytest>=8"') < text.index("python -P -m cmem_push stage")
 
 
 LEDGER_GROUP = "cmem-push-ledger"

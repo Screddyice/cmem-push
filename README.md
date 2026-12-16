@@ -720,7 +720,8 @@ the like) gets no such pass: a failing trial run is a skip that names the flag, 
 stopped before the tests after that failure ran. A command that could not run (not found, or over 30 minutes) is never a pass:
 that pull request is skipped, the rest of the queue goes on, and the run ends with exit 3. The
 whole test command is run, because there is no general way to run only a pull request's own tests.
-A dry run tries no merge.
+A dry run tries no merge. In CI the runner needs whatever these commands need: this repo's
+`to-staging.yml` installs pytest, and the copy `init` writes has a comment where your install step goes.
 
 Restacking. A squash or a rebase writes new commits for what landed, so the pull request stacked on
 it no longer sits on the base and a plain merge would conflict on every line both touched. `stage`
@@ -1819,7 +1820,17 @@ GitHub evicted after 7 days unused) the run goes on and warns that the ledger st
 log and its summary, so nobody reads its result as "no earlier failures". When the restore step
 itself fails, the job stops before `stage` or `promote` runs and saves no ledger: a run without the
 earlier ledger could promote past an open incident, and the empty ledger it saved would be the one
-every later run restores. Run the workflow again.
+every later run restores. The restore step can also report a failed download as "not found", so a run
+that found nothing asks GitHub whether a ledger is saved, and stops the same way when there is one or
+GitHub does not answer. Re-run the failed job.
+
+GitHub's save step only warns when its upload fails. So each run then looks its own saved ledger up,
+and ends red when it is not there, also when `stage` or `promote` itself went well: the next run would
+start from an older ledger. What the command did still stands, and its own step shows how it went.
+
+After a red run of either workflow, re-run the failed job instead of waiting for the next hour. GitHub
+lists the run as a failing check on the commit `main` is at. When `staging` is at that same commit,
+`stage` reads it as staging being red and lands nothing until the re-run is green or `staging` moves.
 
 The two workflows share one concurrency group, `cmem-push-ledger`, so they never run at the same
 time in one repo. Without it, both could restore the same ledger, and whichever saved last would drop
@@ -1832,7 +1843,8 @@ cached folder, so the backup lives in the Actions cache and can be evicted with 
 elsewhere if the backup matters.
 
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
-merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
+merges a pull request, `ci.yml` does not run on the new staging commit, and `promote` refuses a commit
+that has no checks. To get that run, add a
 repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
 commit statuses. The workflows use it when it is set and the workflow token when it is not.
 All three templates also fetch cmem-push itself with it, so the tool's repo can be private;

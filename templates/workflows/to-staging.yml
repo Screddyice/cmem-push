@@ -15,7 +15,7 @@ permissions:
   pull-requests: write  # merge, retarget and comment
   statuses: write  # set cmem-push/staging
   checks: read  # read the checks on each head
-  actions: read  # list runs that wait for a maintainer
+  actions: read  # list runs that wait for a maintainer, and the saved ledgers
 
 concurrency:
   # One group for both scheduled workflows, named for the ledger they share. Each run restores the
@@ -59,13 +59,24 @@ jobs:
       - name: Stop when the ledger could not be restored
         if: steps.ledger.outcome == 'failure'
         run: |
-          note="restoring the ledger failed (not a plain miss), so nothing ran: a run without the earlier ledger could miss an incident or an unfinished deploy, and its empty ledger would replace the good one. Run the workflow again"
+          note="restoring the ledger failed (not a plain miss), so nothing ran: a run without the earlier ledger could miss an incident or an unfinished deploy, and its empty ledger would replace the good one. Re-run this job"
           echo "::error title=cmem-push ledger::$note"
           echo "$note" >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Say when the ledger started empty
+        id: empty
         if: steps.ledger.outcome == 'success' && steps.ledger.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The restore step reports a failed download as a plain miss, so ask GitHub what it has saved.
         run: |
+          saved="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=cmem-push-ledger-&ref=$GITHUB_REF" --jq .total_count)" || saved=unknown
+          if [ "$saved" != "0" ]; then
+            note="the ledger could not be restored (saved ledgers GitHub lists: ${saved:-unknown}), so nothing ran: a run without the earlier ledger could miss an incident or an unfinished deploy. Re-run this job. If no saved ledger can be restored any more, delete the cmem-push-ledger- caches to start empty"
+            echo "::error title=cmem-push ledger::$note"
+            echo "$note" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           note="the ledger started empty: no earlier run's ledger was restored, so this run cannot see an earlier failed deploy or an incident it has no status for"
           echo "::warning title=cmem-push ledger::$note"
           echo "$note" >> "$GITHUB_STEP_SUMMARY"
@@ -73,6 +84,8 @@ jobs:
         run: |
           git config --global user.name "cmem-push"
           git config --global user.email "cmem-push@users.noreply.github.com"
+      # stage runs commands.typecheck and commands.test on the merged files when a pull request is behind the
+      # base. If they need more than the runner has, add a step here that installs it.
       - name: Land ready pull requests on staging
         env:
           GH_TOKEN: ${{ secrets.CMEM_PUSH_TOKEN || github.token }}
@@ -81,9 +94,24 @@ jobs:
         run: python -P -m cmem_push stage
       - name: Save the ledger
         # a failed run is what the next one most needs to know about; a failed restore saves nothing
-        if: always() && steps.ledger.outcome == 'success'
+        if: always() && steps.ledger.outcome == 'success' && steps.empty.outcome != 'failure'
         uses: actions/cache/save@v4
-        continue-on-error: true
         with:
           path: ${{ runner.temp }}/cmem-push
           key: cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Look up the saved ledger
+        # the save step only warns when its upload fails, so its own result does not say whether it worked
+        id: saved
+        if: always() && steps.ledger.outcome == 'success' && steps.empty.outcome != 'failure'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cmem-push
+          key: cmem-push-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          lookup-only: true
+      - name: Fail the run when the ledger was not saved
+        if: always() && steps.ledger.outcome == 'success' && steps.empty.outcome != 'failure' && steps.saved.outputs.cache-matched-key != format('cmem-push-ledger-{0}-{1}', github.run_id, github.run_attempt)
+        run: |
+          note="the ledger was not saved, so the next run starts from an older one and cannot see what this run recorded. What stage did still stands: read its step above, and take care of any incident or unfinished deploy it names by hand"
+          echo "::error title=cmem-push ledger::$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
