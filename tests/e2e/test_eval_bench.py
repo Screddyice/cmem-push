@@ -41,7 +41,7 @@ def test_bench_reports_each_command_and_step_and_flags_the_step_that_never_fires
     assert answer["commands"]["stage"]["enough"] is False
     assert answer["steps"]["pr/test"]["failed"] == 1 and answer["steps"]["pr/test"]["seconds_per_failure"] == 258.0
     assert [flag["text"] for flag in answer["flags"]] == ["never fires: pr/e2e ran 20 times, failed nothing, median 45.0s"]
-    assert answer["not_enough"] == ["stage: 2 of 20 runs"]
+    assert answer["not_enough"] == ["stage: 2 of 20 runs", "merged PRs: 0 of 20"]
     code, text, _ = run_cli("bench", cwd=git_repo.path)
     assert code == 0
     for part in ("acme/widget: 24 runs in the last 30d", "pr", "21 runs", "ok 20", "failed 1", "median 69.0s",
@@ -163,3 +163,39 @@ def test_no_landed_pr_asks_github_nothing(bench, fake_gh):
     code, answer, err = bench()
     assert code == 0 and fake_gh.calls() == [] and answer["flow"]["opened_from"] == "not needed"
     assert "flow: no PR landed and no scheduled run recorded in this window" in err
+
+
+def test_bench_lists_merged_prs_that_were_reverted_or_fixed_soon_after_as_a_heuristic(bench, git_repo):
+    git_repo.commit("app/notes.py", "one\n", "Add notes (#12)")
+    undone = git_repo.commit("app/export.py", "one\n", "Add export (#13)")
+    git_repo.commit("app/notes.py", "two\n", "fix: notes crash (#16)")
+    git_repo.git("revert", "--no-edit", undone)
+    git_repo.git("push", "-q", "origin", "main:staging"), git_repo.git("fetch", "-q", "origin")
+    git_repo.commit("app/local.py", "x\n", "Local only (#99)")
+    code, answer, err = bench()
+    assert code == 0, err
+    found = answer["escapes"]
+    assert found["read"] is True and found["ref"] == "origin/staging" and found["heuristic"] is True
+    assert found["merged"] == 3 and found["escape_days"] == 7 and found["share"] == pytest.approx(2 / 3)
+    assert [(e["pr"], e["kind"], e["files"]) for e in found["escaped"]] == [
+        (12, "fixed", ["app/notes.py"]), (13, "reverted", ["app/export.py"])]
+    assert "merged PRs: 3 of 20" in answer["not_enough"]
+    for part in ("escapes (a heuristic: it reads commit subjects and changed files on origin/staging)",
+                 "2 of 3 merged PRs (67%): 1 reverted, 1 followed within 7 days by a fix to the same code",
+                 'PR #12 fixed 0.0 days later by', '"fix: notes crash (#16)" (app/notes.py)',
+                 'PR #13 reverted 0.0 days later by'):
+        assert part in err, part
+
+
+def test_escapes_that_cannot_be_read_are_said_to_be_unread_never_none(bench, git_repo):
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"base": "release", "bench": {"escape_days": 3}}))
+    code, answer, err = bench()
+    assert code == 0, err
+    assert answer["escapes"] == {"read": False, "heuristic": True, "why": "no branch release in this checkout"}
+    assert "escapes: not read (no branch release in this checkout)" in err
+
+
+def test_a_window_with_no_merged_pr_says_so(bench):
+    code, answer, err = bench()
+    assert code == 0 and answer["escapes"]["merged"] == 0 and answer["escapes"]["share"] is None
+    assert "no merged PR on origin/staging in this window" in err
