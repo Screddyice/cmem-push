@@ -90,3 +90,16 @@ def test_flags_name_the_reviewer_that_times_out_and_the_repeated_review():
         "drop from the order: devin timed out 7 of 20 times it was asked (35%)",
         "duplicate work: PR #1 at s1 was reviewed 13 times in round 1, 360.0s spent on the repeats"]
     assert flags[0]["numbers"] == {"asked": 20, "timed_out": 7, "timeout_rate": 0.35}
+
+
+def test_each_later_round_is_counted_on_its_own():
+    rows = [review(1, "s1", 1, score=0.6), review(1, "s1", 2, "codex", score=0.9, seconds=50.0),       # round 2 flips it
+            review(2, "t1", 1, score=0.6), review(2, "t1", 2, "codex", score=0.7, seconds=40.0),
+            review(2, "t1", 3, "grok", blocking=1, score=0.1, seconds=60.0),                             # round 3 blocks
+            review(3, "u1", 1, score=0.5), review(3, "u1", 2, "codex", blocking=1, score=0.2, seconds=30.0),
+            review(3, "u1", 3, "grok", score=0.9, seconds=20.0),                                         # still blocked
+            review(4, "v1", 1), review(5, "w1", 1, error="timed out"), review(5, "w1", 2, "codex", score=0.9)]
+    assert benchreview.round_payoff(rows, 0.8) == {
+        2: {"heads": 3, "new_blocking": 1, "changed_decision": 1, "changed": 2, "seconds": 120.0},
+        3: {"heads": 2, "new_blocking": 1, "changed_decision": 0, "changed": 1, "seconds": 80.0}}
+    assert benchreview.round_payoff([], 0.8) == {}

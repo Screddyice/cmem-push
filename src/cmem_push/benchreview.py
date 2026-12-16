@@ -79,6 +79,25 @@ def later_rounds(rows, threshold: float) -> dict:
     return out
 
 
+def round_payoff(rows, threshold: float) -> dict[int, dict]:
+    """Per later round (2, 3, ...): the heads that reached it, how often it raised the head's first
+    blocking finding, how often it changed the head's result, the heads where it did either, and its seconds."""
+    out = {}
+    for by_round in _heads(rows).values():
+        rounds = _answered(by_round)
+        for at in range(1, len(rounds)):
+            got = out.setdefault(at + 1, {"heads": 0, "new_blocking": 0, "changed_decision": 0, "changed": 0,
+                                          "seconds": 0.0})
+            new = bool(rounds[at][0]) and not any(blocking for blocking, _, _ in rounds[:at])
+            flipped = _passed(rounds[:at], threshold) != _passed(rounds[:at + 1], threshold)
+            got["heads"] += 1
+            got["new_blocking"] += new
+            got["changed_decision"] += flipped
+            got["changed"] += new or flipped
+            got["seconds"] = round(got["seconds"] + rounds[at][2], 3)
+    return dict(sorted(out.items()))
+
+
 def _field(run: dict, name: str, default=None):
     """A Run field from a run's detail: at the top level, or under "run"."""
     detail = run.get("detail") if isinstance(run.get("detail"), dict) else {}

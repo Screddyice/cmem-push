@@ -7,7 +7,7 @@ step is printed as "not enough data" with the count it has, never as a clean res
 """
 from datetime import datetime, timezone
 
-from .. import CmemError, benchflow, benchreview, benchstats, cli, gh, ledger, records
+from .. import CmemError, benchescapes, benchflow, benchreview, benchstats, cli, gh, gitio, ledger, records
 
 READ = 1_000_000  # more runs than a ledger holds; if it ever fills, the report says what it read
 
@@ -36,16 +36,19 @@ def run(args) -> int:
               for name, got in review["reviewers"].items() if not got["enough"]]
     short += [f"scheduled {name}: {got['scheduled']} of {benchstats.ENOUGH} runs"
               for name, got in flow["scheduled"].items() if not got["enough"]]
+    escaped = _escapes(args.repo, args.config, start)
+    if escaped["read"] and escaped["merged"] < benchstats.ENOUGH:
+        short.append(f"merged PRs: {escaped['merged']} of {benchstats.ENOUGH}")
     data = {"repo": repo, "span": args.since, "since": start.isoformat(timespec="seconds"), "runs": len(runs),
             "need": benchstats.ENOUGH, "commands": commands, "steps": steps, "unreadable_steps": damaged,
-            "review": review, "flow": flow, "flags": flags, "not_enough": short}
+            "review": review, "flow": flow, "escapes": escaped, "flags": flags, "not_enough": short}
     args.detail.update(runs=len(runs), flags=[flag["text"] for flag in flags])
     lines = [f"{repo}: {len(runs)} runs in the last {args.since}"]
     if commands:
         lines += ["", "commands"] + [_command(name, got) for name, got in commands.items()]
     if steps:
         lines += ["", "steps"] + [_step(name, got) for name, got in steps.items()]
-    lines += ["", *_review_lines(review), "", *_flow_lines(flow)]
+    lines += ["", *_review_lines(review), "", *_flow_lines(flow), "", *_escape_lines(escaped)]
     lines += ["", "flags"] + ([f"  {flag['text']}" for flag in flags] or ["  none raised"])
     if short or not runs:
         lines.append("not enough data: " + ("; ".join(short) or f"0 of {benchstats.ENOUGH} runs"))
@@ -169,4 +172,29 @@ def _flow_lines(flow: dict) -> list[str]:
         unknown = got["trigger_unknown"]
         lines.append(f"  {name}: {_count(got['scheduled'], 'scheduled run')}, {got['nothing_to_do']} with nothing to do "
                      f"({got['share']:.0%})" + (f"; {_count(unknown, 'run')} with no trigger recorded" if unknown else ""))
+    return lines
+
+
+def _escapes(root, settings, start) -> dict:
+    """The escapes section, read from the base branch as this checkout has it. Nothing is fetched."""
+    base, days = settings["base"], settings["bench"]["escape_days"]
+    ref = next((ref for ref in (f"origin/{base}", base) if gitio.ref_exists(root, ref)), None)
+    if ref is None:
+        return {"read": False, "heuristic": True, "why": f"no branch {base} in this checkout"}
+    return {"read": True, "ref": ref, **benchescapes.escapes(benchescapes.read(root, ref, start), days)}
+
+
+def _escape_lines(found: dict) -> list[str]:
+    if not found["read"]:
+        return [f"escapes: not read ({found['why']})"]
+    lines = [f"escapes (a heuristic: it reads commit subjects and changed files on {found['ref']})"]
+    if not found["merged"]:
+        return lines + [f"  no merged PR on {found['ref']} in this window"]
+    undone = sum(item["kind"] == "reverted" for item in found["escaped"])
+    lines.append(f"  {len(found['escaped'])} of {_count(found['merged'], 'merged PR')} ({found['share']:.0%}): {undone} "
+                 f"reverted, {len(found['escaped']) - undone} followed within {found['escape_days']} days by a fix to "
+                 "the same code")
+    lines += [f"  PR #{item['pr']} {item['kind']} {item['days']:.1f} days later by {item['by'][:8]} "
+              f"\"{item['by_subject']}\" ({', '.join(item['files']) or 'no shared code file'})"
+              for item in found["escaped"]]
     return lines

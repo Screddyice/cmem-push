@@ -1206,6 +1206,24 @@ flow
   and `nothing_to_do` is true when it found no work. Runs without `scheduled` are counted as "no
   trigger recorded" and are left out of the share.
 
+The escapes section lists merged PRs that look like they let a defect through:
+
+```text
+escapes (a heuristic: it reads commit subjects and changed files on origin/staging)
+  2 of 31 merged PRs (6%): 1 reverted, 1 followed within 7 days by a fix to the same code
+  PR #12 fixed 2.0 days later by 4be1c9a0 "fix: notes crash on empty body (#16)" (app/notes.py)
+  PR #13 reverted 0.5 days later by 9d02aa17 "Revert "Add export (#13)"" (app/export.py)
+```
+
+It is a heuristic and says so every time. It reads the base branch as this checkout has it
+(`origin/<base>`, else the local branch) and fetches nothing. A merged PR is a commit whose subject
+ends in `(#N)` or starts with `Merge pull request #N`. It counts as reverted when a later commit names
+it ("This reverts commit ...") or quotes its subject. It counts as fixed when a later commit within
+`bench.escape_days` (7) has a subject that starts with `fix`, `hotfix` or `bugfix` and changes a code
+file the PR changed. Markdown files and lockfiles are not counted as shared code, because nearly every
+PR touches them. It cannot tell a fix for the PR from a fix that happens to touch the same file. When
+the base branch is not in the checkout the section says "not read" and why, never "none".
+
 A flag is raised by rule and carries its numbers. "runs too often" is a command with 20 or more
 scheduled runs of which more than 80 percent had nothing to do. "never fires" is a step with 20 or
 more runs, no failures and a median over 30 seconds. "drop from the order" is a reviewer asked 20 times or more
@@ -1214,6 +1232,97 @@ on one unchanged commit, with the seconds the repeats took. A command or step wi
 enough data" with the count it has, and no flag is raised on it. Too little data is never printed as a
 clean result. A step record that cannot be read is counted and named in the output. A ledger that
 cannot be read is exit 3, and a `--since` value that is not a span is exit 2.
+
+### policy
+
+```sh
+cmem-push policy
+```
+
+`policy` prints what the measurements recommend and the evidence behind each answer. It never edits
+the config, never merges and never closes anything. It reads the ledger only: no reviewer, JEV or
+GitHub call is made.
+
+```text
+acme/widget: what the measurements recommend. Nothing is changed.
+
+recommended order: devin, codex, grok
+  2 of 3 reviewers ranked from eval results and live reviews: ...
+  devin     utility 0.61  catch 14/16  false alarms 1/8  median 40.0s  errors 0/24 (0%)
+  codex     utility 0.17  catch 10/16  false alarms 3/8  median 90.0s  errors 0/24 (0%)
+  grok      not enough data: 6 of 16 cases
+
+pass mark
+  cut   unsafe passes  clean blocked
+  0.70  8/36 (22%)     4/18 (22%)
+  0.75  0/36 (0%)      4/18 (22%)  meets both limits
+  recommended pass mark: 0.75, the lowest cut with unsafe passes at or under 10% and clean cases blocked at or under 25%
+  configured pass mark 0.80: unsafe passes 0/36 (0%), clean blocked 4/18 (22%)
+
+recommended size limit: 20,000 bytes, the largest size at which at least 90% of the asks were answered
+  stopped at up to 35,000 bytes: 10 of 14 asks answered (71%)
+  configured: limits.diff_bytes 35,000, limits.piece_bytes 28,000
+
+extra rounds (pass mark 0.80)
+  round 2: pays: it changed the result on 4 of 20 heads (0 first blocking findings, 4 results turned around), 225.0s per change
+  round 3: never pays: 16 heads reached it and it changed none, 960.0s spent
+
+solvers: swe-2 verifies most often
+  swe-2     12 of 16 resolutions verified (75%)
+  opus      not enough data: 1 of 16 attempts (1 verified)
+```
+
+- **Pass mark.** The table covers every cut from 0.50 to 0.95 on the newest eval answers of all
+  reviewers. An unsafe pass is a `blocking` defect case that would have merged: a score at or over the
+  cut and no blocking finding. A clean case is blocked by a blocking finding or by a score under the
+  cut. The recommendation is the lowest cut whose unsafe-pass share is at or under
+  `policy.max_unsafe_pass` (0.10) and whose clean-blocked share is at or under
+  `policy.max_clean_blocked` (0.25). When no cut meets both, it says so and recommends none. It needs
+  `policy.min_cases` (16) scored answers of each kind.
+- **Size limit.** It uses the same size bands as `bench`, from this repo's review runs. A band with
+  fewer than 5 asks is not judged. The recommendation is the largest band, going up from the smallest,
+  in which at least 9 asks in 10 were answered. If even the largest diffs were answered, it says no
+  limit was seen and recommends none.
+- **Extra rounds.** For round two, round three and so on, from this repo's reviews: how many heads
+  reached the round and on how many it changed the result, by raising the head's first blocking
+  finding or by turning the head's result around. A round "pays" when it changed a result at least
+  once, and the line gives the seconds it cost per change. It "never pays" when `policy.min_cases`
+  heads or more reached it and it changed none.
+- **Solvers.** For each solver model in the `resolutions` table: attempts and how many verified. The
+  one that verifies most often is named, among the solvers with `policy.min_cases` attempts.
+- **Too little data.** Each answer then reads "not enough data" with the count it has and the count
+  it needs, and recommends nothing.
+
+The reviewer order comes from `policy.rank`, which `review` also asks:
+
+```python
+from cmem_push import policy
+
+ranking = policy.rank(config, ledger, ["devin", "codex", "cursor"], change)
+if ranking is not None:
+    reviewers = ranking.order      # best first; ranking.basis and ranking.detail say why
+```
+
+`rank` reads the eval results and the live reviews in the ledger and gives each reviewer a utility:
+
+```text
+utility = catch rate - false_alarm_weight x false-alarm rate - seconds_weight x median seconds / 200
+```
+
+- Only the newest answer for each case and reviewer counts, so a new `eval` run replaces the old one.
+- The catch rate is over every defect case the reviewer was asked. An error counts as a miss, so a
+  reviewer cannot look good by failing on the hard cases. The false-alarm rate is over the clean cases
+  it answered. Both are smoothed as (hits + 1) / (cases + 2).
+- Median seconds and the error rate use the eval answers and the live reviews together.
+- A reviewer needs `policy.min_cases` (16) cases to be ranked. One whose error rate is over
+  `policy.max_error_rate` (0.30) is not ranked.
+
+`rank` returns `None` when fewer than two of the reviewers can be ranked, and the caller keeps the
+order it had. Otherwise `order` holds every reviewer it was given: the ranked ones by utility, then the
+ones with too little data in the order they came, then the ones over the error limit. No reviewer is
+dropped, so `review` never ends up with fewer reviewers than it started with. `detail` gives each
+reviewer's numbers and its status: `ranked`, `not enough data` (with the cases it has and the cases it
+needs) or `error rate over the limit`. Nothing in `policy` changes a setting.
 
 ## Records
 
