@@ -86,6 +86,10 @@ gate should never do by accident:
 - A `gh` call that prints nothing where JSON was expected is a failed call (exit 3). It is never read
   as "no PRs" or "no statuses". The same goes for JSON in a shape the call does not expect, and for
   opening a PR that prints no URL. One `gh` call gets 120 seconds.
+- An owner, repo, commit, login or PR number with a slash, dots or a query in it is refused before
+  it reaches a GitHub API path, so a value cannot point a call at another endpoint. Every PR call
+  also refuses a repo that is not `owner/name` and a base or head branch that `gh` could read as a
+  flag, before `gh` runs.
 
 CI (`.github/workflows/ci.yml`) runs the tests on Python 3.11 and 3.14, on every pull request and on
 pushes to `staging` and `main`.
