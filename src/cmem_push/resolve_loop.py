@@ -16,7 +16,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import CmemError, gitio, paths, proc, records, router, secrets
+from . import CmemError, baseline, gitio, paths, proc, records, router, secrets
 from . import resolve_tree as rt
 
 COMMAND_SECONDS = 1800  # one lint, typecheck or test run
@@ -134,8 +134,12 @@ def _commands(job, out) -> list[str]:
             continue
         said = done.out + done.err
         failing = _failing(cfg, said)
+        stops = baseline.failfast(command) if failing and cfg["commands"]["baseline"] else ""
         if done.timed_out:
             failures.append(f"{name} did not finish in {COMMAND_SECONDS}s")
+        elif stops:  # the run stopped at its first failure: the tests after it never ran
+            failures.append(f"{name} failed: " + ", ".join(failing[:10]) + f"; the baseline cannot clear it: {stops} "
+                            "stops the run at the first failure, and the baseline needs the whole suite to run")
         elif failing and cfg["commands"]["baseline"]:
             new = sorted({records.scrub(test) for test in failing} - set(_baseline(job, command)))
             if new:

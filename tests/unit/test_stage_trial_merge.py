@@ -76,3 +76,14 @@ def test_a_red_base_that_names_no_test_cannot_be_told_from_the_change(git_repo):
     tip = git_repo.git("ls-remote", "origin", "refs/heads/staging").split()[0]
     assert trial.check(git_repo.path, SLUG, loaded, facts, "staging") == [
         f"could not be checked on a trial merge: the tests that already fail on staging ({tip[:8]}) could not be told"]
+
+
+def test_a_test_command_that_stops_at_its_first_failure_is_never_cleared_by_the_base(git_repo):
+    facts = pr(git_repo, {"new.txt": "new\n"})
+    move_base(git_repo, {"other.txt": "other\n"})
+    # The run stops at test_old, which also fails on the base: a failure after it would never be seen.
+    loaded = cfg(git_repo, test="sh -c 'echo FAILED tests/test_app.py::test_old; exit 1' pytest --maxfail=1",
+                 baseline=True, failures=r"^FAILED (\S+)")
+    said = trial.check(git_repo.path, SLUG, loaded, facts, "staging")
+    assert len(said) == 1 and said[0].startswith("test fails on a trial merge with staging")
+    assert "the baseline cannot clear it: --maxfail=1 stops the run at the first failure" in said[0]
