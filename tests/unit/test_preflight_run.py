@@ -222,3 +222,24 @@ def test_steps_are_timed_through_the_callable_the_command_passes(shop):
     shop.on("staging", {"migrations/0003_email.sql": EMAIL})
     run(shop, step=Step)
     assert names == ["migration set", "database", "settings"]
+
+
+def test_a_ref_that_git_would_read_as_an_option_is_refused(shop):
+    for refs in (("--upload-pack=x", "main"), ("staging", "-q"), ("", "main")):
+        with pytest.raises(CmemError, match="not a name") as stopped:
+            preflight.run_preflight(shop.load(), *refs)
+        assert stopped.value.exit_code == 3
+
+
+def test_a_file_git_cannot_read_is_an_error_not_a_missing_file(shop, monkeypatch):
+    shop.on("staging", {"migrations/0003_email.sql": EMAIL, ".env.example": "API_URL=\nTOKEN=\nNEW=\n"})
+    real = preflight.gitio.git
+
+    def broken(repo, *args):
+        if args[0] == "cat-file" and args[-1].endswith(":.env.example"):
+            raise preflight.gitio.GitError("git cat-file failed: object file is corrupt")
+        return real(repo, *args)
+
+    monkeypatch.setattr(preflight.gitio, "git", broken)
+    with pytest.raises(CmemError, match="corrupt"):
+        run(shop)

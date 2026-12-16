@@ -5,7 +5,7 @@ import json
 import pytest
 
 from cmem_push import ledger
-from fakes.preflight_fakes import EMAIL, POSTS, fake_psql, shop  # noqa: F401
+from fakes.preflight_fakes import EMAIL, POSTS, USERS, app_code, appshop, fake_psql, shop  # noqa: F401
 
 STATUS = r"^api repos/acme/widget/statuses/"
 PERMISSION = r"^api repos/acme/widget/collaborators/octo/permission$"
@@ -169,3 +169,22 @@ def test_without_json_the_report_goes_to_stdout(run_cli, shop, octo):
     shop.push()
     code, out, err = run_cli("preflight", "--repo", shop.path)
     assert code == 0 and out.startswith("**Result: PASSED**") and "cmem-push/preflight: success" in out
+
+
+def test_the_app_engine_runs_the_repos_own_commands_in_checkouts_of_both_sides(run_cli, appshop, octo):
+    head = appshop.on("staging", {"app.py": app_code(USERS, POSTS, EMAIL) + "SCHEMA_VERSION = 3\n"})
+    appshop.push()
+    code, answer, err = preflight(run_cli, appshop)
+    assert code == 0, err
+    assert answer["sections"]["Will the data migrate?"].startswith("Yes. All 4 rows")
+    assert "version went from 2 to 3" in answer["sections"]["Is the schema right?"]
+    assert f"statuses/{head}" in sent(octo)[0] and "state=success" in sent(octo)[0]
+    assert [step["name"] for step in ledger.last("preflight", repo="acme/widget")["detail"]["steps"]] == [
+        "fetch", "database", "settings", "status"]
+    head = appshop.on("staging", {"app.py": app_code(USERS, POSTS, EMAIL, "DELETE FROM posts")
+                                  + "SCHEMA_VERSION = 4\n"})
+    appshop.push()
+    code, answer, _ = preflight(run_cli, appshop)
+    assert code == 1 and any("table posts had 2 rows" in line for line in answer["blocking"])
+    assert f"statuses/{head}" in sent(octo)[1] and "state=failure" in sent(octo)[1]
+    assert appshop.repo.git("worktree", "list", "--porcelain").count("worktree ") == 1

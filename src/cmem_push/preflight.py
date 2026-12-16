@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from . import CmemError, gitio
-from .engines import Outcome, dbfile, migrations, postgres, sqlite
+from .engines import Outcome, app, dbfile, migrations, postgres, sqlite
 from .report import Report
 
 CHECKED, SCHEMA, DATA, RISKS = "What was checked", "Is the schema right?", "Will the data migrate?", "What could fail?"
@@ -19,9 +19,10 @@ _SETTING = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:=.*)?$")
 
 
 def _blob(repo, ref, path) -> str | None:
-    """A file as it is at ref, or None when it is not there."""
-    result = gitio.run(repo, "cat-file", "blob", f"{ref}:{path}")
-    return result.out if result.ok else None
+    """A file as it is at ref, or None when it is not there. A file git lists and cannot read is an error."""
+    if not gitio.git(repo, "ls-tree", "--full-tree", ref, "--", path):
+        return None
+    return gitio.git(repo, "cat-file", "blob", f"{ref}:{path}")
 
 
 def _count(number: int, noun: str) -> str:
@@ -55,15 +56,27 @@ def settings(text: str | None) -> set[str]:
     return {found[1] for found in map(_SETTING.match, (text or "").splitlines()) if found}
 
 
+GONE = ('"database.snapshot" names a file that is not on this machine, so the rehearsal used seeded data instead of '
+        "real rows")
+
+
+def _snapshot(database, repo) -> Path | None:
+    """The real database "database.snapshot" names, or None when it is not set or not on this machine. The
+    setting is committed for everyone, and a build machine has no real database: that is said, not fatal."""
+    path = sqlite.location(database.snapshot, repo, '"database.snapshot"') if database.snapshot.strip() else None
+    return path if path and path.is_file() else None
+
+
 def _live(cfg, repo) -> tuple[Path | None, Path | None, str]:
     """The real sqlite databases to read, production's then staging's, and a sentence saying which."""
     database, found, said = cfg.database, [], []
     for who, setting in (("production", database.production_url_env), ("staging", database.staging_url_env)):
         url, source = os.environ.get(setting, "").strip(), setting
-        if not url and who == "production" and database.snapshot.strip():
-            url, source = database.snapshot, '"database.snapshot"'
-        found.append(sqlite.location(url, repo, source) if url else None)
-        said.append(f"{who}'s ({source})" if url else "")
+        path = sqlite.location(url, repo, source) if url else None
+        if not url and who == "production":
+            path, source = _snapshot(database, repo), '"database.snapshot"'
+        found.append(path)
+        said.append(f"{who}'s ({source})" if path else "")
     named = " and ".join(filter(None, said))
     return found[0], found[1], f"Live databases read: {named}." if named else "Live databases: none configured."
 
@@ -97,6 +110,8 @@ def _sqlite(cfg, repo, production, candidate, found, folder, work) -> tuple[Outc
     source, staging, said = _live(cfg, repo)
     out = sqlite.rehearse(work, old, new, found.pending, seed=seed, allow=database.data_checks, source=source,
                           staging=staging)
+    if source is None and database.snapshot.strip() and not os.environ.get(database.production_url_env, "").strip():
+        out.warnings.append(GONE)
     query = _query(database)
     if query:
         for path, who, names, whose in ((source and work / "production.db", "production's live database",
@@ -110,15 +125,40 @@ def _sqlite(cfg, repo, production, candidate, found, folder, work) -> tuple[Outc
     return out, said
 
 
-def _database(cfg, repo, production, candidate, work, step) -> tuple[Outcome, str]:
+def _app(cfg, repo, production, head, candidate, work) -> tuple[Outcome, str]:
+    """The app engine, in clean checkouts of both sides that are removed again whatever happens. A candidate
+    that is a merge result is the head's checkout with the merged tree read into it."""
+    database, old, new = cfg.database, work / "production", work / "candidate"
+    snapshot = _snapshot(database, repo)
+    try:
+        gitio.worktree_add(repo, old, production)
+        gitio.worktree_add(repo, new, head)
+        if candidate != head:
+            gitio.git(new, "read-tree", "--reset", "-u", candidate)
+        out = app.rehearse(work / "databases", old, new, database.rehearse, snapshot=snapshot,
+                           allow=database.data_checks, version=database.version,
+                           hide=(database.production_url_env, database.staging_url_env))
+    finally:
+        for path in (old, new):
+            gitio.run(repo, "worktree", "remove", "--force", str(path))
+        gitio.run(repo, "worktree", "prune")
+    if snapshot is None and database.snapshot.strip():
+        out.warnings.append(GONE)
+    seeded = "seeded data" if database.rehearse.seed.strip() else "an empty database"
+    on = 'a copy of "database.snapshot"' if snapshot else seeded
+    return out, f"Database: app, with migrations that run when the app opens it. Rehearsed on {on}."
+
+
+def _database(cfg, repo, production, head, candidate, work, step) -> tuple[Outcome, str]:
     """What the configured engine found, and a line for the "checked" section."""
     database, out = cfg.database, Outcome()
     if database.engine == "app":
-        raise CmemError('the "app" database engine is not part of this build of preflight, so the database could '
-                        "not be checked", exit_code=3)
+        with step("database"):
+            return _app(cfg, repo, production, head, candidate, work)
     folder = database.migrations
     if not folder.strip():
-        out.schema = out.data = ['Not checked. "database.migrations" is empty, which says this repo has no database.']
+        none = 'Not checked. "database.migrations" is empty, which says this repo has no database.'
+        out.schema, out.data = [none], [none]
         return out, "Database: none."
     with step("migration set"):
         old, new = migrations.listing(repo, production, folder), migrations.listing(repo, candidate, folder)
@@ -127,7 +167,8 @@ def _database(cfg, repo, production, candidate, work, step) -> tuple[Outcome, st
         out.warnings.append(f'there is no {folder} folder on either side, so nothing about a database was checked. If '
                             'the migrations live elsewhere, set "database.migrations"; if there is no database, set '
                             'it to "".')
-        out.schema = out.data = [f"Not checked. There is no {folder} folder."]
+        none = f"Not checked. There is no {folder} folder."
+        out.schema, out.data = [none], [none]
         return out, "Database: no migrations found."
     if new is None:
         out.blocking.append(f"the {folder} folder is on production but not on the candidate. Migrations that have "
@@ -166,7 +207,7 @@ def run_preflight(config, from_ref, to_ref, *, merge=False, step=None) -> Report
     candidate that production has moved past as its merge into production, which is how a pull request
     lands. step(name) is an optional context manager that times each part."""
     repo, step = config.repo, step or (lambda name: contextlib.nullcontext())
-    head, production = gitio.head_sha(repo, from_ref), gitio.head_sha(repo, to_ref)
+    head, production = (gitio.head_sha(repo, migrations.plain(ref)) for ref in (from_ref, to_ref))
     report = Report(sections={CHECKED: f"Candidate: {from_ref} at {head[:12]}. Production: {to_ref} at "
                                        f"{production[:12]}."})
     if head == production:
@@ -177,7 +218,7 @@ def run_preflight(config, from_ref, to_ref, *, merge=False, step=None) -> Report
         report.blocking.append(blocked)
         return report
     with tempfile.TemporaryDirectory(prefix="cmem-push-preflight-") as work:
-        found, line = _database(config, repo, production, candidate, Path(work), step)
+        found, line = _database(config, repo, production, head, candidate, Path(work).resolve(), step)
     with step("settings"):
         new = sorted(settings(_blob(repo, candidate, ENV_EXAMPLE)) - settings(_blob(repo, production, ENV_EXAMPLE)))
     if new:
