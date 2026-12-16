@@ -6,18 +6,19 @@
     score = merge_score(run, evidence(pr_text, checks, stat, review, earlier))
 
 ask_review tries the reviewers in order. One that is signed out or out of credits is skipped for
-the rest of the run, a timeout is recorded as a timeout, and no answer from anyone raises
-ReviewBlocked (exit 3). merge_score asks JEV once and returns the probability that the change is
-safe to merge. A JEV that cannot be reached raises (exit 3). Text that matches a secret pattern is
-refused by jury.ask and jev.must_decide before it is sent. Nothing here is a pass by default.
+the rest of the run, a timeout is recorded as a timeout (jury.ask keeps both in the run), and no
+answer from anyone raises ReviewBlocked (exit 3). merge_score asks JEV once and returns the
+probability that the change is safe to merge. A JEV that cannot be reached, or that answers
+without a number, raises (exit 3): no score is never a failed gate and never a pass. Text that
+matches a secret pattern is refused by jury.ask and jev.must_decide before it is sent.
 """
 import re
 from dataclasses import dataclass
 
 from . import CmemError, jev, jury
 from .jury import Run  # noqa: F401  (callers take Run from here)
+from .secrets import has_secret  # noqa: F401  (the one secret pattern)
 
-has_secret = jev.has_secret
 CLIPPED = "\n[clipped to fit]"
 INSTRUCTIONS = """You are the adversarial reviewer for a pull request. Your job is to break it, not to
 approve it. Look for: logic errors and unhandled edge cases, tests that would still pass if the
@@ -91,26 +92,23 @@ def parse_findings(findings) -> list[Finding]:
 def ask_review(run: Run, reviewers, instructions: str, content: str, author: str) -> Review:
     """The first usable review from reviewers, asked in order. jury.ask refuses text that matches a
     secret pattern, so such a diff reaches no reviewer."""
-    tried, slow = [], []
+    reviewers, tried, slow = list(reviewers), [], []
     for peer in reviewers:
         if peer in run.skipped:
             continue  # out for this run: not waited on, not retried
-        result = jury.ask(peer, instructions, content, author)
+        result = jury.ask(peer, instructions, content, author, run)  # it records a skip or a timeout in run
         answered = isinstance(result, jury.Answer)
         tried.append({"peer": peer, "model": result.model, "outcome": "answered" if answered else result.kind,
                       "reason": "" if answered else result.reason, "seconds": result.seconds})
         if answered:
             return Review(peer, result.model, result.verdict, result.summary, parse_findings(result.findings),
                           result.seconds, tried)
-        if result.kind == jury.SKIPPED:
-            run.skip(peer, result.reason)
-        elif result.kind == jury.TIMED_OUT:
-            run.timed_out.append(peer)
+        if result.kind == jury.TIMED_OUT:
             slow.append(peer)
-    reviewers = list(reviewers)
-    if not reviewers:
+    if not reviewers and not run.skipped:
         raise ReviewBlocked("no reviewer to ask: the jury listed none for this author")
-    why = [f"{peer}: {run.skipped[peer]}" for peer in reviewers if peer in run.skipped]
+    # jury.reviewers leaves a skipped reviewer out of its list, so an empty list can mean all were skipped
+    why = [f"{peer}: {reason}" for peer, reason in run.skipped.items() if peer in reviewers or not reviewers]
     why += [f"{t['peer']}: {t['reason']}" for t in tried if t["outcome"] != jury.SKIPPED]
     every = all(peer in run.skipped for peer in reviewers)
     raise ReviewBlocked(("every reviewer was skipped" if every else "no reviewer answered") + ": " + "; ".join(why),
@@ -152,10 +150,11 @@ def _fit(parts: list[str], room: int) -> list[str]:
     return [part if len(part) <= low else part[:max(low - len(CLIPPED), 0)] + CLIPPED for part in parts]
 
 
-def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float | None:
-    """The probability that the change is safe to merge, from one JEV yes/no question. None when JEV
-    answered without a number, which is no score and never a pass. Raises (exit 3) when JEV cannot
-    be reached. Ask once per round, on that round's evidence; never again on the same evidence."""
+def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float:
+    """The probability that the change is safe to merge, from one JEV yes/no question. Raises
+    (exit 3) when JEV cannot be reached or answers without a number from 0 to 1: no score is
+    blocked, never a failed gate and never a pass. Ask once per round, on that round's evidence;
+    never again on the same evidence."""
     if len(evidence_text) > jev.TEXT_LIMIT:  # JEV would read a cut text, and the cut could hide a finding
         raise ReviewBlocked(f"the evidence is {len(evidence_text):,} characters and JEV reads {jev.TEXT_LIMIT:,}; "
                             "nothing was sent")
@@ -166,4 +165,8 @@ def merge_score(run: Run, evidence_text: str, into: str = "staging") -> float | 
         run.jev_calls += 0 if exc.refused else 1
         raise
     run.count_jev(result["cost"])
-    return jev.probability(result["answers"]["safe_to_merge"])
+    score = jev.probability(result["answers"]["safe_to_merge"])
+    if score is None:
+        raise ReviewBlocked("no score: JEV answered without a number from 0 to 1: "
+                            f"{str(result['answers']['safe_to_merge'])[:200]}")
+    return score

@@ -72,8 +72,26 @@ def test_no_answer_from_anyone_is_blocked_and_says_who_timed_out(fake_jury):
 
 
 def test_no_reviewers_at_all_is_blocked(fake_jury):
-    with pytest.raises(reviewing.ReviewBlocked, match="no reviewer to ask"):
+    with pytest.raises(reviewing.ReviewBlocked, match="no reviewer to ask: the jury listed none") as stop:
         ask(reviewing.Run(), [])
+    assert stop.value.exit_code == 3
+
+
+def test_reviewers_all_skipped_before_anyone_was_asked_says_who_and_why(fake_jury, sandbox):
+    fake_jury.set(chain=["codex", "devin"], outages={"codex": 9e12, "devin": 9e12}, peers={"devin": APPROVE})
+    run = reviewing.Run()
+    order = jury.reviewers("claude", run)  # the jury lists both as out, so nobody is left
+    with pytest.raises(reviewing.ReviewBlocked, match="every reviewer was skipped") as stop:
+        ask(run, order)
+    assert stop.value.exit_code == 3 and fake_jury.calls("ask_peer") == []
+    assert "codex: the jury lists it as in an outage" in str(stop.value) and "devin: the jury" in str(stop.value)
+
+
+def test_reviewers_given_as_a_generator_are_still_named_when_nobody_answers(fake_jury):
+    fake_jury.set(peers={"codex": {"fail": "reply was not a valid review"}, "devin": LIMIT})
+    with pytest.raises(reviewing.ReviewBlocked, match="no reviewer answered") as stop:
+        ask(reviewing.Run(), (peer for peer in ["codex", "devin"]))
+    assert "codex: reply was not a valid review" in str(stop.value) and "devin: usage limit" in str(stop.value)
 
 
 def test_a_secret_in_the_diff_is_blocked_and_nothing_is_sent(fake_jury):
@@ -179,9 +197,14 @@ def test_a_jev_that_cannot_be_reached_is_blocked_never_a_score(fake_jev):
     assert stop.value.exit_code == 3 and run.jev_calls == 1  # it was sent, and may have been billed
 
 
-def test_an_answer_without_a_number_is_no_score(fake_jev):
-    fake_jev.set(answers={"safe_to_merge": {"noul": "likely"}})
-    assert reviewing.merge_score(reviewing.Run(), "the evidence") is None
+@pytest.mark.parametrize("noul", ["likely", None, 1.2, -0.1, True])
+def test_an_answer_without_a_number_is_blocked_never_a_score(fake_jev, noul):
+    fake_jev.set(answers={"safe_to_merge": {"noul": noul}}, cost=0.0002)
+    run = reviewing.Run()
+    with pytest.raises(reviewing.ReviewBlocked, match="no score") as stop:
+        reviewing.merge_score(run, "the evidence")
+    assert stop.value.exit_code == 3  # the contract: no score is blocked, not a failed gate
+    assert (run.jev_calls, run.jev_cost) == (1, 0.0002)  # it was asked and billed all the same
 
 
 def test_evidence_too_long_to_score_whole_is_blocked_and_not_sent(fake_jev):
