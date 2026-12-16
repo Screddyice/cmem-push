@@ -87,11 +87,12 @@ def look(slug, pr, trust, sleep=time.sleep) -> dict:
                  "author": (pr.get("author") or {}).get("login") or "", "draft": bool(pr["isDraft"]),
                  "labels": [label["name"] for label in pr["labels"]], "base": pr["baseRefName"],
                  "head": pr["headRefName"], "sha": pr["headRefOid"], "fork": bool(pr.get("isCrossRepository")),
-                 "mergeable": pr["mergeable"], "checks": None, "review": None}
+                 "mergeable": pr["mergeable"], "checks": None, "review": None,
+                 "preflight": None}
     if facts["draft"]:
         return facts
     statuses = gh.statuses(slug, facts["sha"])
-    facts["review"] = verdict(statuses, REVIEW, trust)
+    facts["review"], facts["preflight"] = verdict(statuses, REVIEW, trust), verdict(statuses, PREFLIGHT, trust)
     facts["checks"] = checks(gh.check_runs(slug, facts["sha"]), statuses)
     for _ in range(ASKS):  # GitHub works this out in the background and says UNKNOWN until it has
         if facts["mergeable"] != "UNKNOWN":

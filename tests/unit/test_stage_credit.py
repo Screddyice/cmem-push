@@ -129,3 +129,25 @@ def test_an_incident_still_on_the_base_with_the_credit_still_wrong_stays_open(gi
 def test_with_no_incident_nothing_is_fetched_or_asked(git_repo, fake_gh):
     git_repo.git("remote", "set-url", "origin", "/nonexistent")
     assert incidents.recheck(git_repo.path, SLUG, CFG) == ([], []) and fake_gh.calls() == []
+
+
+def seen(state="failure", description="incident on #7: the squash commit abc is credited to mallory, not to octo"):
+    return {"state": state, "creator": "boss", "description": description, "ignored": [], "unchecked": []}
+
+
+def test_an_incident_on_the_staging_status_is_written_into_a_ledger_that_never_saw_it(sandbox):
+    incidents.adopt(SLUG, seen(), "f" * 40)
+    rows = records.open_incidents(SLUG)
+    assert [(row["pr"], row["sha"], row["note"]) for row in rows] == [
+        (7, "", "from the status on ffffffff: incident on #7: the squash commit abc is credited to mallory, not to octo")]
+    incidents.adopt(SLUG, seen(), "f" * 40)
+    assert len(records.pr_actions(SLUG)) == 1, "one it already has is not written twice"
+
+
+def test_a_status_that_is_no_incident_or_one_this_ledger_closed_is_not_taken_up(sandbox):
+    incidents.adopt(SLUG, seen(state="success"), "f" * 40)
+    incidents.adopt(SLUG, seen(description="deploy.staging failed: timeout"), "f" * 40)
+    incidents.adopt(SLUG, seen(state=None, description=""), "f" * 40)
+    records.add_pr_action(SLUG, 7, "a" * 40, "landed", note="incident closed: the credit is right now")
+    incidents.adopt(SLUG, seen(), "f" * 40)
+    assert records.open_incidents(SLUG) == [] and len(records.pr_actions(SLUG)) == 1

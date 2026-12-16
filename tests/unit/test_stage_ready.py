@@ -130,7 +130,8 @@ def test_look_reads_checks_and_the_review_status_on_the_head(fake_gh):
     fake_gh.rule(PERMISSION.format("boss"), {"permission": "admin"})
     found = staging.look(SLUG, pr(labels=[{"name": "bug"}]), staging.Trust(SLUG))
     assert found == facts(labels=["bug"], checks={"green": ["unit", "ci/x"], "failing": [], "running": [], "waiting": []},
-                          url="https://example.invalid/pull/7")
+                          url="https://example.invalid/pull/7",
+                          preflight={"state": None, "creator": "", "description": "", "ignored": [], "unchecked": []})
     assert staging.why_not(found, "staging") == []
 
 

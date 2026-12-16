@@ -65,3 +65,10 @@ def test_the_head_follows_the_head_branch_and_the_base_can_be_changed(hub):
     assert hub.repo.git("rev-parse", "refs/pull/1/head", cwd=hub.repo.origin) == new
     gh.run(["pr", "edit", "1", "--repo", SLUG, "--base", "staging"])
     assert gh.pr_view(SLUG, 1, "baseRefName") == {"baseRefName": "staging"}
+
+
+def test_a_commit_knows_the_pull_request_it_came_from(hub):
+    sha = hub.open(1)
+    gh.pr_merge(SLUG, 1, sha, "merge")
+    assert gh.api(f"repos/{SLUG}/commits/{hub.tip('staging')}/pulls") == [{"number": 1}]
+    assert gh.api(f"repos/{SLUG}/commits/{hub.tip('main')}/pulls") == []
