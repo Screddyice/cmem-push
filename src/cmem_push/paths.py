@@ -75,6 +75,16 @@ def _clean(path: str) -> str:
     return "/".join(name for name in path.split("/") if name not in ("", "."))
 
 
+def _names(names) -> list[str]:
+    """The changed files, checked: one name passed as text would be read letter by letter and match no rule."""
+    if isinstance(names, (str, bytes)) or names is None:
+        raise TypeError(f"expected a list of file names, got {names!r}")
+    names = list(names)
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError(f"expected a list of file names, got {names!r}")
+    return names
+
+
 def matches(path: str, globs, where: str = "globs") -> bool:
     """True when path (from the repo root) matches at least one of the globs."""
     return any(regex.match(_clean(path)) for regex in _globs(globs, where))
@@ -103,7 +113,7 @@ def groups(names, generated=(), forbidden=(), protected=(), flagged=()) -> dict:
     A hit is {"path", "glob", "why"}, with "owners" as well under "protected". A file that matches two
     entries of a group gives two hits, so every rule that applies is named. Hits follow the order of names.
     """
-    found = {}
+    found, names = {}, _names(names)
     for group, entries in zip(GROUPS, (generated, forbidden, protected, flagged)):
         rules = _rules(entries, group)
         found[group] = hits = []
@@ -117,6 +127,7 @@ def groups(names, generated=(), forbidden=(), protected=(), flagged=()) -> dict:
 
 def readme_gate(names, required: bool = True) -> list[str]:
     """gates.readme: a change must touch the README.md at the repo root."""
+    names = _names(names)
     if not required or not names or any(_clean(name).lower() == "readme.md" for name in names):
         return []
     return ["README rule (gates.readme): this change does not touch README.md. Say in the README what "
@@ -139,9 +150,9 @@ def protected_gate(names, protected, author, approved: bool) -> list[str]:
     An author with no login (None or "") is unknown and owns nothing. An entry with no owners can only
     be changed by an approved pull request.
     """
+    names, failures = _names(names), []
     if approved:
         return []
-    failures = []
     for hit in groups(names, protected=protected)["protected"]:
         if str(author or "").lower() not in {owner.lower() for owner in hit["owners"]} or not author:
             owners = ", ".join(hit["owners"]) or "none listed"
