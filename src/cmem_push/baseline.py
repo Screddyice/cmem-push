@@ -17,11 +17,20 @@ import shlex
 from . import CmemError, proof, records
 
 
+def _named(output: str, pattern: str) -> dict:
+    """Each failing test in output, in the order they appear: the name as the ledger keeps it -> the
+    names the test runner printed for it. They differ when a name holds something the ledger never keeps."""
+    found, named = re.compile(pattern, re.M), {}
+    for hit in found.finditer(output):
+        name = (hit[1] if found.groups else hit[0] or "").strip()
+        if name:
+            named.setdefault(records.scrub(name), {})[name] = True
+    return {kept: list(printed) for kept, printed in named.items()}
+
+
 def failures(output: str, pattern: str) -> list[str]:
     """The failing test names in output, once each, in the order they appear, as the ledger keeps them."""
-    found = re.compile(pattern, re.M)
-    names = (hit[1] if found.groups else hit[0] for hit in found.finditer(output))
-    return list(dict.fromkeys(records.scrub(name.strip()) for name in names if name and name.strip()))
+    return list(_named(output, pattern))
 
 
 def _blocked(what: str, ran) -> CmemError:
@@ -61,7 +70,8 @@ class Judge:
     """Decides a failed test run against the baseline. Give it to proof.run as the judge.
 
     base() returns the names that fail on the base; it is called only when there is something to
-    compare. rerun(name) runs one new failure again and says whether it failed again.
+    compare. rerun(name) runs one new failure again and says whether it failed again; it is given the
+    name as the test runner printed it. What the judge keeps and shows is the name as the ledger keeps it.
     """
 
     def __init__(self, pattern: str, base, rerun):
@@ -69,14 +79,15 @@ class Judge:
         self.new, self.known, self.passed_again = [], [], []
 
     def __call__(self, ran) -> None:
-        failing = failures(ran.output, self.pattern)
+        printed = _named(ran.output, self.pattern)
+        failing = list(printed)
         if not failing:
             ran.why += ", and commands.failures matched no test name, so no failure can be told from the base's"
             return
         on_base = set(self.base())
         self.known = [name for name in failing if name in on_base]
         fresh = [name for name in failing if name not in on_base]
-        self.new = [name for name in fresh if self.rerun(name)]
+        self.new = [name for name in fresh if any([self.rerun(one) for one in printed[name]])]  # the runner's own names
         self.passed_again = [name for name in fresh if name not in self.new]
         if self.new:
             ran.why = f"{len(self.new)} new failure{'s' * (len(self.new) > 1)}: {', '.join(self.new[:5])}"
@@ -105,6 +116,6 @@ def rerunner(args, cfg, tree, timeout: float | None = None):
         if single:
             return ran.outcome != "ok"
         names = set(failures(ran.output, cfg.commands.failures))  # a failed run that names no test clears nothing
-        whole["failed"] = lambda asked: ran.outcome != "ok" and (not names or asked in names)
+        whole["failed"] = lambda asked: ran.outcome != "ok" and (not names or records.scrub(asked) in names)
         return whole["failed"](name)
     return rerun
