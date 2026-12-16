@@ -3,7 +3,7 @@ import json
 
 from cmem_push import ledger, opening
 from fakes.model_fakes import APPROVE, fake_jev, fake_jury  # noqa: F401
-from fakes.review_fakes import CHECKS, scene  # noqa: F401
+from fakes.review_fakes import scene  # noqa: F401
 
 
 def another(scene, number, name="other.py", content="print('b')\n", statuses=(), push=True, **pr):
@@ -16,9 +16,7 @@ def another(scene, number, name="other.py", content="print('b')\n", statuses=(),
     view = {"number": number, "title": f"Change {name}", "body": "", "state": "OPEN", "url": "", "isDraft": False,
             "author": {"login": "octo"}, "baseRefName": "staging", "headRefName": branch, "headRefOid": sha,
             "labels": [], "isCrossRepository": False, **pr}
-    scene.gh.rule(rf"^pr view {number} ", view, first=True)
-    scene.gh.rule(rf"^api repos/acme/widget/commits/{sha}/statuses", list(statuses), first=True)
-    scene.gh.rule(rf"^api repos/acme/widget/commits/{sha}/check-runs", CHECKS, first=True)
+    scene.pull(view, statuses)
     return {"number": number, "isDraft": view["isDraft"], "title": view["title"]}, sha
 
 

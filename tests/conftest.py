@@ -8,9 +8,10 @@ sandbox (autouse)
     Devin, JEV, jury, your agent folders or your own ledger. Returns the temp HOME.
 fake_gh
     Controller for the fake gh. fake_gh.rule(match, stdout="", stderr="", code=0, times=None,
-    first=False) adds a rule: `match` is a regex searched in the argv joined by spaces, stdout is
+    first=False, commits=None) adds a rule: `match` is a regex searched in the argv joined by spaces, stdout is
     text or any JSON value, and `times=N` makes the rule answer only its first N matches so a later
-    rule answers the next call. The first live match wins; `first=True` puts the rule ahead of the
+    rule answers the next call. `commits=<git repo>` makes it refuse a commit that repo does not
+    have. The first live match wins; `first=True` puts the rule ahead of the
     others. An unmatched call exits 1. fake_gh.calls(match=None) returns the logged calls, each
     {"argv", "joined", "stdin", "rule", "code"}.
 git_repo
@@ -64,9 +65,10 @@ class FakeGh:
     def __init__(self, state: Path):
         self.state, self.log = state, Path(str(state) + ".log")
 
-    def rule(self, match, stdout="", stderr="", code=0, times=None, first=False):
+    def rule(self, match, stdout="", stderr="", code=0, times=None, first=False, commits=None):
         data = json.loads(self.state.read_text())
-        rule = {"match": match, "stdout": stdout, "stderr": stderr, "code": code, "times": times}
+        rule = {"match": match, "stdout": stdout, "stderr": stderr, "code": code, "times": times,
+                "commits": commits and str(commits)}
         data["rules"].insert(0 if first else len(data["rules"]), rule)
         self.state.write_text(json.dumps(data))
 

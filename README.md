@@ -807,7 +807,9 @@ count as having nothing to do.
 
 The stage and promote tests run against `tests/fakes/stage_hub`, a stand-in for GitHub behind the
 `gh` command. It keeps pull requests, checks and statuses in a file, reads heads from the test's
-bare origin, and really merges there, so a test sees what a merge leaves behind.
+bare origin, and really merges there, so a test sees what a merge leaves behind. It refuses a repo,
+commit, pull request or issue it does not have, as GitHub does, so a test cannot pass when a command
+asked about the wrong one.
 
 ### preflight
 
@@ -2507,7 +2509,8 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
   that reads as `acme/widget`.
 - `fake_gh`: a stand-in for `gh` driven by rules. `fake_gh.rule(r"^api user$", {"login": "octo"})`
   answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
-  was run. The rules are data, so `tests/fakes/gh` itself never needs editing.
+  was run. `commits=<git repo>` makes a rule refuse a commit that repo does not have, as GitHub does.
+  The rules are data, so `tests/fakes/gh` itself never needs editing.
 - `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
 
 To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.

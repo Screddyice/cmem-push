@@ -6,8 +6,14 @@ from pathlib import Path
 
 import pytest
 
+from cmem_push import gh
 from fakes.install_fakes import land, only_sandbox_agents, tool_repo  # noqa: F401
+from fakes.pr_fakes import pr_world  # noqa: F401
+from fakes.review_fakes import scene  # noqa: F401
+from fakes.stage_fakes import hub  # noqa: F401
 
+SLUG, NOWHERE = "acme/widget", "deadbeef" * 5
+UNKNOWN = f"No commit found for SHA: {NOWHERE} .HTTP 422."  # GitHub's own words for a commit it does not have
 STRICT = Path(__file__).resolve().parents[1] / "fakes" / "strict_mcp"
 
 
@@ -55,3 +61,62 @@ def test_the_strict_server_drops_the_calls_of_a_client_that_hung_up(strict):
     strict.stdin.write(line(id=3, method="tools/call", params={}))
     strict.stdin.close()
     assert strict.stdout.read() == b""
+
+
+def test_pr_world_knows_the_commits_of_its_repo_and_no_others(pr_world):  # noqa: F811
+    head = pr_world.pr(7, [("a.txt", "a\n")])["headRefOid"]
+    pr_world.publish()
+    assert [run["name"] for run in gh.check_runs(SLUG, head)] == ["test"]
+    with pytest.raises(gh.GhError, match=UNKNOWN):
+        gh.check_runs(SLUG, NOWHERE)
+    later = pr_world.repo.commit("b.txt", "b\n", "pushed after the answers were written")
+    with pytest.raises(gh.GhError, match=f"No commit found for SHA: {later}"):
+        gh.check_runs(SLUG, later)
+    pr_world.repo.git("push", "-q", "origin", "main")
+    assert gh.check_runs(SLUG, later) == [], "a commit GitHub has, with no checks yet"
+
+
+def test_a_refused_call_does_not_use_up_a_rule_that_answers_once(git_repo, fake_gh):
+    fake_gh.rule(r"/check-runs", {"total_count": 0, "check_runs": []}, times=1, commits=git_repo.path)
+    with pytest.raises(gh.GhError, match=UNKNOWN):
+        gh.check_runs(SLUG, NOWHERE)
+    assert gh.check_runs(SLUG, git_repo.git("rev-parse", "HEAD")) == []
+
+
+def test_the_hub_refuses_a_commit_a_repo_and_an_issue_it_does_not_have(hub):  # noqa: F811
+    sha = hub.open(1, closes=[11])
+    for ask in (lambda: gh.check_runs(SLUG, NOWHERE), lambda: gh.api(f"repos/{SLUG}/commits/{NOWHERE}/pulls"),
+                lambda: gh.api(f"repos/{SLUG}/commits/{NOWHERE}"), lambda: gh.set_status(SLUG, NOWHERE, "x", "success")):
+        with pytest.raises(gh.GhError, match=UNKNOWN):
+            ask()
+    assert gh.statuses(SLUG, NOWHERE) == [], "GitHub answers this one with an empty list, also for an unknown commit"
+    for ask in (lambda: gh.check_runs("acme/other", sha), lambda: gh.pr_view("acme/other", 1),
+                lambda: gh.pr_list("acme/other"), lambda: gh.api(f"repos/{SLUG}/issues/99")):
+        with pytest.raises(gh.GhError, match="Not Found|Could not resolve"):
+            ask()
+    assert gh.api(f"repos/{SLUG}/issues/11")["state"] == "open"
+
+
+def test_the_hub_lists_only_the_pull_requests_that_were_asked_for(hub):  # noqa: F811
+    hub.open(1)
+    two = hub.open(2, base="main")
+    gh.pr_merge(SLUG, 2, two, "merge")
+    hub.open(3, base="main")
+
+    def listed(**asked):
+        return [pr["number"] for pr in gh.pr_list(SLUG, **asked)]
+    assert (listed(), listed(base="main"), listed(head="feat/1"), listed(head="feat/9")) == ([1, 3], [3], [1], [])
+    assert (listed(state="merged"), listed(state="all"), listed(state="closed")) == ([2], [1, 2, 3], [2])
+
+
+def test_the_scene_answers_for_its_own_pull_request_and_commits_only(scene):  # noqa: F811
+    sha = scene.head()
+    gh.set_status(SLUG, sha, "cmem-push/review", "success")
+    gh.pr_comment(SLUG, 7, "hello")
+    assert gh.pr_view(SLUG, 7)["headRefOid"] == sha
+    with pytest.raises(gh.GhError, match=UNKNOWN):
+        gh.set_status(SLUG, NOWHERE, "cmem-push/review", "success")
+    assert gh.pr_view(SLUG, scene.branch)["number"] == 7
+    for ask in (lambda: gh.pr_view(SLUG, 8), lambda: gh.pr_view("acme/other", 7), lambda: gh.pr_comment(SLUG, 8, "hello")):
+        with pytest.raises(gh.GhError, match="no rule matches"):
+            ask()

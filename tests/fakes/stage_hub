@@ -68,6 +68,21 @@ def chosen(found, argv):
     return {field: found[field] for field in fields}
 
 
+def known(state, sha):
+    if git(state["origin"], "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode:
+        raise Refused(f"gh: No commit found for SHA: {sha} (HTTP 422)")
+    return sha
+
+
+def listed(state, argv):
+    """The pull requests `pr list` was asked for: by state (default open), base and head branch."""
+    asked = {flag: argv[argv.index(flag) + 1] for flag in ("--state", "--base", "--head") if flag in argv}
+    states = {"open": ["OPEN"], "closed": ["CLOSED", "MERGED"], "merged": ["MERGED"],
+              "all": ["OPEN", "CLOSED", "MERGED"]}[asked.get("--state", "open")]
+    return [pr for pr in state["prs"].values() if pr["state"] in states
+            and asked.get("--base", pr["base"]) == pr["base"] and asked.get("--head", pr["head"]) == pr["head"]]
+
+
 def merge(state, pr, argv):
     if "--admin" in argv:
         state["admin_used"] = True
@@ -110,6 +125,8 @@ def api(state, argv, stdin):
     method = argv[argv.index("--method") + 1] if "--method" in argv else "GET"
     if path == "user":
         return {"login": state["user"]}
+    if not path.startswith(f"repos/{state['slug']}/"):
+        raise Refused("gh: Not Found (HTTP 404)")
     found = re.fullmatch(r"repos/[^/]+/[^/]+/collaborators/([^/]+)/permission", path)
     if found:
         if found[1] not in state["permissions"]:
@@ -117,7 +134,7 @@ def api(state, argv, stdin):
         return {"permission": state["permissions"][found[1]]}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/check-runs\?per_page=100", path)
     if found:
-        runs = state["checks"].get(found[1], state.get("default_checks", []))
+        runs = state["checks"].get(known(state, found[1]), state.get("default_checks", []))
         return {"total_count": len(runs), "check_runs": runs}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/actions/runs\?head_sha=([0-9a-f]+)&per_page=100", path)
     if found:
@@ -130,24 +147,28 @@ def api(state, argv, stdin):
         runs.append({"id": 9000 + len(runs), "path": f".github/workflows/{found[1]}", "event": "workflow_dispatch"})
         return ""
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/statuses\?per_page=100", path)
-    if found:
+    if found:  # like GitHub: an empty list, and no error, for a commit it does not know
         return [{**status, "creator": {"login": status["creator"]}} for status in state["statuses"].get(found[1], [])]
     found = re.fullmatch(r"repos/[^/]+/[^/]+/statuses/([0-9a-f]+)", path)
     if found and method == "POST":
-        state["statuses"].setdefault(found[1], []).insert(0, {**fields, "creator": state["user"]})
+        state["statuses"].setdefault(known(state, found[1]), []).insert(0, {**fields, "creator": state["user"]})
         return {}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/pulls", path)
     if found:
+        known(state, found[1])
         return [{"number": pr["number"], "merged_at": pr["merge_commit"] and "2026-01-02T03:04:05Z",
                  "merge_commit_sha": pr["merge_commit"]}
                 for pr in state["prs"].values() if pr.get("merge_commit") == found[1]]
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)", path)
     if found:
-        email = git(state["origin"], "log", "-1", "--format=%ae", found[1])
+        email = git(state["origin"], "log", "-1", "--format=%ae", known(state, found[1]))
         who = login_of(state, email)
         return {"sha": found[1], "author": {"login": who} if who else None}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/issues/(\d+)", path)
-    if found:
+    if found:  # an issue a test named, or one a pull request closes
+        closes = {str(number) for pr in state["prs"].values() for number in pr.get("closes", [])}
+        if found[1] not in {*state.get("issues", {}), *closes}:
+            raise Refused("gh: Not Found (HTTP 404)")
         return {"number": int(found[1]), "state": state.get("issues", {}).get(found[1], "open")}
     raise Refused(f"stage_hub: no such API call: {method} {path}")
 
@@ -160,8 +181,10 @@ def answer(state, argv, stdin):
             raise Refused(rule.get("stderr", "gh: refused"))
     if argv[0] == "api":
         return api(state, argv, stdin)
+    if "--repo" in argv and argv[argv.index("--repo") + 1] != state["slug"]:
+        raise Refused("GraphQL: Could not resolve to a Repository with that name. (repository)")
     if argv[:2] == ["pr", "list"]:
-        return [chosen(view(state, pr), argv) for pr in state["prs"].values() if pr["state"] == "OPEN"]
+        return [chosen(view(state, pr), argv) for pr in listed(state, argv)]
     pr = state["prs"].get(argv[2]) if len(argv) > 2 and argv[0] == "pr" else None
     if pr is None:
         raise Refused(f"stage_hub: no such call or pull request: {' '.join(argv[:3])}")
