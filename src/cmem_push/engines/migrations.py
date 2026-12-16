@@ -87,3 +87,18 @@ def compare(production: dict, candidate: dict) -> Set:
                               "name ahead of its number). This check runs them by number. Pad the numbers "
                               "(0009, 0010) so every tool agrees.")
     return found
+
+
+def _is(value: str, name: str) -> bool:
+    """Whether a value from a migration tool's own table means this file: its name, its name without
+    .sql, or its number however it is padded."""
+    number = re.match(r"\d+", name)
+    return value in (name, name.removesuffix(".sql")) or bool(number and value.isdigit() and int(value) == int(number[0]))
+
+
+def drift(names, applied, who: str, whose: str) -> list[str]:
+    """What a live database says it applied against the migrations it should have: both ways block."""
+    unknown = [value for value in dict.fromkeys(applied) if not any(_is(value, name) for name in names)]
+    missing = [name for name in names if not any(_is(value, name) for value in applied)]
+    return ([f"{who} says it applied {value}, which is not one of {whose}'s migrations" for value in unknown]
+            + [f"{who} has not applied {name}" for name in missing])
