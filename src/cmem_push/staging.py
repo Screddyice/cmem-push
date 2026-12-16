@@ -32,6 +32,13 @@ def split_draft(pr) -> bool:
                 and opening.START in (pr.get("body") or ""))
 
 
+def owned(pr) -> bool:
+    """Whether this pull request (OWN_FIELDS at least) is on a branch this tool may finish on its own: a
+    branch of this repo that is not a draft a person is still working on. A later part of our own split
+    is a draft and still counts. `resolve --all --own` and the hourly run both choose with this."""
+    return not pr.get("isCrossRepository") and (not pr.get("isDraft") or split_draft(pr))
+
+
 def scheduled() -> bool:
     """Whether the repo's schedule started this run. GitHub says so; anything else was started by someone."""
     return os.environ.get("GITHUB_EVENT_NAME") == "schedule"

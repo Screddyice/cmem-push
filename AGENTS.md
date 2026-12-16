@@ -460,7 +460,7 @@ is credited, then closes. It never deletes a branch. `land` verdicts are left fo
 
 ### `resolve`: finish a PR on its own branch
 
-`cmem-push resolve --pr N | --all [--push]` works on PRs that cannot land as they are: the branch
+`cmem-push resolve --pr N | --all [--own] [--push]` works on PRs that cannot land as they are: the branch
 conflicts with the base, carries generated files, has a `finish` verdict with a gap list, or
 failed `review` with blocking findings (those findings are the gap list).
 
@@ -491,6 +491,10 @@ failed `review` with blocking findings (those findings are the gap list).
 
 The new head needs CI and a new review like any other commit.
 
+`--all --own` limits the run to branches this tool owns (`staging.owned`): a branch of this repo that
+is not a person's draft; a later part of our own split counts. The hourly run picks its PRs with the
+same rule, one `resolve --pr N --push` each, so each keeps its own time limit.
+
 `cmem-push resolve --instructions [--open-pr]` handles agent instruction files that contradict
 each other or the repo, such as three files naming three test commands. A model lists the
 contradictions, each as two files and two quoted rules. Each claim is then checked without a model
@@ -500,7 +504,8 @@ which side the repo supports. `--open-pr` opens a PR with the fix; anything a ch
 settle is listed and left alone.
 
 The router is `route-model` (`CMEM_PUSH_ROUTER`), called as
-`route-model run --host H --cwd DIR [--read-only] [--escalate]` with the brief on stdin (a
+`route-model run --host H --cwd DIR [--read-only] [--escalate]`, with `LLMJURY_CROSS_REVIEW=off` so
+the jury's own hook does not review every answer, and with the brief on stdin (a
 command-line argument is capped in size and shows in the process list); `resolve.host` sets
 H (default `claude`). The router picks the model, moves to the next one when a provider is out of
 credits, and reports which model served. `resolve` records that in `resolutions`. No router, or

@@ -141,3 +141,10 @@ def test_served_models_that_are_not_a_list_are_an_unknown_shape(fake_router, tmp
     fake_router.set(entry={**SERVED, "served_models": served})
     with blocked("unknown shape"):
         router.run("claude", "task", tmp_path)
+
+
+def test_the_router_is_started_with_the_jurys_own_hook_off(fake_router, tmp_path, monkeypatch):
+    """A model the router starts must not set off the LLM Jury's review hook on every answer it gives."""
+    monkeypatch.setenv("LLMJURY_CROSS_REVIEW", "on")
+    router.run("claude", "task", tmp_path)
+    assert fake_router.calls()[0]["jury"] == "off" and os.environ["LLMJURY_CROSS_REVIEW"] == "on"

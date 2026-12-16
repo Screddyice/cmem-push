@@ -47,3 +47,14 @@ def test_our_draft_that_is_otherwise_held_stays_a_draft_and_says_why():
     assert staging.why_not(held, "staging") == ["has the hold label", staging.STAYS_DRAFT]
     red = facts(draft=True, ours=True, checks={"green": [], "failing": ["e2e"], "running": [], "waiting": []})
     assert staging.why_not(red, "staging") == ["checks failing: e2e", staging.STAYS_DRAFT]
+
+
+@pytest.mark.parametrize("over, owned", [
+    ({}, True),                                                     # a branch of this repo
+    ({"isCrossRepository": True}, False),                           # a contributor's fork
+    ({"isDraft": True}, False),                                     # a draft a person is still working on
+    (PART, True),                                                   # a later part of our own split
+    ({**PART, "isCrossRepository": True}, False),
+])
+def test_owned_is_a_branch_of_this_repo_that_is_not_a_persons_draft(over, owned):
+    assert staging.owned(pr(**over)) is owned

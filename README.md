@@ -1074,6 +1074,9 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
   with something to finish. It leaves a PR alone when its last record on the same head is
   `blocked`, `held` or `incident`, so a PR that could not be finished is not tried again every
   hour; a new commit by the author puts it back. `--pr N` works on that PR whatever its record.
+- `--all --own` takes only PRs on a branch this tool may finish on its own: a branch of this repo
+  that is not a person's draft (a later part of a `pr --split` stack counts, though it is a draft).
+  A fork's PR and a person's draft are listed as skipped. The hourly run chooses with the same rule.
 - A PR that touches a `paths.protected` path without an owner's sign-off is not worked on.
 - Exit 0 when every PR ended finished or with nothing to do. Exit 1 when a PR could not be
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
@@ -1669,8 +1672,8 @@ CI never calls a model, so reviews run on a person's machine, on a schedule that
 [`cmem-push install --schedule`](#review-every-hour) turns on. `python -P -m cmem_push.hourly --repo
 PATH --slug owner/name` is one unattended run for one repo:
 
-1. `cmem-push resolve --pr N --push` for each open PR into the base branch that comes from a branch
-   of this repo, is not a draft, and cannot land as it is: it conflicts with the base, has open
+1. `cmem-push resolve --pr N --push` for each open PR into the base branch that `resolve --all --own`
+   would take (a branch of this repo that is not a person's draft) and that cannot land as it is: it conflicts with the base, has open
    blocking findings or a triage gap list, or carries generated files. A contributor's branch is left
    to you. After an hour no further PR is started on.
 2. `cmem-push review --all`, which reviews every open PR that has no status on its head.
@@ -2080,6 +2083,8 @@ result.ok, result.model, result.output, result.attempts, result.reason
   PATH, then `~/.local/bin/route-model`. No router raises `RouterError` (exit 3).
 - It is called once as `route-model run --host H --cwd DIR [--read-only] [--escalate]`, with the
   task on stdin. The router picks the model and moves to the next one when a provider is out.
+- It runs with `LLMJURY_CROSS_REVIEW=off`, so a `resolve` you start by hand does not set off the LLM
+  Jury's own Stop hook on every answer a model gives.
 - `ok` is true when a model served the task, and `model` names it. When every model failed, `ok`
   is false and `reason` lists each one with why. The caller treats that as blocked.
 - `output` is the start of the model's reply. The router keeps only the first 400 characters, so
