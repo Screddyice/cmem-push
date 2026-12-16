@@ -87,7 +87,7 @@ PULL = {"draft": "no", "labels": [], "parked": "", "base": "a", "mergeable": "ME
 
 @pytest.mark.parametrize("question, said", [
     ({"ask": "checks"}, r"questions\[1\].commit is not an object"),
-    ({**CHECKS, "ask": "merge"}, "ask is not land, checks, status or triage"),
+    ({**CHECKS, "ask": "merge"}, "ask is not land, checks, status, triage or release"),
     (changed(sha=""), "sha is not a named commit"), (changed(runs=None), "runs is not a list"),
     (changed(runs=[{"name": "e2e", "status": "completed"}]), r"runs\[0\].conclusion is not text"),
     (changed(statuses=[{**STATUS, "state": None}]), "state is not text"),
@@ -143,7 +143,7 @@ def test_who_set_a_status_is_asked_only_until_one_counts():
 
 def test_the_typescript_has_no_any_and_no_cast_but_as_const():
     files = sorted(decision.PROGRAM.parent.glob("*.mts"))
-    assert len(files) == 5
+    assert len(files) == 6
     for path in files:
         code = re.sub(r"/\*.*?\*/|//[^\n]*|\"[^\"\n]*\"|`[^`\n]*`", "", path.read_text(), flags=re.S)
         assert not re.search(r"\bany\b|\bas (?!const\b)|@ts-|[\w)\]]!(?!=)", code), path.name

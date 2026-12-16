@@ -1,6 +1,8 @@
 /** The boundary: unknown JSON in, typed facts out. A wrong shape is an error, never a default. */
 import { CONCLUSIONS, MERGEABLE, SETTERS, STATUS_STATES } from "./facts.mts";
 import type { Commit, Known, Pull, Question, Run, Status } from "./facts.mts";
+import { Issue, STATES } from "./release.mts";
+import type { Finding } from "./release.mts";
 import { hear, LABELS, Listed, NEXT, REVIEWERS } from "./triage.mts";
 import type { Answer, Entry, Opinion, Triage } from "./triage.mts";
 
@@ -91,6 +93,14 @@ function triage(value: unknown, at: string): Triage {
   return { opinions, rounds: number(...get("rounds")), reviewers: one(...get("reviewers"), REVIEWERS) };
 }
 
+function finding(value: unknown, at: string): Finding {
+  const get = fields(value, at), state = one(...get("state"), STATES), said = text(...get("text"));
+  if (state !== "confirmed") return { state, text: said };
+  const [about, where] = get("answer"), [number, place] = get("issue");
+  return { state, text: said, answer: typeof about === "string" ? { unasked: about } : answer(about, where),
+    issue: number === null ? null : Issue.at(number) ?? wrong(place, "an issue number") };
+}
+
 function question(value: unknown, at: string): Question {
   const get = fields(value, at), [ask, where] = get("ask");
   switch (ask) {
@@ -98,7 +108,8 @@ function question(value: unknown, at: string): Question {
     case "checks": return { ask, commit: commit(...get("commit")) };
     case "status": return { ask, context: text(...get("context")), commit: part(...get("commit")) };
     case "triage": return { ask, triage: triage(value, at) };
-    default: return wrong(where, "land, checks, status or triage");
+    case "release": return { ask, findings: list(...get("findings"), finding), threshold: number(...get("threshold")) };
+    default: return wrong(where, "land, checks, status, triage or release");
   }
 }
 

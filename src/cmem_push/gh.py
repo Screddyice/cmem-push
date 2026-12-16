@@ -265,6 +265,25 @@ def set_status(slug, sha, context, state, description="") -> None:
         {"state": state, "context": context, "description": " ".join(str(description or "").split())[:140]})
 
 
+def open_issues(slug) -> list[dict]:
+    """Every open issue, without the pull requests GitHub lists among them. "ours": its author belongs to the repo."""
+    found = api(f"repos/{_repo(slug)}/issues?state=open&per_page=100", paginate=True)
+    with _shape("the open issues"):
+        return [{"number": issue["number"], "body": issue["body"] or "",
+                 "ours": issue["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")}
+                for issue in found if "pull_request" not in issue]
+
+
+def create_issue(slug, title, body) -> int:
+    """File an issue and return its number."""
+    made = api(f"repos/{_repo(slug)}/issues", "POST", {"title": title, "body": body})
+    with _shape("the new issue"):
+        number = made["number"]
+    if type(number) is not int or number < 1:
+        raise GhError(f"gh gave an unexpected answer for the new issue: its number is {number!r}")
+    return number
+
+
 def permission(slug, login) -> str:
     """One of PERMISSIONS. GitHub's older answer names only admin, write, read and none."""
     found = api(f"repos/{_repo(slug)}/collaborators/{_seg(login, 'the login')}/permission")

@@ -22,7 +22,7 @@ def test_every_version_2_key_has_the_contract_default(git_repo):
     assert (cfg.review.context_files, cfg.review.context_chars, cfg.review.max_heads) == ([], 40000, 4)
     assert (cfg.triage.protected_verdict, cfg.triage["import"]) == ("HOLD", "")
     assert cfg.resolve == {"host": "claude", "max_attempts": 2}
-    assert cfg.promote == {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]}
+    assert cfg.promote == {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"}
     assert cfg.policy == {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
                           "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3}
     assert cfg.bench.escape_days == 7
@@ -105,6 +105,7 @@ PATTERN = {"name": "n", "pattern": "x"}
 
 @pytest.mark.parametrize("data, named", [
     ({"merge": {"method": "fast-forward"}}, '"merge.method" must be one of merge, squash, rebase'),
+    ({"promote": {"hold_on": "minor"}}, '"promote.hold_on" must be one of any, serious'),
     ({"merge": {"method": 3}}, '"merge.method" must be a string'),
     ({"commands": {"baseline": True}}, '"commands.failures" must be set when "commands.baseline" is true'),
     ({"commands": {"baseline": "yes"}}, '"commands.baseline" must be true or false'),

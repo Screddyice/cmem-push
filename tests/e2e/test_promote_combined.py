@@ -38,6 +38,23 @@ def test_two_pull_requests_on_one_file_need_a_combined_review(run_cli, hub, pref
     assert code == 0 and hub.tip("main") == tip, err
 
 
+def test_the_known_findings_a_combined_review_let_through_are_named(run_cli, hub, preflight):
+    tip = land(run_cli, hub, (1, {"shared.txt": "a\n"}, {}), (2, {"shared.txt": "a\nb\n"}, {}))
+    said = "combined review: pass with 2 known findings (#12 #13): no blocking finding"
+    hub.status(tip, INTEGRATION, "success", "boss", description=said)
+    hub.status(tip, "cmem-push/staging", "failure", "boss")
+    code, found, err = promote(run_cli, hub)
+    assert code == 1 and found["combined"] == said and said in err, "also when something else holds it"
+    hub.status(tip, "cmem-push/staging", "success", "boss")
+    hub.status(tip, INTEGRATION, "failure", "boss", description="combined review: fail: a finding")
+    code, found, err = promote(run_cli, hub)
+    assert code == 1 and found["combined"] == "" and err.count("combined review: fail: a finding") == 1
+    hub.status(tip, INTEGRATION, "success", "boss", description=said)
+    code, found, err = promote(run_cli, hub)
+    assert code == 0 and hub.tip("main") == tip and found["combined"] == said, err
+    assert said in err
+
+
 def test_with_no_overlap_the_status_is_not_needed_and_the_report_says_so(run_cli, hub, preflight):
     tip = land(run_cli, hub, (1, None, {}), (2, None, {}))
     code, found, err = promote(run_cli, hub)

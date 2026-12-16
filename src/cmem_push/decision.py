@@ -13,7 +13,8 @@ or None for a draft that was not read. Triage asks again after every reviewer, s
         ask([decision.about_triage(...)])                                       as often as needed
 
 Its answer has "do" ("ask" the next reviewer, "settle" with "verdict", or "block" with "reason"), and
-"opinions" with what JEV said of each. Node that is missing, too old, stopped or that answers in another
+"opinions" with what JEV said of each. One about a release has "do" ("hold", "file" when only issues are missing,
+or "release"), "reasons", and "findings" with "holds" and "why" for each. Node that is missing, too old, stopped or that answers in another
 shape raises DecisionError (exit 3): no answer is never an answer without reasons.
 """
 import json
@@ -87,6 +88,13 @@ def about_triage(verdicts: dict, threshold: float, rounds: int, opinions: list[d
             "opinions": [{**{key: said[key] for key in ("reviewer", "verdict", "reason", "answer")},
                           "findings": [{"label": "none" if each.flagged else each.severity, "text": each.text}
                                        for each in said["findings"]]} for said in opinions]}
+
+
+def about_release(findings, threshold: float) -> dict:
+    """Each finding has its "text", its "state" from the proof, "answer" (what JEV sent about its harm, or a
+    text saying why it was not asked) and "issue" (a number, or None while none is filed)."""
+    return {"ask": "release", "threshold": threshold,
+            "findings": [{key: one[key] for key in ("text", "state", "answer", "issue")} for one in findings]}
 
 
 def ask(questions: list[dict]) -> list[dict]:
@@ -180,4 +188,19 @@ def _triage(answer: dict, question: dict) -> dict:
     return out
 
 
-_READ = {"checks": _checks, "status": _status, "land": _land, "triage": _triage}
+def _release(answer: dict, question: dict) -> dict:
+    """What is decided for all has to agree with what is said of each, and nothing is released without its issue."""
+    found, asked = answer["findings"], question["findings"]
+    if len(found) != len(asked) or any(type(one["holds"]) is not bool for one in found):
+        raise TypeError("not what each finding comes to")
+    held = [one for one in found if one["holds"]]
+    unfiled = [one for one, sent in zip(found, asked)
+               if not one["holds"] and sent["state"] == "confirmed" and sent["issue"] is None]
+    reasons = _texts(answer["reasons"])
+    if answer["do"] != ("hold" if held else "file" if unfiled else "release") or len(reasons) != len(held):
+        raise TypeError("not a decision about a release")
+    return {"do": answer["do"], "reasons": reasons,
+            "findings": [{"holds": one["holds"], "why": _texts([one["why"]])[0]} for one in found]}
+
+
+_READ = {"checks": _checks, "status": _status, "land": _land, "triage": _triage, "release": _release}

@@ -3,6 +3,7 @@
 import { some, TrustedStatus } from "./facts.mts";
 import type { Check, Checks, CheckState, Commit, Conclusion, Decision, Pull, Question, Reason, Run, StatusState,
   Verdict } from "./facts.mts";
+import { aboutRelease } from "./release.mts";
 import { aboutTriage } from "./triage.mts";
 
 const OWN = "cmem-push/"; // this tool's own statuses say nothing about the code, so they are no checks
@@ -112,6 +113,7 @@ export function answer(question: Question) {
     case "checks": return aboutChecks(question.commit);
     case "status": return aboutStatus(question.commit, question.context);
     case "triage": return aboutTriage(question.triage);
+    case "release": return aboutRelease(question.findings, question.threshold);
     case "land": {
       const { pull, onto } = question, read = pull.draft === "theirs" ? null : pull.commit;
       return { decision: decision(landReasons(pull, onto)), checks: read && aboutChecks(read),
