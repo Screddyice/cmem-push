@@ -45,6 +45,9 @@ def test_the_head_is_fetched_by_sha_to_a_hidden_ref_and_never_checked_out(repo):
     assert repo.git("rev-parse", "HEAD") == before and repo.git("status", "--porcelain") == ""
     with pytest.raises(gitio.GitError, match="#8"):
         landed.fetch_head(repo.path, 8, "f" * 40)
+    with pytest.raises(gitio.GitError, match="another commit"):
+        landed.fetch_head(repo.path, 7, "f" * 40)
+    assert not gitio.ref_exists(repo.path, "refs/cmem-push/pr/7"), "the ref never stays on a commit GitHub did not name"
     with pytest.raises(gitio.GitError, match="not a full commit id"):
         landed.fetch_head(repo.path, 7, "--upload-pack=evil")
 

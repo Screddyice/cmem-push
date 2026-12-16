@@ -29,6 +29,9 @@ def _repo(slug) -> str:
     return str(slug)
 
 
+checked_slug = _repo  # for the other triage modules
+
+
 def open_prs(slug, branches) -> list[dict]:
     """Open PRs into any of the branches, each once, by number."""
     found = {}
@@ -43,6 +46,7 @@ def shape(repo, pr, head_ref, base_ref) -> dict:
     head = gitio.head_sha(repo, head_ref)
     fork = gitio.merge_base(repo, base_ref, head)
     return {"number": int(pr["number"]), "title": str(pr.get("title") or ""), "head": head, "fork": fork,
+            "base": str(pr.get("baseRefName") or ""),
             "names": gitio.diff_names(repo, fork, head), "hunks": triage_landed.hunks(repo, fork, head)}
 
 

@@ -126,7 +126,7 @@ def last_rows(slug, imported_rows=None) -> dict[int, dict]:
     last = dict(imported_rows or {})
     for row in records.pr_actions(slug):  # oldest first, so the last one seen per PR is the newest
         ours = {"action": row["action"], "sha": row["sha"], "at": row["created_at"], "note": row["note"],
-                "verdict": row["verdict"], "source": "ledger"}
+                "verdict": row["verdict"], "confidence": row["confidence"], "source": "ledger"}
         theirs = (imported_rows or {}).get(row["pr"])
         if theirs is None or not _after(theirs["at"], ours["at"]):
             last[row["pr"]] = ours

@@ -54,6 +54,7 @@ def fetch_head(repo, number, sha, remote="origin") -> str:
         asked = gitio.run(repo, "fetch", "-q", "--no-tags", remote, f"+{source}:{ref}")
         if asked.ok and gitio.run(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").out.strip() == sha:
             return ref
+    gitio.run(repo, "update-ref", "-d", ref)  # never leave the name on a commit GitHub did not name
     raise gitio.GitError(f"PR #{number}: its head {sha[:12]} could not be fetched from {remote}: "
                          f"{asked.err.strip() or 'the PR ref points at another commit'}")
 
