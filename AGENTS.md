@@ -315,6 +315,48 @@ once per SHA (`baselines` table) and a PR fails only on a test that is not in th
 failure is run again on its own before it counts. `commands.failures` is the regex that pulls
 failing test names out of the output; baseline on without it is a config error (exit 2).
 
+### Size limits and splitting
+
+A reviewer that runs out of time has reviewed nothing, so size is a gate, not a guideline. The
+first core PR of this repo was about 130 KB; no reviewer could answer on it and it sat unscored
+for two hours.
+
+Limits. `limits.diff_bytes` (35,000) and `limits.files` (50) apply to every PR this tool opens,
+with `paths.generated` and lockfiles left out of the count. `limits.piece_bytes` (28,000) is the
+most one reviewer is sent at a time.
+
+`pr` splits instead of failing. A change over the limit is turned into a stack of PRs
+(`<branch>-part-1`, `-part-2`, ...) unless `--no-split` is given:
+
+1. Group the changed files into units that must travel together: a source file with its tests
+   (by name, and by `split.pairs` globs), a migration with the code that needs it.
+2. Order the units so nothing comes before what it imports. When the order cannot be worked out
+   from the files, the router's best model proposes one; the proposal is only an order, and step 4
+   decides whether it is right.
+3. Pack units, in order, into parts that fit the limits. A single unit over the limit is its own
+   part and is reported as one that review will take in pieces.
+4. Prove every part: in a clean worktree holding the base plus parts 1 to k, the configured lint
+   and test commands must pass, and part k must contain a test for the production code it adds.
+   A part that fails is merged with the next and tried again. If the parts cannot be made to pass,
+   nothing is opened: exit 1 with what failed.
+5. Open part 1 against the base and each later part against the one before it, as drafts except
+   part 1. Each has its own description and its own README change. When a part lands, the next is
+   retargeted to the base.
+
+`review` takes a large or slow PR in pieces. This is the only choice for a contributor's PR, whose
+branch is not ours to restack. It happens when the diff is over `limits.diff_bytes`, or when a
+reviewer times out on the whole diff (a timeout is not a skip: the model is there, the input is
+too big). The diff is cut into pieces of at most `limits.piece_bytes`, a source file with its
+tests, and each piece is reviewed and scored on its own, one at a time. Every piece is sent with
+the full list of changed files and a line on what each one holds, because a reviewer that sees one
+piece otherwise reports as missing what lives in another. A blocking finding about a file outside
+its piece is asked again once against that file's piece before it counts. The PR's score is its
+lowest piece score, and a blocking finding in any piece blocks the PR. The report says the PR was
+reviewed in pieces and how many.
+
+`bench` reports reviewer timeouts by diff size, and `policy` recommends the limit: the largest
+size at which reviewers still answered at least nine times in ten.
+
 ### `triage`: take stock of the open PRs
 
 `cmem-push triage [--pr N ...] [--author LOGIN] [--limit N] [--apply] [--comment]`. Without
@@ -627,7 +669,8 @@ logins. The ledger never stores an email address or a real name.
 {
   "merge": {"method": "merge", "subject": ""},
   "commands": {"typecheck": "", "baseline": false, "failures": ""},
-  "limits": {"exclude": []},
+  "limits": {"exclude": [], "piece_bytes": 28000},
+  "split": {"pairs": []},
   "gates": {"readme": true, "patterns": []},
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
