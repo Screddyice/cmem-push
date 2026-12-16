@@ -157,3 +157,9 @@ def test_a_tool_that_is_there_but_may_not_be_run_is_not_reported_as_missing(tmp_
     result = proc.run([str(tool)])
     assert result.code == 126 and not result.missing and not result.ok
     assert proc.run([str(tmp_path / "no-such-tool")]).missing
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "GH_TOKEN", "GITHUB_TOKEN"])
+def test_the_sandbox_hides_the_real_agent_folders_and_tokens(name):
+    """These point outside the temp HOME, so a test could write into your own agent config or use your login."""
+    assert name not in os.environ
