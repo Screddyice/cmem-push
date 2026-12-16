@@ -104,7 +104,7 @@ def test_publish_pushes_the_commit_and_opens_the_pr(git_repo, branch, fake_gh):
     fake_gh.rule(r"pr create", URL + "\n")
     done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "Show the right time zone",
                            block(), draft=True)
-    assert done == {"number": 12, "url": URL, "created": True, "draft": True, "retargeted": None}
+    assert done == {"number": 12, "url": URL, "created": True, "draft": True, "retargeted": None, "readied": False}
     assert git_repo.git("ls-remote", "origin", "refs/heads/feat").split()[0] == branch[1]
     call = fake_gh.calls("pr create")[0]
     assert "--base staging --head feat --title Show the right time zone" in call["joined"] and "--draft" in call["argv"]
@@ -124,7 +124,7 @@ def test_publish_updates_the_pr_that_is_already_open_and_keeps_its_words(git_rep
     fake_gh.rule(r"pr list", [pr(7, body="My own intro.", isDraft=True)])
     fake_gh.rule(r"pr edit 7", "")
     done = opening.publish(git_repo.path, git_repo.slug, "feat", branch[1], "staging", "Show the right time zone", block())
-    assert done == {"number": 7, "url": "https://github.com/acme/widget/pull/7", "created": False, "draft": True, "retargeted": None}
+    assert done == {"number": 7, "url": "https://github.com/acme/widget/pull/7", "created": False, "draft": True, "retargeted": None, "readied": False}
     assert fake_gh.calls("pr create") == []
     call = fake_gh.calls("pr edit")[0]
     assert call["stdin"] == f"My own intro.\n\n{block()}" and "--title" not in call["argv"], "a title someone edited is kept"

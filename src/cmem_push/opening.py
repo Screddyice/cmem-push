@@ -27,6 +27,18 @@ def title(found: list[dict], given: str = "") -> str:
     return given.strip() or found[0]["subject"]
 
 
+def no_secret(found: list[dict], given: str = "") -> None:
+    """Stop (exit 1) when a commit message or the title given holds what looks like a key or token. The
+    diff gate reads files only, and a push publishes the messages with them. The text is never repeated."""
+    if secrets.has_secret(given):
+        raise CmemError("--title holds what looks like a key or token. Nothing was run, pushed or opened.", exit_code=1)
+    for commit in found:
+        if secrets.has_secret(f"{commit['subject']}\n{commit['body']}"):
+            shown = "a commit" if secrets.has_secret(commit["subject"]) else f"the commit \"{commit['subject']}\""
+            raise CmemError(f"the commit message of {shown} holds what looks like a key or token. Reword it and rotate "
+                            "the key. Nothing was run, pushed or opened.", exit_code=1)
+
+
 def what(found: list[dict], given: str = "") -> str:
     return given.strip() or "\n".join(f"- {commit['subject']}" for commit in found[:_SHOWN])
 
@@ -63,7 +75,7 @@ def _tested(ran, proof, baseline) -> list[str]:
             lines.append(f"- {one.name}: {one.why}")
             continue
         ended = {"ok": "passed", "failed": "failed", "blocked": "could not run"}[one.outcome]
-        lines.append(f"- {one.name}: `{one.command}` {ended} in {one.seconds:.1f}s" + (f" ({one.why})" if one.why else ""))
+        lines.append(f"- {one.name}: `{_safe(one.command)}` {ended} in {one.seconds:.1f}s" + (f" ({one.why})" if one.why else ""))
         lines += _output(one)
     if proof and proof.status == "waived":
         lines.append(f"- No test proves this change: {_safe(proof.why)}")
@@ -121,16 +133,17 @@ def find(slug: str, branch: str, base: str | None = None) -> dict | None:
     return found[0] if found else None
 
 
-def moved(done: dict, base: str) -> str:
-    """What to add to the line about an open pull request `publish` changed the base of."""
-    return f", moved from {done['retargeted']} to {base}" if done["retargeted"] else ""
+def changed(done: dict, base: str) -> str:
+    """What to add to the line about an open pull request when `publish` changed more than its words."""
+    return ((f", moved from {done['retargeted']} to {base}" if done["retargeted"] else "")
+            + (", marked ready for review" if done["readied"] else ""))
 
 
 def publish(repo, slug: str, branch: str, sha: str, base: str, title: str, block: str, draft: bool = False,
             retitle: bool = False, ready: bool = False) -> dict:
     """Push sha to origin's branch, then open the pull request or update the one that is open.
 
-    Returns {"number", "url", "created", "draft", "retargeted"}. An open pull request keeps its title
+    Returns {"number", "url", "created", "draft", "retargeted", "readied"}. An open pull request keeps its title
     unless retitle is true, and keeps being a draft or not: only a new one takes draft, and ready takes
     an open one out of draft. One that goes into another branch is moved to base, because its description
     and its checks are about the change against base; "retargeted" is the branch it went into before.
@@ -147,16 +160,16 @@ def publish(repo, slug: str, branch: str, sha: str, base: str, title: str, block
     if found:
         with gh._shape("the open pull request"):
             done = {"number": found["number"], "url": found["url"], "created": False, "draft": bool(found.get("isDraft")),
-                    "retargeted": found["baseRefName"] if found["baseRefName"] != base else None}
+                    "retargeted": found["baseRefName"] if found["baseRefName"] != base else None, "readied": False}
             if done["retargeted"]:
                 gh.run(["pr", "edit", gh._pr(done["number"]), "--repo", gh._repo(slug), "--base",
                         gh._branch(base, "the base branch")])
             gh.pr_edit(slug, found["number"], title=title if retitle else None, body=merge(found.get("body"), block))
             if ready and done["draft"]:
                 gh.run(["pr", "ready", gh._pr(done["number"]), "--repo", gh._repo(slug)])
-                done["draft"] = False
+                done.update(draft=False, readied=True)
         return done
     url = gh.pr_create(slug, base, branch, title, block, draft)
     number = re.search(r"/pull/(\d+)", url)
     return {"number": int(number[1]) if number else None, "url": url, "created": True, "draft": draft,
-            "retargeted": None}
+            "retargeted": None, "readied": False}

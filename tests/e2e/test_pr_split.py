@@ -1,5 +1,6 @@
 """End to end: `cmem-push pr` on a change over the size limit, which becomes a stack of pull requests."""
 import json
+import subprocess
 
 import pytest
 from fakes.model_fakes import fake_router  # noqa: F401
@@ -143,6 +144,56 @@ def test_running_again_updates_the_parts_and_tells_the_pull_request_that_was_spl
     git_repo.git("fetch", "-q", "origin", "refs/heads/feat-part-2")
     git_repo.git("merge-base", "--is-ancestor", first, "FETCH_HEAD")  # the old tip is still in the branch: no forced push
     assert "feat-part-7" in err and any("feat-part-7" in warning for warning in out["gates"]["warnings"])
+
+
+def test_when_a_part_lands_the_next_run_goes_on_with_the_parts_that_are_left(run_cli, git_repo, fake_gh, change):
+    change()
+    first = pr(run_cli, git_repo)[1]["split"]["parts"]
+    git_repo.git("push", "-q", "origin", "main:refs/heads/feat-part-two")  # someone's own branch, not a part
+    git_repo.git("checkout", "-q", "-B", "staging", "origin/staging")
+    git_repo.git("merge", "-q", "--squash", first[0]["commit"])
+    git_repo.git("commit", "-q", "-m", "Add alpha and beta (#21)")
+    squash = git_repo.git("rev-parse", "HEAD")
+    git_repo.git("push", "-q", "origin", "staging")
+    git_repo.git("checkout", "-q", "feat")
+    fake_gh.rule(r"^pr list .*--state merged --head feat-part-1 ", [
+        {"number": 21, "url": URLS[0], "state": "MERGED", "baseRefName": "staging", "headRefName": "feat-part-1",
+         "isCrossRepository": False, "mergeCommit": {"oid": squash}}], first=True)
+    fake_gh.rule(r"^pr list .*--state open --head feat-part-2 ", [
+        {"number": 22, "url": URLS[1], "headRefName": "feat-part-2", "baseRefName": "feat-part-1", "body": "", "isDraft": True}],
+        first=True)
+    fake_gh.rule(r"^pr ready 22", "")
+
+    code, out, _ = pr(run_cli, git_repo)
+    assert code == 3 and "git merge origin/staging" in out["error"] and "#21" in out["error"]
+    assert tip(git_repo, "feat-part-2") == first[1]["commit"] and fake_gh.calls("^pr edit") == []
+
+    with pytest.raises(subprocess.CalledProcessError):  # the part that landed holds some of feat's README words
+        git_repo.git("merge", "-q", "-m", "Merge staging", "origin/staging")
+    assert git_repo.git("diff", "--name-only", "--diff-filter=U") == "README.md"
+    git_repo.git("checkout", "--ours", "README.md")
+    git_repo.git("commit", "-q", "-a", "-m", "Merge staging")
+    code, out, err = pr(run_cli, git_repo)
+    assert code == 0, err
+    part, = out["split"]["parts"]
+    assert (part["number"], part["branch"], part["base"]) == (2, "feat-part-2", "staging")
+    assert part["files"] == ["README.md", "src/beta.sh", "tests/test_beta.sh"] and out["split"]["landed"][0]["pull_request"] == 21
+    assert part["pull_request"] == {"number": 22, "url": URLS[1], "created": False, "draft": False,
+                                    "retargeted": "feat-part-1", "readied": True}
+    assert tip(git_repo, "feat-part-2") == part["commit"] and len(fake_gh.calls("^pr create")) == 2, "nothing was opened twice"
+    assert git_repo.git("diff", "--name-only", "origin/staging", part["commit"]).split() == part["files"]
+    git_repo.git("merge-base", "--is-ancestor", first[1]["commit"], part["commit"])
+    told = [call for call in fake_gh.calls("^pr edit 22") if "--body-file" in call["argv"]][0]["stdin"]
+    assert "Part 2 of 2" in told and "In staging already: #21" in told
+    assert "moved from feat-part-1 to staging, marked ready for review" in err and "still has" not in err
+
+
+def test_a_change_that_fits_again_is_one_pull_request_and_names_the_old_parts(run_cli, git_repo, fake_gh, change):
+    change({name: text for name, text in STACK.items() if "beta" not in name})
+    git_repo.git("push", "-q", "origin", "main:refs/heads/feat-part-1")
+    code, out, err = pr(run_cli, git_repo)
+    assert code == 0 and out["split"] is None and out["pull_request"]["created"] is True, err
+    assert any("feat-part-1" in warning for warning in out["gates"]["warnings"])
 
 
 def test_a_part_that_fails_a_gate_of_its_own_is_named(run_cli, git_repo, fake_gh, change):

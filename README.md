@@ -131,7 +131,8 @@ How each part works:
   the reason is its message body, unless you give them. The description has four parts: what
   changes, why, how it was tested (each command, how long it took and the end of its real output,
   plus the red-first proof) and the checks. Output that looks like it holds a key or token is left
-  out.
+  out. A commit message or a `--title` that holds one stops the run before any test (exit code 1),
+  because a push would publish it.
 
   The description sits between two markers, `<!-- cmem-push:pr -->` and `<!-- /cmem-push:pr -->`.
   When the pull request is already open, only that block is replaced: what you wrote around it
@@ -301,8 +302,8 @@ _Not built yet._
 
 ## Path rules
 
-`cmem_push/paths.py` decides which changed files a rule is about. The commands that use it (`pr`,
-`review`, `stage`, `triage`) are not built yet; today it is a library with tests.
+`cmem_push/paths.py` decides which changed files a rule is about. `pr` uses it through the diff
+gates; the other commands that will (`review`, `stage` and `triage`) are not built yet.
 
 - Globs start at the repo root. `*` and `?` stay inside one folder name, `**` is any number of
   folders, and `dist/` or `dist/**` is everything under `dist`. `README.md` means the one at the
@@ -389,7 +390,13 @@ last part ends with exactly your README. Nothing is written for you: when there 
 round, the parts left without one are named in a warning, and so is any part that fails another diff
 gate on its own, because `pr --check` will fail on it.
 
-What it does not do yet: nothing retargets the next part when a part lands.
+When a part lands, bring your branch up to date (`git merge origin/<base>`) and run `pr` again. It
+asks GitHub which parts were merged into the base (`cmem_push/landed.py`) and goes on with the rest
+under the numbers they had: the next part is moved to the base and taken out of draft, unless you
+give `--draft`. Until your branch holds what landed, `pr` stops before any test (exit code 3) and
+says so. `README.md` may conflict in that merge, because the part that landed holds some of your
+README change; your side already has those words. `stage` moves the next part to the base too when
+it lands a part, but leaves it a draft.
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 
