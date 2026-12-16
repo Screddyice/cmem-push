@@ -83,6 +83,13 @@ def must_decide(text, questions, context=None, timeout=30) -> dict:
     return {"answers": answers, "cost": cost, "clipped": clipped}
 
 
+def would_cut(text, questions, context=None) -> bool:
+    """Whether JEV would read less than the whole text or context: its limits are in characters
+    and, for the request as sent, in bytes. Sends nothing. A caller whose answer depends on all of
+    the text asks this first, because a cut can remove the one line that matters."""
+    return _arguments(text, questions, context)[1]
+
+
 def _arguments(text, questions, context) -> tuple[dict, bool]:
     """The jev_decide arguments, cut to JEV's limits, and whether anything was cut."""
     if not isinstance(questions, dict) or not 1 <= len(questions) <= MAX_QUESTIONS:

@@ -436,6 +436,41 @@ for peer in jury.reviewers("claude", run):    # "claude" wrote the change
 - `run.count_jev(cost)` counts one JEV call on the run. A call whose cost JEV did not report adds a
   note to `run.notes` and nothing to `run.jev_cost`, so an unknown cost is never shown as free.
 
+## Review and merge score
+
+`src/cmem_push/reviewing.py` holds what `review`, `triage`, `resolve` and `eval` share: get one
+review, then score it.
+
+```python
+from cmem_push import jury, reviewing
+
+run = reviewing.Run()
+order = jury.reviewers(author, run)
+review = reviewing.ask_review(run, order, reviewing.INSTRUCTIONS, content, author)
+score = reviewing.merge_score(run, reviewing.evidence(pr_text, checks, stat, review, earlier))
+```
+
+- `ask_review` asks the reviewers in order and returns the first `Review` (`reviewer`, `model`,
+  `verdict`, `summary`, `findings`, `seconds`, `tried`). A skipped reviewer goes into `run.skipped`
+  and is not asked again in that run. A timeout goes into `run.timed_out`, and that reviewer can be
+  asked again with a smaller piece. No answer from anyone raises `ReviewBlocked` (exit 3), which
+  carries `tried` and `timed_out`. Its message names every reviewer skipped in the run with the
+  reason, also when all of them were skipped before anyone was asked.
+- `parse_findings` reads each finding's severity from its `[blocking]` or `[minor]` label. A finding
+  with no label is filed as minor and `flagged`.
+- `evidence` builds the text the scorer reads. Findings are split by severity and kept whole. The
+  reviewer's verdict word is left out, because any finding forces it to `changes_requested`. A
+  review that is not an approval and lists no finding is said to be one, so it never reads as clean.
+  Measured on 2026-12-15: with the word shown, a review with three minor findings and no blocking
+  one scored 0.14. With it left out the same review scored 0.60, blocking findings scored 0.03 to
+  0.08 and clean approvals 0.82 to 0.84.
+- `merge_score` asks JEV one yes/no question and returns the probability that the change is safe to
+  merge. It adds the cost to `run.jev_cost`. A JEV that cannot be reached, or that answers without
+  a number from 0 to 1, raises (exit 3): no score is blocked, not a failed gate.
+- Evidence longer than JEV reads is refused, not cut, because a cut could hide a finding. The limit
+  that counts is the request as sent, in bytes, so text in a script that takes several bytes a
+  character is refused sooner.
+
 ## Development
 
 ### How big a pull request may be
