@@ -331,11 +331,21 @@ failing test names out of the output; baseline on without it is a config error (
    generated files, linked issues, unresolved review threads and who raised them, other open PRs
    that touch the same files, and which `paths` groups the diff touches.
 3. Already there? The head is fetched to `refs/cmem-push/pr/<n>` and never checked out or run.
-   The PR's changes are already on the base when the head is an ancestor of the base, when
-   `git cherry` shows every commit applied, or when merging the head into the base in memory
-   (`git merge-tree --write-tree`) gives the base's own tree. The last one catches squash merges.
-   The commit or PR that carried the change is looked up and cited. Some commits applied and some
-   not is reported as that, with the list of what is left.
+   The PR's changes are already on the base when one of these holds, tried in this order:
+   the patch-id of the PR's whole diff (merge base to head) equals the patch-id of a commit on the
+   base, which is how a squash merge shows up; a base commit's subject ends in `(#<n>)` for this
+   PR; the head is an ancestor of the base; `git cherry` shows every commit applied; or merging
+   the head into the base in memory (`git merge-tree --write-tree`) gives the base's own tree.
+   On Claude Mem (measured on 40 merged PRs, 2026-12-15) the squash patch-id found 39 of 39 it
+   could be tried on, `git cherry` 13 of 40 and the ancestor test none, so the first check is the
+   one that counts. Base patch-ids are computed once per base SHA and cached. The commit or PR
+   that carried the change is cited. Some commits applied and some not is reported as that, with
+   what is left. Overlap between two open PRs is measured by shared hunks, not shared files:
+   two different fixes to one file are not duplicates.
+
+   Reading GitHub: PR heads come from the API by SHA, never from `FETCH_HEAD`. A `mergeable` of
+   unknown is asked again, a few seconds apart, before it is reported. A maintainer's comment that
+   puts a PR on hold, and an unresolved finding from a review bot, are facts for the verdict.
 4. Verdict. A reviewer chosen as in `review` reads the facts, the diff, the repo rules and the
    overlapping PRs' titles. It returns one verdict from `triage.verdicts`, its evidence, a
    numbered gap list when the verdict asks for more work, and the PR it overlaps if any. JEV then
