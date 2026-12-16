@@ -65,7 +65,8 @@ there, and every key is optional:
 What is left out is detected:
 
 - `base` is `staging` when `origin/staging` exists, otherwise the branch `origin/HEAD` points at
-  (the repo's default branch), otherwise `production`. This reads what the last `git fetch` left in
+  (the repo's default branch), otherwise the production branch (the `production` setting, `main`
+  unless you change it). This reads what the last `git fetch` left in
   the checkout and does not ask GitHub. A checkout that never fetched `staging` (a single-branch
   clone, or the default CI checkout) falls through to the default branch, so set `base` in the file
   where that matters.
