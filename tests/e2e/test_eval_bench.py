@@ -103,7 +103,9 @@ def test_bench_reports_on_review_rounds_heads_reviewers_sizes_findings_and_cost(
     assert review["reviewers"]["grok"]["timed_out"] == 2 and review["reviewers"]["devin"]["answered"] == 2
     assert [(b["up_to"], b["asked"], b["timed_out"]) for b in review["sizes"]] == [(5000, 2, 0), (35000, 5, 3)]
     assert review["findings"] == {"fixed": 1, "dismissed": 0, "open": 2}
-    assert review["cost"] == {"jev_cost": 0.006, "jev_calls": 5, "runs_without_jev_cost": 1, "reviewer_cost": 0.01}
+    assert review["cost"] == {"jev_cost": 0.006, "jev_calls": 5, "runs_without_jev_cost": 1, "reviewer_cost": None,
+                              "reviewer_cost_measured": False}
+    assert "reviewers $" not in err and "0.0100" not in err  # the row's JEV share is not shown again as reviewers
     assert [flag["flag"] for flag in answer["flags"]] == ["duplicate work"]
     assert "review by devin: 2 of 20 asks" in answer["not_enough"]
     for part in ("review (pass mark 0.80)", "1 PR reviewed", "rounds per PR: median 3, most 3",
@@ -111,7 +113,7 @@ def test_bench_reports_on_review_rounds_heads_reviewers_sizes_findings_and_cost(
                  "later rounds: 1 on 1 head, 50.0s; raised a first blocking finding 1 time, changed the decision 0 times",
                  "grok: answered 0, timed out 2 of 2 asks (100%)", "up to 35,000 bytes: 3 of 5 asks timed out",
                  "findings: 1 fixed, 0 dismissed, 2 open", "JEV $0.0060 in 5 calls",
-                 "1 review run recorded no JEV cost", "duplicate work: PR #7 at s2 was reviewed 2 times in round 1"):
+                 "1 review run recorded no JEV cost", "reviewers not measured (their CLIs report no cost)", "duplicate work: PR #7 at s2 was reviewed 2 times in round 1"):
         assert part in err, part
 
 

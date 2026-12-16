@@ -76,8 +76,10 @@ def test_findings_cost_and_reviews_repeated_on_one_head():
     assert benchreview.findings(rows) == {"fixed": 2, "dismissed": 1, "open": 1}
     assert benchreview.duplicates(rows) == [{"pr": 1, "sha": "s1", "round": 1, "times": 2, "seconds": 45.0}]
     runs = [run(1, jev_cost=0.004, jev_calls=3), run(2, run={"jev_cost": 0.001, "jev_calls": 1}), run(3)]
+    # A row's cost is its round's share of the run's JEV spend, already in the run's jev_cost: it is not
+    # added again, and nothing measures what a reviewer CLI costs, so that is reported as not measured.
     assert benchreview.cost(rows, runs) == {"jev_cost": 0.005, "jev_calls": 4, "runs_without_jev_cost": 1,
-                                            "reviewer_cost": 0.02}
+                                            "reviewer_cost": None, "reviewer_cost_measured": False}
 
 
 def test_flags_name_the_reviewer_that_times_out_and_the_repeated_review():

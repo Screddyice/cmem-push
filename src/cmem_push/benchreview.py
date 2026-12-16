@@ -182,13 +182,15 @@ def duplicates(rows) -> list[dict]:
 
 
 def cost(rows, runs) -> dict:
-    """What review cost: JEV as the runs recorded it, and the reviewers as the review rows did."""
+    """What review cost, each dollar once: JEV as the runs recorded it. A review row's cost is its round's
+    share of that same JEV spend, so it is not added again. The reviewer CLIs report no cost, so theirs is
+    not measured (None), never shown as a dollar figure."""
     costs = [_field(run, "jev_cost") for run in runs]
     known = [value for value in costs if isinstance(value, (int, float)) and not isinstance(value, bool)]
     calls = [_field(run, "jev_calls", 0) for run in runs]
     return {"jev_cost": round(sum(known), 6), "jev_calls": sum(value for value in calls if isinstance(value, int)),
             "runs_without_jev_cost": len(costs) - len(known),
-            "reviewer_cost": round(sum(row["cost"] or 0 for row in rows), 6)}
+            "reviewer_cost": None, "reviewer_cost_measured": False}
 
 
 def flags(by_reviewer: dict, repeated: list) -> list[dict]:
