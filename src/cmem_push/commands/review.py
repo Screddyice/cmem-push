@@ -8,9 +8,8 @@ ends 3 when any could not be reviewed, else 1 when one reviewed in this run did 
 pull request whose head already has a verdict is listed and does not change how the run ends.
 """
 import dataclasses
-import os
 
-from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, steps
+from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, staging, steps
 
 
 def register(subparsers):
@@ -47,9 +46,8 @@ def run(args) -> int:
     opts = pullreview.Options(publish=not quiet, force=args.force, comment=args.comment and mode != modes.FULL,
                               mode=mode, why_quiet=quiet, every=args.all)
     models = reviewing.Run()  # one for the whole command: a model skipped for one pull request stays skipped
-    started = os.environ.get("CMEM_PUSH_SCHEDULED") == "1" or os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-    # What bench and policy read of this run. nothing_to_do and what the models cost are set as it ends.
-    args.detail.update(scheduled=started, dry_run=args.no_publish, nothing_to_do=False, pulls=[], diff_sizes={})
+    # What bench and policy read of this run (cli sets scheduled). nothing_to_do and the models' cost are set as it ends.
+    args.detail.update(dry_run=args.no_publish, nothing_to_do=False, pulls=[], diff_sizes={})
     if args.all:
         base = args.config.base
         listed = sorted(gh.pr_list(args.slug, base=base, fields="number,title,isDraft"), key=lambda pr: pr["number"])
@@ -85,7 +83,8 @@ def _each(args, models, opts, quiet, listed, seen=()) -> dict:
             if number in seen:
                 continue
             seen.add(number)
-            if pr.get("isDraft"):
+            # A later part of a stack of ours is a draft until stage lands it, so it is reviewed all the same.
+            if pr.get("isDraft") and not staging.split_draft(gh.pr_view(args.slug, number, staging.OWN_FIELDS)):
                 skipped.append({"pr": number, "why": "it is a draft"})
                 continue
             try:

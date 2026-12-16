@@ -24,7 +24,7 @@ def status(context=staging.REVIEW, state="success", creator="boss", description=
 
 def facts(**over):
     found = {"number": 7, "title": "Change 7", "author": "octo", "draft": False, "labels": [], "base": "staging",
-             "head": "feat/7", "sha": SHA, "fork": False, "mergeable": "MERGEABLE",
+             "head": "feat/7", "sha": SHA, "fork": False, "mergeable": "MERGEABLE", "ours": False,
              "checks": {"green": ["tests"], "failing": [], "running": [], "waiting": []},
              "review": {"state": "success", "creator": "boss", "description": "", "ignored": [], "unchecked": []}}
     return {**found, **over}

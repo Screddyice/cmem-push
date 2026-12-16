@@ -75,8 +75,9 @@ installed last, and a skill that leaves the channel loses its link.
 
 Last, `install` writes a `cmem-push` launcher into `~/.local/bin`, or into the folder
 `CMEM_PUSH_BIN` names. The launcher is a short shell script that runs the channel's code with the
-Python that ran `install`. It follows the channel installed last. If the folder is not on your
-`PATH`, the run says so; it never edits a shell profile.
+Python that ran `install`. It follows the channel installed last, and it tells Python not to write
+its cache files, so running the tool never adds a file to its own checkout. If the folder is not on
+your `PATH`, the run says so; it never edits a shell profile.
 
 `install` never replaces a file or link it did not make. `~/.cmem-push/install.json` lists the
 checkout it cloned, every link it made and the launcher it wrote. It changes a path only when the
@@ -558,12 +559,33 @@ A pull request is ready when all of these hold:
   an admin on the repo, or a login in `review.trusted_reviewers`. A status from anyone else is
   named in the report and does not count.
 
+The CI account. The hourly `to-staging.yml` sets `cmem-push/staging` as the account the workflow
+runs as, and `promote` reads it the next day; `pr-check.yml` sets `cmem-push/size` and the promote
+workflow `cmem-push/preflight`. `stage.ci_account` names that account (`init` writes
+`"github-actions[bot]"`, the account GitHub's own workflow token posts as; if the workflows use a
+`CMEM_PUSH_TOKEN`, name that token's account instead). Its statuses are trusted for
+`cmem-push/staging`, `cmem-push/preflight` and `cmem-push/size` only, never for `cmem-push/review` or
+`cmem-push/integration`, even when the same login is an admin or listed in `review.trusted_reviewers`.
+The account is matched on the creator login GitHub reports for the status, not on anything written in
+it. Empty, the default, trusts nobody extra. What this trades: anyone who can run a workflow in the
+repo can set those three statuses, which is no more than a collaborator can already do by pushing to
+the branch on a repo without branch protection. A review still has to come from an admin or a listed
+reviewer.
+
 Stacks. A pull request whose base is another open pull request's head branch is stacked on it. The
 parent lands first, and the report shows the child as landing after it, once it is retargeted to
 the base branch. A pull request that cannot land holds up only what is stacked on it: the rest of
 the queue goes on. That holds for a parked one too, and its line says why it was parked when this
 machine's ledger knows (the note of its last `blocked` record). Pull requests stacked in a loop
 are reported and never land.
+
+Our own drafts. `pr --split` opens every part after the first as a draft, so nobody reviews or lands
+it by mistake before the part under it is in. `stage` marks such a part ready for review right before
+it lands it, in the same run, bottom of the stack first. That is a draft from a branch of this repo
+named `<branch>-part-<k>` with k of 2 or more, whose description holds the block `pr` writes, and that
+is ready in every other respect. Any other draft stays a draft: one from a fork, one with the `hold`
+label, a part 1, and one a person opened. A part of ours that is held by something else stays a draft
+too, and the report says what holds it. `review --all` reviews such parts though they are drafts.
 
 `cmem-push status` lists what is parked and why. GitHub's `parked` label says which pull requests
 are, since a person takes the label off to put one back in the queue. The reason comes from this
@@ -667,7 +689,7 @@ A fork's branch is not ours to push to and is not restacked. The machine that ru
 git identity (`user.name` and `user.email`) for that commit.
 
 For `bench`, every `stage` and `promote` run records three things in its ledger detail: `scheduled`
-(the repo's schedule started it), `dry_run`, and `nothing_to_do` (the run ended without finding any
+(a schedule started it: `CMEM_PUSH_SCHEDULED=1` or a GitHub schedule), `dry_run`, and `nothing_to_do` (the run ended without finding any
 work). A run held by an incident or by a red base branch had work it could not do, so it does not
 count as having nothing to do.
 
@@ -689,6 +711,7 @@ cmem-push preflight                      # origin's staging against origin's pro
 cmem-push preflight --pr 7               # one pull request's head against production
 cmem-push preflight --from main --to v1.4.0   # any two refs, read-only
 cmem-push preflight --no-publish --out report.md
+cmem-push preflight --review             # the combined review: sets cmem-push/integration
 ```
 
 | Way of running | What is checked | Where the status goes |
@@ -709,6 +732,21 @@ cmem-push preflight --no-publish --out report.md
   while it was being fetched.
 - With `--json` the one object on stdout holds `ok`, `blocking`, `warnings`, `sections`, `from`,
   `to`, `status` and `summary`; the report text goes to stderr.
+
+**The combined review.** When two pull requests on staging changed the same file, `promote` also
+wants a `cmem-push/integration` success, because each was reviewed alone. `preflight --review` gives
+it: in place of the checks, it reads the commits production does not have as one diff and has it
+reviewed adversarially by the same code as `review` (a reviewer outside the author's model family,
+blocking findings put to a test before they block, the same merge score, asked about production).
+The status goes on the staging commit that was read, so a commit that landed in the meantime needs
+its own review. It needs models, so run it on your machine; CI never runs it.
+
+- Pass sets `success`, a blocking finding or a low score sets `failure` (exit 1), and with no reviewer
+  or no score it stops with exit 3 and sets nothing.
+- A diff that matches a secret pattern is sent to no model; the review fails and says where.
+- The report names the pull requests, the files more than one of them changed (see
+  `promote.overlap_ignore`), and each finding. `--no-publish` sets no status; `--pr`, `--from` and
+  `--to` do not go with `--review` (exit 2).
 
 **The check.** `preflight.run_preflight(config, from_ref, to_ref)` is what the command and `promote`
 both call. It takes the candidate (staging) and production, and returns a report with four
@@ -896,7 +934,9 @@ two commits, not about branch names that can move:
   running;
 - two pull requests that changed the same file were reviewed together. Each one was reviewed alone, so
   when two or more in this promotion touch one file, the staging commit also needs a
-  `cmem-push/integration` success from a trusted account. With no overlap the report says it is not
+  `cmem-push/integration` success from a trusted account (set by `cmem-push preflight --review`).
+  Files that match `promote.overlap_ignore` (default `["README.md"]`, which every pull request
+  updates) or `paths.generated` are not counted as shared. With no overlap the report says it is not
   needed. A commit that came from no merged pull request is named as a warning;
 - preflight passes. `promote` loads `cmem_push.preflight` only at this point and calls
   `run_preflight(config, <staging commit>, <production commit>)`. If it cannot be loaded the run is
@@ -928,9 +968,10 @@ run in a clean work tree of the promoted commit, stopping at the first that fail
 `promote.after` prints is shown, so it can be a reminder of a step a person still has to take. A
 command that fails is exit 1 and one that could not run is exit 3, and both say that production
 moved. Nothing is rolled back. The ledger keeps the promotion as unfinished, and the next run on the
-same machine backs the database up and runs the commands again, even with nothing new to promote. A
-CI runner that starts with an empty ledger cannot know this: there, rerun the deploy by hand or land
-a fix and promote that.
+same machine backs the database up and runs the commands again, even with nothing new to promote. The
+workflows keep the ledger between runs in the Actions cache (see [Schedules](#schedules)), so the next
+scheduled run sees it too. A run whose ledger started empty says so and cannot know this: there,
+rerun the deploy by hand or land a fix and promote that.
 
 Issues. Last, `promote` lists the issues the promoted pull requests named, by GitHub's link or by
 words like `Fixes #12` in the description, and says which are still open. GitHub may need a moment
@@ -1064,6 +1105,9 @@ stays in a worktree and the report says what would be pushed; nothing is pushed 
   with something to finish. It leaves a PR alone when its last record on the same head is
   `blocked`, `held` or `incident`, so a PR that could not be finished is not tried again every
   hour; a new commit by the author puts it back. `--pr N` works on that PR whatever its record.
+- `--all --own` takes only PRs on a branch this tool may finish on its own: a branch of this repo
+  that is not a person's draft (a later part of a `pr --split` stack counts, though it is a draft).
+  A fork's PR and a person's draft are listed as skipped. The hourly run chooses with the same rule.
 - A PR that touches a `paths.protected` path without an owner's sign-off is not worked on.
 - Exit 0 when every PR ended finished or with nothing to do. Exit 1 when a PR could not be
   finished within `resolve.max_attempts`: the report gives the diagnosis and the failed checks.
@@ -1385,8 +1429,9 @@ flow
 - The opening time comes from GitHub (`gh pr list`). When GitHub does not answer, or the repo has no
   GitHub origin, `bench` uses the ledger's first record of the PR and prints why. GitHub is not asked
   at all when no PR landed in the window.
-- A run says how it was started in its ledger detail: `scheduled` is true for a run a schedule started,
-  and `nothing_to_do` is true when it found no work. Runs without `scheduled` are counted as "no
+- A run says how it was started in its ledger detail: `scheduled` is true for a run a schedule started
+  (`CMEM_PUSH_SCHEDULED=1`, which the hourly run sets, or a GitHub schedule); every command records it.
+  `nothing_to_do` is true when it found no work. Older runs without `scheduled` are counted as "no
   trigger recorded" and are left out of the share.
 
 The escapes section lists merged PRs that look like they let a defect through:
@@ -1566,8 +1611,8 @@ are the defaults:
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
-  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": ""},
-  "stage": {"retarget": true},
+  "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"]},
+  "stage": {"retarget": true, "ci_account": ""},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7},
@@ -1592,6 +1637,7 @@ A value that cannot work stops the command with exit code 2 and names the key:
   and `HOLD`. `triage.protected_verdict` must be one of the names.
 - `database.version` needs both `file` and `pattern`, and the pattern has one group around the number.
 - `promote.tag` must produce a tag name git accepts; `""` means no tag.
+- `promote.overlap_ignore` is a list of globs, each naming a file; `[]` makes every shared file count.
 - The `policy` shares are between 0 and 1, its weights are 0 or more, and counts are 1 or more.
 
 Only `lint`, `test` and `e2e` are detected from the repo. `typecheck` is used only when set.
@@ -1648,10 +1694,22 @@ model.
 `templates/workflows/` holds the same two files for another repo, and `pr-check.yml`, which runs
 `cmem-push pr --check` on every pull request. `cmem-push init` copies all three.
 
+The ledger survives between runs. Each run restores the newest saved ledger from the Actions cache
+before it starts and saves its own at the end, also when the run failed, so `promote` sees an
+unfinished deploy or an incident an earlier `stage` or `promote` run recorded. Both workflows share
+the `cmem-push-ledger-` cache key prefix. A ledger that cannot be restored (the first run, a cache
+GitHub evicted after 7 days unused, or a cache that fails to load) does not stop the run: the run
+warns that the ledger started empty, in its log and its summary, so nobody reads its result as "no
+earlier failures". Two runs that overlap each save their own copy and the newer one wins.
+
 GitHub starts no workflow for a push made with a workflow's own token. So when `to-staging.yml`
 merges a pull request, `ci.yml` does not run on the new staging commit. To get that run, add a
 repo secret named `CMEM_PUSH_TOKEN` holding a token that may write contents, pull requests and
 commit statuses. The workflows use it when it is set and the workflow token when it is not.
+All three templates also fetch cmem-push itself with it, so the tool's repo can be private;
+`pr-check.yml` still sets `cmem-push/size` with the workflow's own token. GitHub gives a pull request
+from a fork no secrets, so with a private tool repo the check on a fork's pull request cannot fetch
+the tool and fails.
 
 ### The hourly review
 
@@ -1659,8 +1717,8 @@ CI never calls a model, so reviews run on a person's machine, on a schedule that
 [`cmem-push install --schedule`](#review-every-hour) turns on. `python -P -m cmem_push.hourly --repo
 PATH --slug owner/name` is one unattended run for one repo:
 
-1. `cmem-push resolve --pr N --push` for each open PR into the base branch that comes from a branch
-   of this repo, is not a draft, and cannot land as it is: it conflicts with the base, has open
+1. `cmem-push resolve --pr N --push` for each open PR into the base branch that `resolve --all --own`
+   would take (a branch of this repo that is not a person's draft) and that cannot land as it is: it conflicts with the base, has open
    blocking findings or a triage gap list, or carries generated files. A contributor's branch is left
    to you. After an hour no further PR is started on.
 2. `cmem-push review --all`, which reviews every open PR that has no status on its head.
@@ -1775,8 +1833,9 @@ asks GitHub which parts were merged into the base (`cmem_push/landed.py`) and go
 under the numbers they had: the next part is moved to the base and taken out of draft, unless you
 give `--draft`. Until your branch holds what landed, `pr` stops before any test (exit code 3) and
 says so. `README.md` may conflict in that merge, because the part that landed holds some of your
-README change; your side already has those words. `stage` moves the next part to the base too when
-it lands a part, but leaves it a draft.
+README change; your side already has those words. You do not have to: `stage` moves the next part to
+the base when it lands a part, and marks it ready and lands it in the same run once its checks and its
+review are green (see "Our own drafts" under `stage`).
 
 `splitting.plan(cfg, repo, change)` returns the parts, in the order they would be opened:
 
@@ -2070,6 +2129,8 @@ result.ok, result.model, result.output, result.attempts, result.reason
   PATH, then `~/.local/bin/route-model`. No router raises `RouterError` (exit 3).
 - It is called once as `route-model run --host H --cwd DIR [--read-only] [--escalate]`, with the
   task on stdin. The router picks the model and moves to the next one when a provider is out.
+- It runs with `LLMJURY_CROSS_REVIEW=off`, so a `resolve` you start by hand does not set off the LLM
+  Jury's own Stop hook on every answer a model gives.
 - `ok` is true when a model served the task, and `model` names it. When every model failed, `ok`
   is false and `reason` lists each one with why. The caller treats that as blocked.
 - `output` is the start of the model's reply. The router keeps only the first 400 characters, so

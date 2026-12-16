@@ -92,6 +92,7 @@ def test_the_environment_is_written_out_because_the_timer_has_none(git_repo, san
     assert env["PATH"] == os.environ["PATH"] and env["CMEM_PUSH_GH"] == os.environ["CMEM_PUSH_GH"]
     assert env["CMEM_PUSH_HOME"] == str(sandbox / ".cmem-push") and env["CMEM_PUSH_CHANNEL"] == "dev"
     assert env["CLAUDE_CONFIG_DIR"] == str(sandbox / "agent") and "CODEX_HOME" not in env
+    assert env["PYTHONDONTWRITEBYTECODE"] == "1", "an hourly run must not write python cache into the checkout"
     text = files(sandbox)[0].read_text() + str(state)
     assert "not-for-a-file" not in text and "nor-this" not in text
     assert "GH_TOKEN" in " ".join(state.notes), "a sign-in the timer will not have is said"

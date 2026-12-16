@@ -132,3 +132,20 @@ def test_usage_errors_are_exit_2(run_cli, world):
     assert resolve(run_cli, world, "--pr", "7", "--all")[0] == 2
     code, _, err = resolve(run_cli, world, "--pr", "7")
     assert code == 2 and "not open" in err
+
+
+def test_all_own_works_only_on_our_own_branches(run_cli, world):
+    over = {1: {}, 2: {"isCrossRepository": True}, 3: {"isDraft": True}}
+    heads = {n: world.pr(n, [(f"f{n}.txt", "x\n")], **over[n])["headRefOid"] for n in over}
+    world.publish()
+    for n, head in heads.items():
+        records.add_pr_action(SLUG, n, head, "triaged", verdict="REWORK", confidence=0.9,
+                              note=f"no test.\nGaps:\n1. add a test for f{n}")
+    world.router.steps({"reply": "FILES: t.txt\nCAUSE: c"}, {"write": {"t.txt": "t\n"}})
+    code, data, err = resolve(run_cli, world, "--all", "--own")
+    found = rows(data)
+    assert code == 0, err
+    assert [found[n]["state"] for n in (1, 2, 3)] == ["finished", "skipped", "skipped"]
+    assert "not one of ours" in found[2]["reason"] and "not one of ours" in found[3]["reason"]
+    assert len(world.router.calls()) == 2, "only #1 went to a model"
+    assert resolve(run_cli, world, "--pr", "1", "--own")[0] == 2, "--own goes with --all"

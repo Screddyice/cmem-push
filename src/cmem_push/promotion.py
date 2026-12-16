@@ -2,7 +2,7 @@
 the staging commit may not go."""
 import re
 
-from . import gh, gitio, ledger, records, staging
+from . import gh, gitio, ledger, paths, records, staging
 
 
 def pin(repo, cfg) -> tuple[str, str]:
@@ -33,12 +33,22 @@ def cargo(repo, slug, since: str, upto: str) -> tuple[dict, list[str]]:
     return changed, loose
 
 
-def overlap(changed: dict) -> dict[str, list[int]]:
-    """The paths more than one of these pull requests changed, each with their numbers."""
+def ignored(cfg) -> list[str]:
+    """The globs a shared file is not looked for in: promote.overlap_ignore (README.md, which every PR
+    updates) and paths.generated (rebuilt, not written by hand)."""
+    generated = [entry if isinstance(entry, str) else entry["glob"] for entry in cfg.paths.generated]
+    return [*cfg.promote.overlap_ignore, *generated]
+
+
+def overlap(changed: dict, ignore=()) -> dict[str, list[int]]:
+    """The paths more than one of these pull requests changed, each with their numbers, leaving out the
+    paths that match a glob in ignore (a glob, or an entry with a "glob")."""
+    globs = [entry if isinstance(entry, str) else entry["glob"] for entry in ignore]
     by_path = {}
-    for number, paths in changed.items():
-        for path in paths:
-            by_path.setdefault(path, []).append(number)
+    for number, names in changed.items():
+        for path in names:
+            if not (globs and paths.matches(path, globs, "promote.overlap_ignore")):
+                by_path.setdefault(path, []).append(number)
     return {path: sorted(numbers) for path, numbers in sorted(by_path.items()) if len(numbers) > 1}
 
 

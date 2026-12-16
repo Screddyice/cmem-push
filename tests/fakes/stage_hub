@@ -159,6 +159,9 @@ def answer(state, argv, stdin):
     if argv[1] == "comment":
         state.setdefault("comments", {}).setdefault(argv[2], []).append(stdin)
         return ""
+    if argv[1] == "ready":
+        pr["draft"] = False
+        return ""
     if argv[1] == "edit" and "--base" in argv:
         pr["base"] = argv[argv.index("--base") + 1]
         return ""

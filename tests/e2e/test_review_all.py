@@ -1,7 +1,7 @@
 """End to end: `cmem-push review --all` reviews every open pull request into the base branch."""
 import json
 
-from cmem_push import ledger
+from cmem_push import ledger, opening
 from fakes.model_fakes import APPROVE, fake_jev, fake_jury  # noqa: F401
 from fakes.review_fakes import CHECKS, scene  # noqa: F401
 
@@ -81,3 +81,18 @@ def test_all_takes_no_pr_and_no_dismiss(run_cli, scene):
     for more in (("7",), ("--dismiss", "1", "why")):
         code, out, err = run_cli("review", "--all", *more, "--repo", scene.repo.path, "--json")
         assert code == 2 and "--all" in json.loads(out)["error"], err
+
+
+def test_all_reviews_a_later_part_of_our_own_split_though_it_is_a_draft(run_cli, scene, fake_jury, fake_jev):
+    seven = scene.head()
+    body = f"{opening.START}\nPart 2 of 2\n{opening.END}\n"
+    part, sha = another(scene, 8, isDraft=True, headRefName="feat/big-part-2", body=body)
+    mine, _ = another(scene, 9, "mine.py", isDraft=True, headRefName="feat/mine", body=body)
+    scene.gh.rule(r"^pr list ", [{"number": 7, "isDraft": False, "title": "Fix retries"}, part, mine])
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers={"safe_to_merge": {"noul": 0.9}})
+    code, data, err = review_all(run_cli, scene)
+    assert code == 0, err
+    assert [(pull["pr"], pull["outcome"]) for pull in data["pulls"]] == [(7, "pass"), (8, "pass")]
+    assert data["skipped"] == [{"pr": 9, "why": "it is a draft"}], "a draft a person opened waits for them"
+    assert sorted(s["sha"] for s in scene.statuses()) == sorted([seven, sha])
