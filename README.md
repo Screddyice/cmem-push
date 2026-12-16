@@ -2513,6 +2513,10 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
   The rules are data, so `tests/fakes/gh` itself never needs editing.
 - `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
 
+The schedule tests use `timers` from `tests/fakes/timer_fakes.py`, stand-ins for `launchctl` and
+`systemctl`. Like the real ones, they refuse a command they do not have and find only your own jobs
+(`gui/<uid>`, `--user`), so a test cannot pass when the tool asked for the wrong thing.
+
 To add a command, add one file to `src/cmem_push/commands/` with a `register(subparsers)` function.
 The CLI finds it, gives it `--repo` and `--json`, and records its run in the ledger.
 Any other new module needs its own entry in the layout in `AGENTS.md`. A test checks that, and a mention

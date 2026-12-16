@@ -1,16 +1,19 @@
 """The helpers other tests lean on keep their own promises."""
 import json
+import os
+import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from cmem_push import gh
+from cmem_push import gh, proc, schedule
 from fakes.install_fakes import land, only_sandbox_agents, tool_repo  # noqa: F401
 from fakes.pr_fakes import pr_world  # noqa: F401
 from fakes.review_fakes import scene  # noqa: F401
 from fakes.stage_fakes import hub  # noqa: F401
+from fakes.timer_fakes import timers  # noqa: F401
 
 SLUG, NOWHERE = "acme/widget", "deadbeef" * 5
 UNKNOWN = f"No commit found for SHA: {NOWHERE} .HTTP 422."  # GitHub's own words for a commit it does not have
@@ -120,3 +123,32 @@ def test_the_scene_answers_for_its_own_pull_request_and_commits_only(scene):  # 
     for ask in (lambda: gh.pr_view(SLUG, 8), lambda: gh.pr_view("acme/other", 7), lambda: gh.pr_comment(SLUG, 8, "hello")):
         with pytest.raises(gh.GhError, match="no rule matches"):
             ask()
+
+
+def test_launchctl_refuses_another_tools_command_and_another_domain(timers, tmp_path):  # noqa: F811
+    plist, here = tmp_path / "x.plist", schedule._domain()
+    plist.write_bytes(plistlib.dumps({"Label": "x"}))
+    for wrong in (("bootsrap", here, plist), ("daemon-reload",), ("is-active", "x"), ("bootstrap", "system", plist),
+                  ("bootstrap", "gui/99999", plist)):
+        assert not schedule._tool(*wrong).ok, wrong
+    assert timers.loaded() == [] and schedule._tool("bootstrap", here, plist).ok and timers.loaded() == ["x"]
+    # What the real one says: not in this domain, no such domain, no domain named.
+    assert [schedule._tool("print", f"{where}x").code for where in (f"{here}/", "system/", "gui/99999/", "")] == [
+        0, 113, 112, 64]
+    assert not schedule._tool("bootout", "system/x").ok and timers.loaded() == ["x"]
+
+
+def test_systemctl_refuses_what_is_not_a_unit_of_this_user(timers, sandbox):  # noqa: F811
+    timers.on("linux")
+    unit = sandbox / ".config" / "systemd" / "user" / "x.timer"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Timer]\n")
+    for wrong in (("enabel", "--now", "x.timer"), ("print", "x.timer"), ("stop", "y.service"), ("enable", "--now", "y.timer")):
+        assert not schedule._tool(*wrong).ok, wrong
+    assert schedule._tool("enable", "x.timer").ok and timers.loaded() == [], "without --now it starts at the next login"
+    assert schedule._tool("enable", "--now", "x.timer").ok and schedule._tool("is-active", "x.timer").ok
+    assert schedule._tool("disable", "x.timer").ok and timers.loaded() == ["x.timer"], "without --now it goes on"
+    system = [os.environ["CMEM_PUSH_SYSTEMCTL"]]  # without --user: the machine's own units, not this user's
+    assert proc.run([*system, "is-active", "x.timer"]).code in schedule.NOT_ACTIVE
+    assert not proc.run([*system, "daemon-reload"]).ok and not proc.run([*system, "disable", "--now", "x.timer"]).ok
+    assert schedule._tool("disable", "--now", "x.timer").ok and timers.loaded() == []
