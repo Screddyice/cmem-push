@@ -129,7 +129,11 @@ def load(repo) -> Config:
     _check(cfg, root, lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
     cfg.own_verdicts = bool(cfg["triage"]["verdicts"])
     _check_triage(cfg["triage"], lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
-    cfg["base"] = cfg["base"] or _detect_base(root, cfg["production"])
+    if not cfg["base"]:
+        cfg["base"] = _detect_base(root, cfg["production"])
+        if not _is_branch(root, cfg["base"]):  # the remote chose this name; it becomes a git argument too
+            raise ConfigError(f'{root}: the default branch "{cfg["base"]}" is not a usable branch name; '
+                              f'set "base" in {FILE}')
     unset = [name for name in DETECTED if name not in data.get("commands", {})]
     cfg["commands"].update(_detect_commands(root, unset))
     return cfg
@@ -328,7 +332,7 @@ def jury_python() -> Path | None:
     if os.environ.get("CMEM_PUSH_JURY_PYTHON"):
         return _path("CMEM_PUSH_JURY_PYTHON", "")
     try:
-        llmjury = json.loads(_path("", "~/.config/llmjury/local-council.json").read_text())["llmjury"]
+        llmjury = json.loads(Path("~/.config/llmjury/local-council.json").expanduser().read_text())["llmjury"]
         beside = Path(llmjury).expanduser()
         return beside.parent / "python" if beside.is_absolute() else None  # a bare name has no folder to look in
     except (OSError, ValueError, KeyError, TypeError):

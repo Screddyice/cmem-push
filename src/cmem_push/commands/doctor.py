@@ -20,7 +20,7 @@ def _command(name: str, cmd: list[str]) -> dict:
 
 
 def _file(name: str, path, executable: bool = True) -> dict:
-    ok = bool(path) and Path(path).is_file() and (not executable or os.access(path, os.X_OK))
+    ok = bool(path) and Path(path).is_file() and os.access(path, os.X_OK if executable else os.R_OK)
     return {"name": name, "required": False, "ok": ok, "detail": str(path or "not found")}
 
 
