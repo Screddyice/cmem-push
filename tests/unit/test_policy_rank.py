@@ -66,6 +66,27 @@ def test_too_few_cases_is_not_enough_data_with_the_count_it_has_and_needs():
     assert list(policy.measure(SETTINGS, answers("devin") + answers("codex"), live("grok"))) == ["codex", "devin", "grok"]
 
 
+def test_a_rate_with_no_case_under_it_is_not_measured_so_the_reviewer_is_not_ranked():
+    no_defect = policy.measure(SETTINGS, answers("devin", defects=0, caught=0, clean=16, alarms=0), [])["devin"]
+    assert (no_defect["cases"], no_defect["defects"], no_defect["status"]) == (16, 0, "not enough data")
+    assert no_defect["catch_rate"] is None and no_defect["utility"] is None
+    assert no_defect["false_alarm_rate"] == pytest.approx(1 / 18) and no_defect["why"] == "no defect case"
+    no_clean = policy.measure(SETTINGS, answers("devin", defects=16, caught=16, clean=0), [])["devin"]
+    assert no_clean["false_alarm_rate"] is None and no_clean["utility"] is None
+    assert (no_clean["status"], no_clean["why"]) == ("not enough data", "no clean case answered")
+    too_few = policy.measure(SETTINGS, answers("devin", defects=10, caught=10, clean=5), [])["devin"]
+    assert too_few["why"] == "15 of 16 cases"
+
+
+def test_the_report_says_which_kind_of_case_is_missing_not_a_count_that_looks_like_enough():
+    from cmem_push.commands import policy as report
+    no_defect = policy.measure(SETTINGS, answers("devin", defects=0, caught=0, clean=16, alarms=0), [])["devin"]
+    line = report._reviewer("devin", no_defect)
+    assert "not enough data: no defect case" in line and "16 of 16" not in line
+    too_few = policy.measure(SETTINGS, answers("devin", defects=10, caught=10, clean=5), [])["devin"]
+    assert "not enough data: 15 of 16 cases" in report._reviewer("devin", too_few)
+
+
 @pytest.fixture
 def seeded(sandbox):
     """An eval run in the ledger: devin is good, codex is slower and noisier, cursor fails too often."""

@@ -870,7 +870,9 @@ never merges and never closes anything.
    utility = catch rate, minus `policy.false_alarm_weight` (1.0) times the false-alarm rate, minus
    `policy.seconds_weight` (0.1) times median seconds over 200. Rates are smoothed as
    (hits + 1) / (cases + 2). A reviewer needs `policy.min_cases` (16) scored cases to be ranked,
-   and one whose error rate is over `policy.max_error_rate` (0.30) is not ranked at all.
+   at least one a defect case and one an answered clean case: a rate with no case under it is not
+   measured (null), never the prior 0.5. One whose error rate is over `policy.max_error_rate` (0.30)
+   is not ranked at all.
 2. Threshold. An unsafe pass is a `blocking` defect case that would have merged: a score at or
    over the cut and no blocking finding. For each cut from 0.05 to 0.95 (the measured separation sits
    below 0.50) it prints the unsafe-pass

@@ -4,8 +4,9 @@ Every function takes review rows as records.reviews returns them (each with its 
 where it needs them, the ledger runs of the review command. Nothing here reads or writes.
 
 A head is one commit of a PR. It passed when a reviewer answered, no round on it raised a blocking
-finding, and its last answered round scored at or over the threshold: with review.calibration given,
-the probability calibration.py makes of the raw score, as review compared it. Several rows in one round
+finding that was not disputed (one disputed does not block, as in review), and its last answered
+round scored at or over the threshold: with review.calibration given, the probability calibration.py
+makes of the raw score, as review compared it. Several rows in one round
 (a PR reviewed in pieces) count as one round with the lowest score.
 """
 import re
@@ -27,13 +28,20 @@ def _heads(rows) -> dict:
     return heads
 
 
+def _blocking(row) -> int:
+    """The row's blocking findings that blocked: review recorded a disputed one as dismissed with a note
+    that starts "disputed:", and a disputed finding does not block."""
+    return row["blocking"] - sum(finding["severity"] == "blocking" and finding["outcome"] == "dismissed"
+                                 and (finding.get("note") or "").startswith("disputed:") for finding in row["findings"])
+
+
 def _round(rows):
     """(blocking findings, lowest score or None, seconds) of the answered rows of one round, or None."""
     answered = [row for row in rows if not row["error"]]
     if not answered:
         return None
     scores = [row["score"] for row in answered]
-    return (sum(row["blocking"] for row in answered), None if None in scores else min(scores),
+    return (sum(_blocking(row) for row in answered), None if None in scores else min(scores),
             sum(row["seconds"] for row in answered))
 
 

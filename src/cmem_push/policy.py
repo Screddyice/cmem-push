@@ -10,8 +10,9 @@ Per reviewer, from the eval results (the newest answer for each case) and the li
     utility = catch rate - false_alarm_weight x false-alarm rate - seconds_weight x median seconds / 200
 
 The catch rate is over every defect case the reviewer was asked, with an error counted as a miss.
-Both rates are smoothed as (hits + 1) / (cases + 2). A reviewer needs policy.min_cases cases to be
-ranked, and one whose error rate is over policy.max_error_rate is not ranked.
+Both rates are smoothed as (hits + 1) / (cases + 2). A reviewer needs policy.min_cases cases, at
+least one of them a defect case and one an answered clean case, to be ranked: a rate with no case
+under it is None, never the prior 0.5. One whose error rate is over policy.max_error_rate is not ranked.
 """
 import inspect
 from dataclasses import dataclass
@@ -50,13 +51,16 @@ def measure(settings: dict, eval_rows, review_rows, reviewers=None) -> dict[str,
         seconds = [row["seconds"] for row in [*mine, *live] if not row["error"]]
         errors, asked = sum(bool(row["error"]) for row in [*mine, *live]), len(mine) + len(live)
         got = {"cases": len(mine), "needed": settings["min_cases"], "defects": len(defects), "caught": caught,
-               "catch_rate": _smooth(caught, len(defects)) if mine else None,
+               "catch_rate": _smooth(caught, len(defects)) if defects else None,
                "clean": len(clean), "false_alarms": alarms,
-               "false_alarm_rate": _smooth(alarms, len(clean)) if mine else None,
+               "false_alarm_rate": _smooth(alarms, len(clean)) if clean else None,
                "median_seconds": median(seconds) if seconds else None, "live_reviews": len(live),
                "errors": errors, "asked": asked, "error_rate": errors / asked if asked else None, "utility": None}
-        if len(mine) < settings["min_cases"]:
-            got["status"] = TOO_FEW
+        # a rate with no case under it is only the smoothing prior, never a measurement
+        short = (f"{len(mine)} of {settings['min_cases']} cases" if len(mine) < settings["min_cases"]
+                 else "no defect case" if not defects else "no clean case answered" if not clean else None)
+        if short:
+            got["status"], got["why"] = TOO_FEW, short
         else:
             got["utility"] = (got["catch_rate"] - settings["false_alarm_weight"] * got["false_alarm_rate"]
                               - settings["seconds_weight"] * (got["median_seconds"] or 0) / SLOWEST)
