@@ -2098,8 +2098,10 @@ echo '{"op": "reviewers", "author": "claude"}' |
   through its own `run(..., timeout=...)`, with 70 seconds for Cursor and Grok and 150 for Devin.
   When the jury has that `run`, the bridge gives every call of 60 seconds or more (a model call; the
   jury's git helpers use 5 to 20) the caller's limit when it is longer. It never lowers a limit and
-  changes nothing else. The answer's `time_limit` is `caller` when this was done and `jury` when the
-  jury's own limits applied (no `limit` sent, or no such `run`). Codex and Claude run through the
+  changes nothing else. The answer's `time_limit` is `caller` when the jury's `run` was wrapped this
+  way and `jury` when it was not (no `limit` sent, or no such `run`). With a caller's limit shorter
+  than the jury's it is still `caller`: nothing is raised inside, and the caller ends the process
+  at its own limit. Codex and Claude run through the
   jury's own delegator classes, so their limits are not changed. A `limit` that is not a number
   above 0 is a bad request.
 - It uses four functions from the jury: `ask_peer`, `chain`, `model_for` and `outages`. If one is

@@ -202,6 +202,7 @@ def test_a_limit_shorter_than_the_jurys_leaves_the_jurys(fake_jury):
     fake_jury.set(peers={"devin": {**APPROVE, "runs": [None, 150]}})
     code, answer, _ = bridge({**ASK, "limit": 30})
     assert code == 0 and answer["ok"] is True and run_timeouts(fake_jury) == [70, 150]
+    assert answer["time_limit"] == "caller", "the run was wrapped; the caller ends the process at its own limit"
 
 
 def test_a_jury_without_run_keeps_its_own_limits_and_says_so(fake_jury):

@@ -116,7 +116,9 @@ def load(path):
 def lift(jury, limit):
     """Wrap the jury's run for this process: a call with a timeout of MODEL_CALL_SECONDS or more (a
     model call; git helpers use less) gets the limit when it is longer. No limit is lowered and
-    nothing else changes. "caller" when wrapped, "jury" when the jury's own limits apply."""
+    nothing else changes. "caller" when wrapped, "jury" when there was nothing to wrap. A limit
+    shorter than the jury's is still "caller": nothing is raised here, and the caller stops the
+    process at its own limit."""
     inner = getattr(jury, "run", None)
     try:
         signature = inspect.signature(inner) if limit is not None and callable(inner) else None
