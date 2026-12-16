@@ -144,7 +144,7 @@ def set_finding_outcome(finding_id, outcome, note="", db=None) -> None:
 
 def reviews(repo=None, pr=None, db=None) -> list[dict]:
     """Review rounds, each with its "findings" list. repo and pr narrow it."""
-    where, params = _where(repo=repo, pr=pr)
+    where, params = _where(repo=repo, pr=None if pr is None else _pr(pr))
     with _ledger(db, "read the reviews") as conn:
         rows = _dicts(conn.execute(f"SELECT * FROM reviews{where} ORDER BY id", params))
         found = _dicts(conn.execute(f"SELECT * FROM findings WHERE review_id IN (SELECT id FROM reviews{where}) "

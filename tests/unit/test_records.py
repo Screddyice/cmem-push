@@ -69,6 +69,8 @@ def test_findings_come_as_text_pairs_or_objects_and_change_outcome(sandbox):
     (lambda: records.add_pr_action(REPO, 7, "a1", "merged"), "action"),
     (lambda: records.add_pr_action(REPO, 7, "a1", "triaged", confidence=1.5), "cannot record the PR action"),
     (lambda: records.add_pr_action(REPO, "seven", "a1", "triaged"), "PR number"),
+    (lambda: records.add_pr_action(REPO, True, "a1", "triaged"), "PR number"),  # true is not PR 1
+    (lambda: records.reviews(REPO, "7"), "PR number"),
     (lambda: records.add_pr_action(REPO, 7, "a1", "landed", run_id=99), "cannot record the PR action"),
     (lambda: records.add_review(REPO, 7, "a1", "devin", score=2), "cannot record the review"),
     (lambda: records.add_review(REPO, 7, "a1", ""), "cannot record the review"),

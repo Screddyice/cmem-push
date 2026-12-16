@@ -59,8 +59,8 @@ records.open_findings("owner/repo", 12)
 ```
 
 The tables are created the next time a command opens the ledger. A write returns the new row's id.
-A review's `blocking` and `minor` totals are the count of its stored findings, also after
-`add_findings` adds more.
+When a review's findings are stored, with it or later through `add_findings`, its `blocking` and
+`minor` totals are their count. A review recorded with totals alone keeps the totals it was given.
 A read that fails raises `LedgerError` and never returns an empty list. People are stored as GitHub
 logins: an email address is taken out of notes before they are saved and refused as a reviewer name.
 

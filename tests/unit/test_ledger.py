@@ -34,7 +34,8 @@ def test_migrate_twice_is_idempotent(tmp_path):
     assert {"runs", "schema_migrations"} <= tables(db)
     with sqlite3.connect(db) as conn:
         rows = conn.execute("SELECT version, name, checksum, applied_at FROM schema_migrations").fetchall()
-    assert len(rows) == 2 and rows[0][:2] == (1, "runs") and len(rows[0][2]) == 64 and rows[0][3]
+    assert [row[:2] for row in rows] == [(1, "runs"), (2, "records")]
+    assert all(len(row[2]) == 64 and row[3] for row in rows)
 
 
 def test_an_edited_migration_is_refused(tmp_path, migrations):
