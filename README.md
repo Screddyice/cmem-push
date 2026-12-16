@@ -194,7 +194,9 @@ for peer in jury.reviewers("claude", run):    # "claude" wrote the change
 - `failed`: anything else. Try the next reviewer.
 - No failure is a pass. A jury that cannot run, or that lost one of the four functions the bridge
   uses, raises `JuryError` (exit 3).
-- Text that matches a secret pattern is never sent to a reviewer.
+- Text that matches the secret pattern (`secrets.py`) is never sent to a reviewer.
+- `run.count_jev(cost)` counts one JEV call on the run. A call whose cost JEV did not report adds a
+  note to `run.notes` and nothing to `run.jev_cost`, so an unknown cost is never shown as free.
 
 ## Review and merge score
 

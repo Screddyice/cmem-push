@@ -174,3 +174,13 @@ def test_a_secret_is_never_sent_to_a_reviewer(fake_jury, where):
     with blocked("secret pattern; nothing was sent"):
         jury.ask("devin", key if where == "instructions" else "i", key if where == "content" else "c", "claude")
     assert fake_jury.calls() == []
+
+
+def test_a_run_counts_each_jev_call_and_never_counts_an_unknown_cost_as_free():
+    run = jury.Run()
+    run.count_jev(0.0002)
+    run.count_jev(None)
+    run.count_jev(0.0001)
+    run.count_jev(None)
+    assert run.jev_calls == 4 and run.jev_cost == pytest.approx(0.0003)
+    assert run.notes == ["JEV reported no cost for at least one call; jev_cost leaves those calls out"]
