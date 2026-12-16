@@ -63,6 +63,10 @@ def test_invalid_config_is_a_usage_error_naming_the_file(git_repo, text):
     ({"base": "@{u}"}, '"base" must be a branch name'),
     ({"production": "main:staging"}, '"production" must be a branch name'),
     ({"production": "main^"}, '"production" must be a branch name'),
+    ({"production": "@"}, '"production" must be a branch name'),
+    ({"production": "HEAD"}, '"production" must be a branch name'),
+    ({"base": ".hidden"}, '"base" must be a branch name'),
+    ({"base": "main.lock"}, '"base" must be a branch name'),
     ({"production": ""}, '"production" must be a branch name'),
     ({"review": {"threshold": 0}}, '"review.threshold" must be above 0 and at most 1'),
     ({"review": {"threshold": -1}}, '"review.threshold" must be above 0 and at most 1'),
@@ -348,3 +352,24 @@ def test_jury_python_is_none_when_the_jury_config_names_no_folder(sandbox):
 def test_a_devin_override_that_is_a_bare_name_not_on_the_path_is_none(monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_DEVIN", "no-such-devin-binary")
     assert config.devin_bin() is None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_a_makefile_that_cannot_be_read_does_not_matter_when_every_command_is_set(git_repo):
+    makefile = git_repo.path / "Makefile"
+    makefile.write_text("test:\n\tpytest\n")
+    makefile.chmod(0)
+    commands = {"lint": "", "test": "tox", "e2e": ""}
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"commands": commands}))
+    try:
+        assert config.load(git_repo.path).commands == commands
+    finally:
+        makefile.chmod(0o644)
+
+
+@pytest.mark.parametrize("name", ["Makefile", "package.json", "pyproject.toml"])
+def test_a_folder_where_a_build_file_should_be_is_a_config_error_not_an_absent_file(git_repo, name):
+    (git_repo.path / name).mkdir()
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(git_repo.path)
+    assert name in str(caught.value)

@@ -251,3 +251,26 @@ def test_an_answer_in_an_unexpected_shape_is_a_gh_error_not_a_crash(fake_gh):
         with pytest.raises(gh.GhError) as caught:
             call()
         assert "unexpected" in str(caught.value)
+
+
+def test_a_pr_list_or_comment_list_that_is_not_a_list_is_a_gh_error(fake_gh):
+    fake_gh.rule(r"^pr list ", {"message": "Not Found"})
+    fake_gh.rule(r"/comments", {"message": "Not Found"})
+    for call in (lambda: gh.pr_list(SLUG), lambda: gh.pr_comments(SLUG, 9)):
+        with pytest.raises(gh.GhError) as caught:
+            call()
+        assert "unexpected" in str(caught.value)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: gh.permission(SLUG, "../../orgs/acme"),
+    lambda: gh.permission("acme/widget/../other", "octo"),
+    lambda: gh.statuses(SLUG, "abc/../../pulls"),
+    lambda: gh.check_runs(SLUG, "abc?per_page=1"),
+    lambda: gh.pr_comments(SLUG, "9/../10"),
+    lambda: gh.set_status(SLUG, "abc/..", "cmem-push/review", "success"),
+])
+def test_a_value_that_would_point_the_api_path_somewhere_else_is_refused(fake_gh, call):
+    with pytest.raises(gh.GhError) as caught:
+        call()
+    assert "refusing" in str(caught.value) and fake_gh.calls() == []

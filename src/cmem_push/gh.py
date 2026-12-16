@@ -4,6 +4,7 @@ Repos are named by slug ("owner/name"), so no call depends on the current direct
 """
 import contextlib
 import json
+import re
 import os
 
 from . import CmemError, proc
@@ -66,6 +67,22 @@ def _json(text: str):
     return [item for doc in docs for item in (doc if isinstance(doc, list) else [doc])]
 
 
+_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$")
+
+
+def _seg(value, what) -> str:
+    """One piece of an API path. A slash, a query or dots in it would point the call at another endpoint."""
+    value = str(value)
+    if not _SEGMENT.match(value) or ".." in value:
+        raise GhError(f"refusing {what} {value!r}: it would change which GitHub endpoint is called")
+    return value
+
+
+def _repo(slug) -> str:
+    owner, _, name = str(slug).partition("/")
+    return f"{_seg(owner, 'the repo owner')}/{_seg(name, 'the repo name')}"
+
+
 def api(path, method="GET", fields=None, paginate=False):
     """gh api path. String fields go as -f, other values as typed -F."""
     args = ["api", path]
@@ -103,6 +120,8 @@ def pr_list(slug, base=None, head=None, state="open", fields=PR_FIELDS) -> list[
     args = ["pr", "list", "--repo", slug, "--state", state]
     args += (["--base", base] if base else []) + (["--head", head] if head else [])
     found = _json(run(args + ["--json", fields, "--limit", PR_LIMIT]))
+    if not isinstance(found, list):
+        raise GhError(f"gh gave an unexpected answer for the PR list: {type(found).__name__}, not a list")
     if len(found) >= PR_LIMIT:
         raise GhError(f"gh pr list returned {PR_LIMIT} PRs, its limit, so some may be missing")
     return found
@@ -136,7 +155,9 @@ def pr_comment(slug, number, body) -> None:
 
 
 def pr_comments(slug, number) -> list[dict]:
-    comments = api(f"repos/{slug}/issues/{number}/comments", paginate=True) or []
+    comments = api(f"repos/{_repo(slug)}/issues/{_seg(number, 'the PR number')}/comments", paginate=True) or []
+    if not isinstance(comments, list):
+        raise GhError(f"gh gave an unexpected answer for the comments: {type(comments).__name__}, not a list")
     return [{"id": c["id"], "author": (c.get("user") or {}).get("login", ""), "body": c.get("body") or "",
              "created_at": c.get("created_at", "")} for c in comments]
 
@@ -152,7 +173,7 @@ def pr_mergeable(slug, number) -> str:
 
 def check_runs(slug, sha) -> list[dict]:
     """Every check run on sha. All pages are read, so a failing run past the first 100 still shows."""
-    pages = api(f"repos/{slug}/commits/{sha}/check-runs?per_page=100", paginate=True)
+    pages = api(f"repos/{_repo(slug)}/commits/{_seg(sha, 'the commit')}/check-runs?per_page=100", paginate=True)
     with _shape("check runs"):
         runs = [run for page in (pages if isinstance(pages, list) else [pages]) for run in page["check_runs"]]
         return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion")} for r in runs]
@@ -160,7 +181,7 @@ def check_runs(slug, sha) -> list[dict]:
 
 def statuses(slug, sha) -> list[dict]:
     """Commit statuses for sha, newest first, each with the login that created it."""
-    found = api(f"repos/{slug}/commits/{sha}/statuses?per_page=100", paginate=True)
+    found = api(f"repos/{_repo(slug)}/commits/{_seg(sha, 'the commit')}/statuses?per_page=100", paginate=True)
     with _shape("commit statuses"):
         return [{"context": s["context"], "state": s["state"], "description": s.get("description") or "",
                  "creator": (s.get("creator") or {}).get("login", ""), "created_at": s.get("created_at", "")}
@@ -170,12 +191,12 @@ def statuses(slug, sha) -> list[dict]:
 def set_status(slug, sha, context, state, description="") -> None:
     if state not in STATUS_STATES:
         raise ValueError(f"status state must be one of {STATUS_STATES}")
-    api(f"repos/{slug}/statuses/{sha}", "POST",
+    api(f"repos/{_repo(slug)}/statuses/{_seg(sha, 'the commit')}", "POST",
         {"state": state, "context": context, "description": description[:140]})
 
 
 def permission(slug, login) -> str:
     """admin, write, read or none."""
-    found = api(f"repos/{slug}/collaborators/{login}/permission")
+    found = api(f"repos/{_repo(slug)}/collaborators/{_seg(login, 'the login')}/permission")
     with _shape("the permission"):
         return found["permission"]

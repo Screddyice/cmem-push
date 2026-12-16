@@ -82,7 +82,7 @@ def load(repo) -> Config:
     cfg = _merge(copy.deepcopy(DEFAULTS), data, str(path))
     cfg.repo = root  # an attribute, not a key: the settings stay JSON and a key in the file cannot replace it
     for key in ("base", "production"):  # these become git arguments: a branch name, not an option or a revision
-        if not (_BRANCH.match(cfg[key]) or (key == "base" and cfg[key] == "")):
+        if not (_is_branch(root, cfg[key]) or (key == "base" and cfg[key] == "")):
             raise ConfigError(f'{path}: "{key}" must be a branch name')
     if not 0 < cfg["review"]["threshold"] <= 1:  # also stops NaN and Infinity, which Python's JSON reads
         raise ConfigError(f'{path}: "review.threshold" must be above 0 and at most 1')
@@ -102,7 +102,16 @@ def _detect_base(root: Path, production: str) -> str:
     return head.removeprefix("origin/") or production
 
 
+def _is_branch(root: Path, name: str) -> bool:
+    """A name git accepts as a branch and nothing else: not HEAD, not @, not a revision or a refspec."""
+    if not _BRANCH.match(name) or name in ("@", "HEAD"):
+        return False
+    return gitio.run(root, "check-ref-format", f"refs/heads/{name}").ok  # .lock, a leading dot, a control char
+
+
 def _read(path: Path) -> str:
+    if path.is_dir():  # a folder of that name is not "no such file": detection must not pass over it
+        raise ConfigError(f"{path}: is a folder, not a file")
     try:
         return path.read_text(errors="replace") if path.is_file() else ""
     except OSError as exc:  # there, but this user may not read it: say so, do not detect as if it were absent
@@ -130,7 +139,7 @@ def _detect_commands(root: Path, names: list[str]) -> dict[str, str]:
 
     A later file is read only when a name is still unfound, so a broken one that is not needed is no error.
     """
-    makefile = _read(root / "Makefile")
+    makefile = _read(root / "Makefile") if names else ""
     found = {name: f"make {name}" for name in names if re.search(rf"^{name}\s*:(?!=)", makefile, re.M)}
     for file, read in (("package.json", _npm), ("pyproject.toml", _python)):
         left = [name for name in names if name not in found]
