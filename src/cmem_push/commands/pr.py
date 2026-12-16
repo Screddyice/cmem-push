@@ -77,7 +77,9 @@ def resolve(args) -> Target:
         raise _usage(f"you are on {branch}, which pull requests go into. Make a branch for the change first.")
     if not args.check:  # CI checks out what it needs; a person's copy of the base may be days old
         fetched = gitio.run(repo, "fetch", "-q", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}")
-        if not fetched.ok and gitio.ref_exists(repo, f"origin/{base}"):
+        # With no copy here, ask origin whether it has the branch: an origin that cannot be asked raises.
+        if not fetched.ok and (gitio.ref_exists(repo, f"origin/{base}")
+                               or gitio.git(repo, "ls-remote", "origin", f"refs/heads/{base}")):
             raise gitio.GitError(f"could not fetch {base} from origin: {fetched.err.strip()}")
     if not gitio.ref_exists(repo, f"origin/{base}"):
         raise _usage(f"origin/{base} is not known here. Fetch it (git fetch origin {base}), or name the base with --base.")

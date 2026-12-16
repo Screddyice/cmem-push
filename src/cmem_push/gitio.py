@@ -1,4 +1,5 @@
 """Git through the git binary: repo root, origin slug, refs, diffs, worktrees, fetch and push."""
+import posixpath
 import re
 from pathlib import Path
 
@@ -60,8 +61,13 @@ def _answer(result, what) -> str:
     return result.out.strip() if result.ok else ""
 
 
+def origin_url(repo) -> str:
+    """The origin remote's URL as configured, or "" when there is none. A git that failed is an error."""
+    return _answer(run(repo, "config", "--get", "remote.origin.url"), "the origin remote")
+
+
 def origin_slug(repo) -> str:
-    slug = parse_slug(_answer(run(repo, "config", "--get", "remote.origin.url"), "the origin remote"))
+    slug = parse_slug(origin_url(repo))
     if not slug:
         raise GitError(f"no origin remote with an owner/name URL in {repo}", exit_code=2)
     return slug
@@ -83,6 +89,34 @@ def ref_exists(repo, ref) -> bool:
     result = run(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
     _answer(result, f"whether {ref} exists")
     return result.ok
+
+
+def _entries(repo, ref, path) -> list[str]:
+    """What the commit ref holds at path, as ls-tree lists it: [] when nothing is there. Only ls-tree can
+    tell: cat-file and show exit 128 both for a path that is not there and for a git that failed."""
+    _plain(ref)
+    path = posixpath.normpath(path)
+    if path == ".." or path.startswith(("../", "/")):  # outside the repo, which git calls an error
+        return []
+    listed = git(repo, "--literal-pathspecs", "ls-tree", "--full-tree", "-z", ref, "--", path)
+    return [entry for entry in listed.split("\0") if entry]
+
+
+def has_path(repo, ref, path) -> bool:
+    """Whether the commit ref holds a file or folder at path (from the repo root)."""
+    return bool(_entries(repo, ref, path))
+
+
+def read_file(repo, ref, path) -> str | None:
+    """The text of a file as the commit ref has it, or None when ref holds no file there."""
+    entries = _entries(repo, ref, path)
+    _, kind, blob = entries[0].partition("\t")[0].split() if len(entries) == 1 else ("", "", "")
+    if kind != "blob":  # nothing, a folder or a submodule
+        return None
+    shown = run(repo, "cat-file", "blob", blob)
+    if not shown.ok:
+        raise GitError(f"cannot read {path} on {ref}: {shown.err.strip()}")
+    return shown.out
 
 
 def merge_base(repo, a, b) -> str:

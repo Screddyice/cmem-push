@@ -155,7 +155,7 @@ def test_a_jev_that_stops_answering_ends_the_run_blocked_with_nothing_half_score
 
 def test_the_triage_suite_says_it_is_not_built_and_a_bad_suite_is_a_usage_error(bench):
     code, answer, _ = bench("triage", "--ledger", "ledger.tsv")
-    assert code == 3 and "not built" in answer["error"]
+    assert code == 3 and "not built" in answer["error"] and "no triage command" not in answer["error"]
     assert bench("nonsense")[0] == 2 and bench()[0] == 2
 
 

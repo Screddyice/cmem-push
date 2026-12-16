@@ -2441,6 +2441,9 @@ gate should never do by accident:
 
 - A ref, remote, path or PR reference that starts with `-` is refused. A branch can be named
   `--output=x`, and git or `gh` would read it as an option.
+- A git that could not run, or failed, is exit 3. It is never read as "the file is not there", "no such
+  commit" or "no origin": `gitio.has_path` and `gitio.read_file` say what a commit holds, and raise when
+  git could not look.
 - `gitio.push` only fast-forwards. It refuses a refspec that deletes a branch (`:branch`), forces
   one (`+source:branch`), or whose target is not one branch name. With `lease="branch:sha"` it pushes only if the remote branch is still at
   `sha` and the source contains `sha`. The lease must name the branch being pushed to, because git

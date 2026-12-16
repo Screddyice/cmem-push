@@ -77,11 +77,16 @@ def deliver(repo, slug, cfg, pr, row, job) -> str:
             raise
         row["notes"].append(f"the author pushed meanwhile ({theirs[:7]}): their commits were merged in, not overwritten")
         triage_landed.fetch_head(repo, number, theirs)
-        if not gitio.run(tree.path, "merge", "--no-ff", "--no-edit", "-q", theirs).ok:
+        merged = gitio.run(tree.path, "merge", "--no-ff", "--no-edit", "-q", theirs)
+        if not merged.ok:
+            conflict = merged.code == 1 and gitio.ref_exists(tree.path, "MERGE_HEAD")
             gitio.run(tree.path, "merge", "--abort")
+            if not conflict:
+                raise gitio.GitError(f"PR #{number}: git could not merge in what the author pushed meanwhile "
+                                     f"({theirs[:7]}): {(merged.err or merged.out).strip()}") from refused
             raise CmemError(f"PR #{number}: the author pushed {theirs[:7]} meanwhile and it conflicts with this "
                             "result; the next run starts from their head") from refused
-        if gitio.run(tree.path, "diff", "--quiet", theirs, "HEAD").ok:
+        if not gitio.diff_names(tree.path, theirs, "HEAD"):
             row.update(state="nothing", new_head=None, reason="the author's own push already does it; our work was dropped")
             return ""
         failures = resolve_loop.recheck(job)

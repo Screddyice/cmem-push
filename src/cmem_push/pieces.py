@@ -195,6 +195,8 @@ def order(units, read_file) -> dict:
                 continue
             found = (_python_imports(name, text, by_module, owner, unclear) if _family(name) == "py"
                      else _js_imports(name, text, by_key, owner, unclear))
+        except CmemError:  # git itself failed: blocked, not a file that is hard to read
+            raise
         except Exception as exc:  # unreadable or not valid code: the order is then a guess, and says so
             doubts.append(f"cannot read the imports of {name}: {type(exc).__name__}: {exc}")
             continue

@@ -60,13 +60,13 @@ def repo_rules(repo, base_ref, cfg, run) -> str:
     """The repo's own rule files as the base branch has them, never the PR's copy."""
     parts = []
     for name in dict.fromkeys([*RULE_FILES, *cfg["review"]["context_files"]]):
-        shown = gitio.run(repo, "show", f"{base_ref}:{name}")
-        if not shown.ok or not shown.out.strip():
+        text = gitio.read_file(repo, base_ref, name)
+        if not text or not text.strip():
             continue
-        if secrets.has_secret(shown.out):
+        if secrets.has_secret(text):
             run.notes.append(f"{name} on {base_ref} matches a secret pattern and was not shown to a model")
             continue
-        parts.append(f"### {name}\n{shown.out.strip()}\n")
+        parts.append(f"### {name}\n{text.strip()}\n")
     return _clip("\n".join(parts), cfg["review"]["context_chars"])
 
 

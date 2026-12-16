@@ -93,10 +93,10 @@ def _readme(cfg, repo, change, units: list) -> tuple | None:
     name = next((unit[0] for unit in units if len(unit) == 1 and unit[0].lower() == "readme.md"), None)
     if not cfg.gates.readme or name is None or name not in change.size.sizes or len(units) < 2:
         return None
-    texts = [gitio.run(repo, "show", f"{ref}:{name}") for ref in (change.base, change.head)]
-    if not all(text.ok and "\ufffd" not in text.out for text in texts):
+    texts = [gitio.read_file(repo, ref, name) for ref in (change.base, change.head)]
+    if any(text is None or "\ufffd" in text for text in texts):
         return None
-    return name, texts[0].out, texts[1].out
+    return name, *texts
 
 
 def plan(cfg, repo, change, needs_tests: bool = True, propose=...) -> Plan:
@@ -110,8 +110,7 @@ def plan(cfg, repo, change, needs_tests: bool = True, propose=...) -> Plan:
     propose = _ask_router(cfg, repo) if propose is ... else propose
 
     def read(name):
-        shown = gitio.run(repo, "show", f"{change.head}:{name}")
-        return shown.out if shown.ok else None  # None for a file the change deletes
+        return gitio.read_file(repo, change.head, name)  # None for a file the change deletes
 
     renames = [[item.old_path, item.path] for item in paths.split_diff(change.diff) if item.old_path != item.path]
     units, notes = _joined(pieces.units(change.names, cfg.split.pairs), renames), []

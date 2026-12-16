@@ -49,12 +49,8 @@ def _names(tree, *args) -> list[str]:
     return [name for name in gitio.git(tree.path, *args, "-z").split("\0") if name]
 
 
-def _on_base(tree, name) -> bool:
-    return gitio.run(tree.path, "cat-file", "-e", f"{tree.base}:{name}").ok
-
-
 def _take_base(tree, name) -> None:
-    if _on_base(tree, name):
+    if gitio.has_path(tree.path, tree.base, name):
         gitio.git(tree.path, "checkout", "-q", tree.base, "--", name)
     else:
         gitio.git(tree.path, "rm", "-q", "-f", "--ignore-unmatch", "--", name)
@@ -71,7 +67,7 @@ def prepare(repo, number, head, base, generated) -> Tree:
     gitio.worktree_add(repo, str(path), head)
     tree = Tree(path, head, gitio.head_sha(repo, base), gitio.merge_base(repo, base, head), list(generated))
     merged = gitio.run(path, "merge", "--no-ff", "--no-commit", "-q", tree.base)
-    merging = gitio.run(path, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    merging = gitio.ref_exists(path, "MERGE_HEAD")
     if merged.code not in (0, 1) or (merged.code == 1 and not merging):
         raise gitio.GitError(f"PR #{number}: git could not merge the base in: {(merged.err or merged.out).strip()}")
     if not merging:

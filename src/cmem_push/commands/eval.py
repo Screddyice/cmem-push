@@ -36,8 +36,7 @@ def register(subparsers):
 
 def run(args) -> int:
     if args.suite == "triage":
-        raise CmemError("eval triage is not built yet: it replays the triage command on closed PRs, "
-                        "and no triage command is in this version")
+        raise CmemError("eval triage is not built yet: it will replay the triage command on closed pull requests")
     if args.jobs < 1:
         raise CmemError("--jobs must be 1 or more", exit_code=2)
     settings = args.config or config.DEFAULTS
