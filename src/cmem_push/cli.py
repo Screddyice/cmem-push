@@ -26,7 +26,8 @@ BROKEN: dict[str, str] = {}  # command files that could not be imported in this 
 
 def emit(args, data: dict, text: str = "") -> None:
     """Give the command's answer. With --json, data is the one JSON object main prints when the command
-    ends (so it always agrees with the exit code) and text goes to stderr. Otherwise text goes to stdout."""
+    ends, with "ok" and "exit_code" set from how it ended (ok is false whenever the exit code is not 0),
+    and text goes to stderr. Otherwise text goes to stdout."""
     args.emitted, args.answer = True, data
     if text:
         print(text, file=sys.stderr if args.json else sys.stdout)
@@ -104,11 +105,11 @@ def main(argv=None) -> int:
     except SystemExit as stop:  # argparse has printed the usage error, or the help that was asked for
         code = stop.code if isinstance(stop.code, int) else 2
         if code:
+            # Named when the command was, and never with what was typed after it.
+            named = argv[0] if argv and argv[0] in parser.command_names else None
             if "--json" in argv:
-                print(json.dumps({"command": None, "ok": False, "exit_code": code, "error": "usage error"}))
-            # Recorded under the command when one was named, and never with what was typed after it.
-            named = argv[0] if argv and argv[0] in parser.command_names else "(usage)"
-            _record(named, "", "", "", started, clock, code, {"error": "usage error"})
+                print(json.dumps({"command": named, "ok": False, "exit_code": code, "error": "usage error"}))
+            _record(named or "(usage)", "", "", "", started, clock, code, {"error": "usage error"})
         return code
     target = Path(args.repo).expanduser().resolve()
     args.repo = args.slug = args.branch = args.sha = args.config = None
@@ -122,6 +123,9 @@ def main(argv=None) -> int:
         code, error = exc.exit_code, str(exc)
     except KeyboardInterrupt:  # stopped by hand: still one ledger row, as a run that did not finish
         code, error = 3, "interrupted"
+    except SystemExit as stop:  # a command that calls exit still gets its ledger row and its one answer
+        code = stop.code if isinstance(stop.code, int) else (0 if stop.code is None else 1)
+        error = f"the command called exit({stop.code!r})" if code else ""
     except Exception as exc:  # a crash is a check that could not run: blocked, never a pass
         code, error = 3, f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
@@ -129,7 +133,11 @@ def main(argv=None) -> int:
         args.detail["error"] = error
         print(f"cmem-push {args.command}: {error}", file=sys.stderr)
     if args.json:  # exactly one object, printed last, never a success beside a failure
-        answer = args.answer if args.emitted else {"command": args.command, "ok": code == 0, "exit_code": code}
+        answer = {"command": args.command}
+        if args.emitted:  # the command's own answer; ok and exit_code are stamped on so the two cannot disagree
+            answer = dict(args.answer) if isinstance(args.answer, dict) else {"answer": args.answer}
+        answer["ok"] = bool(answer.get("ok", True)) and code == 0
+        answer["exit_code"] = code
         if error:
             answer = {"command": args.command, "ok": False, "exit_code": code, "error": error}
             if args.emitted:
