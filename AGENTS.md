@@ -640,7 +640,11 @@ of six pieces had still not passed.
   comment with what is open and what was tried, and a `blocked` record. A parked PR holds up only
   the PRs stacked on it. `stage` goes on with the rest, and `status` lists what is parked and why.
   Removing the label puts it back in the queue: `review` treats a parked head whose label is gone as
-  having no status. A new commit does the same.
+  having no status. A new commit does the same. A head no reviewer answers on is not asked every
+  hour for ever: after `review.max_silent_runs` (3) runs in a row in which every reviewer asked gave
+  no answer on the same head, counted from the ledger rows review writes for a reviewer with no
+  answer, the PR is parked with the reason "no reviewer answered N runs in a row". A run that got an
+  answer, a new head, or the label taken off starts the count again.
 
 Records. Each round writes a `reviews` row and one `findings` row per finding. When a PR is
 reviewed again on a new head, one batched JEV question per earlier finding ("does the new diff

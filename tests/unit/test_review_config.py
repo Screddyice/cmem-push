@@ -18,3 +18,10 @@ def test_max_heads_must_be_a_whole_number_of_one_or_more(git_repo, value):
     (git_repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"max_heads": value}}))
     with pytest.raises(config.ConfigError, match="review.max_heads"):
         config.load(git_repo.path)
+
+
+def test_max_silent_runs_is_three_and_must_be_one_or_more(git_repo):
+    assert config.load(git_repo.path).review.max_silent_runs == 3
+    (git_repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"max_silent_runs": 0}}))
+    with pytest.raises(config.ConfigError, match="review.max_silent_runs"):
+        config.load(git_repo.path)

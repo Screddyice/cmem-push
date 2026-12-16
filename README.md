@@ -352,7 +352,11 @@ code.
   for an older pass, wherever the two heads sit. `--force` reviews the head anyway. `--json` has `carried_from`.
 - A PR that is out of tries is parked, so it stops taking reviewers' time. That happens when a
   head is still not settled after `review.max_rounds` rounds (or no other reviewer is left to
-  ask), and when `review.max_heads` heads (default 4) were reviewed and none passed. Parking is a
+  ask), when `review.max_heads` heads (default 4) were reviewed and none passed, and when no
+  reviewer answered on the same head in `review.max_silent_runs` (default 3) review runs in a row,
+  with the reason "no reviewer answered N runs in a row". The count comes from the ledger rows a
+  reviewer that gave no answer leaves; a run that got an answer, a new head, or the label taken off
+  starts it again. Until then such a run is exit 3 and sets no status. Parking is a
   failure status that starts `parked:`, the label `parked`, a `blocked` record in the ledger, and
   the one review comment, which then says what is still open, earlier heads' findings included, and
   what was tried. No hosted review
@@ -449,7 +453,8 @@ instructions, content = briefing.build(
   exit 3.
 
 `review.max_heads` (default 4) is how many heads of one PR get a review before the PR is parked.
-It must be a whole number of 1 or more.
+`review.max_silent_runs` (default 3) is how many review runs in a row may get no answer on one head
+before the PR is parked. Both must be whole numbers of 1 or more.
 
 **Rounds.** `src/cmem_push/judging.py` judges one head of one PR:
 `judging.judge(run, cfg, order, Subject(pr_text=..., diff=..., stat=..., checks=...), earlier)`.

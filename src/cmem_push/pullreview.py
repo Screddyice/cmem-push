@@ -161,9 +161,16 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
                               {"title": title, "paths": names, "bytes": len(diff.encode("utf-8", "surrogateescape"))})
         result.routed_by = route.routed_by
     with steps.step(args, opts.label + "review") as step:
-        with proving.Prover(run, cfg, repo, slug, number, sha, fork=bool(pr.get("isCrossRepository"))) as proof:
-            outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(args, result, run),
-                                    proof.prove, _misses(args, result))
+        try:
+            with proving.Prover(run, cfg, repo, slug, number, sha, fork=bool(pr.get("isCrossRepository"))) as proof:
+                outcome = judging.judge(run, cfg, route.order, subject, result.earlier, _recorder(args, result, run),
+                                        proof.prove, _misses(args, result))
+        except judging.Unanswered as stop:  # asked every hour for ever, unless it is parked
+            silent = parking.silent_runs(slug, number, sha, args.detail.get("reviews") or [])
+            if silent < cfg.review.max_silent_runs:
+                raise
+            outcome = judging.Outcome(judging.UNSURE, f"no reviewer answered {silent} runs in a row", [])
+            result.notes.append(f"This run: {stop}")
         result.outcome, result.reason, result.rounds = outcome.decision, outcome.reason, outcome.rounds
         result.pieces, result.reused, result.piece_passes = outcome.pieces, outcome.reused, outcome.passes
         result.heads = parking.heads(slug, number, sha)
