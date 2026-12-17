@@ -143,7 +143,7 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
     with steps.step(args, opts.label + "brief"):
         rules = context.load(repo, f"origin/{base}", list(cfg.review.context_files), cfg.review.context_chars)
         threads, cut = briefing.threads(slug, number)
-        learned = lessons.find(title, names)
+        learned = lessons.find(title, names, cfg.review.lesson_projects)
         result.rules, result.lessons, result.threads = rules.to_dict(), learned.to_dict(), len(threads)
         subject = judging.Subject(
             pr_text=briefing.pr_text(title, pr.get("body")), diff=_sent(repo, cfg, start, sha, diff, result),

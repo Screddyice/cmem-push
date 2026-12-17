@@ -26,6 +26,7 @@ DEFAULTS = {
                "context_files": [], "context_chars": 40000,
                "max_heads": 4,  # heads of one PR that get a review before the PR is parked
                "max_silent_runs": 3,  # runs in a row nobody answered on one head before the PR is parked
+               "lesson_projects": [],  # claude-mem projects searched for lessons; unset is this repo's own name
                "lanes": 4,  # pieces of one big diff reviewed and proven at the same time
                "calibration": []},  # [raw score, probability] points; empty compares the raw score
     "database": {"engine": "sqlite", "migrations": "migrations", "seed": "", "data_checks": [],
@@ -162,6 +163,9 @@ def load(repo) -> Config:
     if wrong:
         raise ConfigError(f'{path}: "review.calibration" {wrong}')
     _check(cfg, root, lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
+    if "lesson_projects" not in data.get("review", {}):  # [] written on purpose means claude-mem is not asked
+        slug = gitio.parse_slug(gitio.origin_url(root))
+        cfg["review"]["lesson_projects"] = [slug.split("/")[1]] if slug else []
     cfg.own_verdicts = bool(cfg["triage"]["verdicts"])
     _check_triage(cfg["triage"], lambda key, rule: ConfigError(f'{path}: "{key}" {rule}'))
     if not cfg["base"]:

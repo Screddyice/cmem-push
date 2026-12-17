@@ -456,8 +456,8 @@ lessons that fit the change and hands the reviewer up to five, each with an id t
 ```python
 from cmem_push import lessons
 
-found = lessons.find(pr_title, changed_paths)
-found.items, found.down, found.left_out, found.text()
+found = lessons.find(pr_title, changed_paths, cfg.review.lesson_projects)
+found.items, found.down, found.left_out, found.status_only, found.text()
 ```
 
 - Each source is an MCP server over stdio, started from a command line you set:
@@ -465,12 +465,26 @@ found.items, found.down, found.left_out, found.text()
   tool). Nothing is set by default. The search is sent once the server has answered the handshake,
   and the server's input stays open until it has answered the search. A line it prints that cannot be
   read as JSON is skipped.
+- claude-mem holds every project on the machine, so it is asked only about the projects in
+  `review.lesson_projects`, one call each within one 20 second limit. Left out, the list is this
+  repo's own name. `[]` means claude-mem is not asked, and the review says so. claude-mem knows a
+  project by its name alone, so two repos with one name share their lessons. The lesson corpus has no
+  projects to choose from and is always searched whole.
+- From claude-mem only fixes, decisions, findings and gotchas are asked for. A title that only says who
+  is working on what is dropped and counted in `status_only`.
 - The question is the PR title and the changed paths, never the diff. Email addresses and links
   are taken out of it, and a title or path that matches the secret pattern is not sent at all.
 - A lesson that holds a secret, an address, or a word such as "password" or "confidential" is left
-  out before a reviewer sees it, and `left_out` counts those.
-- A source that is not set up, cannot start, answers with an error or with no text to read, or takes
-  more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
+  out before a reviewer sees it, and `left_out` counts those. Put your own words, such as client
+  names, in `CMEM_PUSH_LESSONS_PRIVATE`, separated by commas. Case, spaces and punctuation do not
+  matter: `AB 12` also catches `ab-12`. A short word catches longer ones that contain it. The review
+  publishes the count, never the words. The same check covers the line that names a source that is
+  down: a private word in a project's name or in a server's error is not repeated there. A home folder
+  is written as `~`.
+- `review.lesson_projects` is in `.cmem-push.json`, which is as public as the repo. A private name does
+  not belong there, whatever `CMEM_PUSH_LESSONS_PRIVATE` says.
+- A source that is not set up, cannot start, answers with an error, with an empty lesson or in a form this
+  code does not know (an id that is not a number, for one), or takes more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
   lessons found".
 
 **What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the
@@ -1806,7 +1820,7 @@ are the defaults:
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
-             "lanes": 4},
+             "lanes": 4, "lesson_projects": ["<this repo's name>"]},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},
@@ -1832,6 +1846,8 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
 - `commands.proof`, when set, must hold `{files}`, the place for the test files it runs. It is used by
   the red-first proof of `pr` and by the proof of a blocking finding in `review`.
+- `review.lesson_projects` is a list of claude-mem project names (see "Past lessons"). Left out, it is
+  this repo's own name; `[]` asks claude-mem nothing.
 - `review.lanes`, 1 or more, is how many pieces of a big diff are reviewed and proven at once. Proofs
   then run your test command in several work trees at once: a suite that cannot run twice side by side
   (a fixed port, one shared database) wants 1.
@@ -2282,6 +2298,7 @@ word:
 - `review.lanes` is 6. The combined review of this repo cut 2.4 MB into 102 pieces and took 2 hours
   47 minutes one piece at a time. A proof here runs only the test files it added (`commands.proof`), in
   its own work tree, so proofs can run side by side.
+- `review.lesson_projects` is `["claude-mem", "cmem-push"]`: the project this tool was built for, and its own.
 - `commands.test` is `python3 -m pytest -q`, the whole suite with the end-to-end tests, and
   `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
   stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
