@@ -595,7 +595,10 @@ test it is. Set `commands.proof` to have only the new test run.
 |---|---|---|
 | `confirmed` | The new test fails (by name, when `commands.failures` is set), and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
-| `unproven` | No test command, no router, a timeout, a setup command that failed, a head whose tests already fail, or a test at an ignored path that cannot be told apart or shown to have run (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+| `unproven` | No test command, no router, a timeout, a setup command that failed, a head whose tests already fail, a model that wrote no test and gave no reason on a `REASON:` line, or a test at an ignored path that cannot be told apart or shown to have run (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+
+The terminal output gives the same reason as the comment. When the model writes no test, only its `REASON:`
+line is kept: the rest of its answer can hold notices of the machine it ran on, and the comment is public.
 
 A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
 test has to fail under a name that is not among the failures without it, twice in a row. Anything less
