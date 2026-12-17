@@ -133,6 +133,8 @@ Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<ow
 
 - The schedule runs the copy of `cmem-push` that set it up, so use the installed launcher.
   Uninstalling that channel turns its schedules off first.
+- If the timer or a run that is going cannot be stopped, `--unschedule` says so, leaves the files and exits 3.
+  Run it again once that is solved.
 - A timer does not read your shell profile. `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the
   `CMEM_PUSH_*` settings that name tools are copied into the file. After changing one, run
   `--schedule` again. A token such as `GH_TOKEN` is never copied: sign in with `gh auth login`.
@@ -2491,7 +2493,8 @@ Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fix
 ### How big a pull request may be
 
 A pull request is split only when its size would break review. `.github/pr-guard.env` holds this
-repo's limits for the push guard: 75,000 bytes of diff and 50 files. The byte budget comes from a
+repo's limits for the push guard: 75,000 bytes of diff and 50 files. `.cmem-push.json` sets the same
+`limits` for the tool, and a test keeps the two equal. The byte budget comes from a
 size test on 2026-12-15, in which both reviewers still answered on changes of 60 KB and 77 KB. One
 reviewer gave no answer once at 49 KB, so a change no reviewer answers on is still cut smaller and
 tried again. The guard reads the file from the branch a pull request targets, so a change cannot
