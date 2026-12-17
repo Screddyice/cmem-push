@@ -784,7 +784,10 @@ a form the code does not know, is named in the report; it never blocks the revie
 reported as "none found". claude-mem is never searched without a project: it is asked once for each
 name in `review.lesson_projects` (default: the repo's own name; `[]`: not asked, and the report says
 so). A lesson that holds a word from `CMEM_PUSH_LESSONS_PRIVATE` is left out; the count is published,
-the words never are. Tests and docs use invented lessons only.
+the words never are. Every string `find()` returns that a server or a setting can fill goes through one
+function, `_share`, which decides what may leave the machine: the lesson's id and text, and the whole
+`down` line with its project name. `review.lesson_projects` is in a public file, so a private name does
+not belong in it. Tests and docs use invented lessons only.
 
 Order. `review` asks `policy.rank(config, ledger, reviewers, change)` for the reviewer order. It
 returns a `Ranking` (`order`, `basis`, `detail`) or `None` when there is not enough data, and

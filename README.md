@@ -476,9 +476,13 @@ found.items, found.down, found.left_out, found.status_only, found.text()
   out before a reviewer sees it, and `left_out` counts those. Put your own words, such as client
   names, in `CMEM_PUSH_LESSONS_PRIVATE`, separated by commas. Case, spaces and punctuation do not
   matter: `AB 12` also catches `ab-12`. A short word catches longer ones that contain it. The review
-  publishes the count, never the words.
-- A source that is not set up, cannot start, answers with an error, with no text to read or in a form this
-  code does not know, or takes more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
+  publishes the count, never the words. The same check covers the line that names a source that is
+  down: a private word in a project's name or in a server's error is not repeated there. A home folder
+  is written as `~`.
+- `review.lesson_projects` is in `.cmem-push.json`, which is as public as the repo. A private name does
+  not belong there, whatever `CMEM_PUSH_LESSONS_PRIVATE` says.
+- A source that is not set up, cannot start, answers with an error, with an empty lesson or in a form this
+  code does not know (an id that is not a number, for one), or takes more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
   lessons found".
 
 **What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the

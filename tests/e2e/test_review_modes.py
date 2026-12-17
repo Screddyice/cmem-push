@@ -1,5 +1,7 @@
 """End to end: `cmem-push review` in advisory mode, on a diff with a secret, on a contributor's PR, and with lessons."""
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -136,3 +138,28 @@ def test_a_review_gets_lessons_from_this_repos_project_only(run_cli, scene, fake
     assert (code, [item["id"] for item in data["lessons"]["items"]]) == (0, ["claude-mem:7"]), err
     sent = fake_jury.calls("ask_peer")[0]["content"]
     assert "the queue drops rows when full" in sent and "client work" not in sent
+
+
+def test_a_private_word_gets_out_by_no_way_a_review_has(run_cli, scene, fake_jury, fake_jev, sandbox, tmp_path, monkeypatch):
+    said, fake = tmp_path / "lessons.json", Path(__file__).parents[1] / "fakes" / "lessons_mcp"
+    said.write_text(json.dumps({
+        "corpus": {"rows": [{"id": 1, "text": "Zephyr Corp wants this"}, {"id": 2, "text": "cap the retries"}]},
+        "mem": {"mode": "is_error", "text": f"no table for zephyr-corp in {Path.home()}/data"}}))
+    monkeypatch.setenv("CMEM_PUSH_FAKE_LESSONS_STATE", str(said))
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_PRIVATE", "zephyrcorp")
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_CORPUS", f"{sys.executable} {fake} corpus")
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_MEM", f"{sys.executable} {fake} mem")
+    scene.head()
+    (scene.repo.path / ".cmem-push.json").write_text(json.dumps({"review": {"lesson_projects": ["zephyr-corp", "widget"]}}))
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers=SAFE)
+    code, data, err = review(run_cli, scene)
+    assert (code, data["lessons"]["left_out"], len(data["lessons"]["down"])) == (0, 1, 2), err
+    kept = [path for path in Path(os.environ["CMEM_PUSH_HOME"]).rglob("*") if path.is_file()]
+    assert kept  # the ledger is among them
+    ways = {"json": json.dumps(data), "progress": err, "comment": "".join(scene.comments()),
+            "status": json.dumps(scene.statuses()), "reviewer": json.dumps(fake_jury.calls()), "scorer": json.dumps(fake_jev.calls()),
+            **{str(path): path.read_bytes().decode("latin-1") for path in kept}}
+    assert "cap the retries" in ways["reviewer"] and "1 left out" in ways["comment"]
+    leaks = [way for way, text in ways.items() if "zephyrcorp" in re.sub(r"[\W_]", "", text).lower()]
+    assert leaks == []
