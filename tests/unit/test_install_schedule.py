@@ -57,6 +57,18 @@ def test_a_dry_run_prints_the_file_and_changes_nothing(here, sandbox, agent, tim
     assert not (sandbox / ".cmem-push" / "install.json").exists() and not (sandbox / ".cmem-push" / "schedule").exists()
 
 
+def test_the_private_words_are_in_the_file_and_in_no_output(here, agent, timers, capsys, monkeypatch):
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_MEM", "mem-server")
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_PRIVATE", "Orchard Nine")
+    said = []
+    for more in (["--dry-run"], ["--dry-run", "--json"], ["--json"], []):
+        assert cli.main(["install", "--schedule", "--repo", str(here), *more]) == 0
+        said += capsys.readouterr()
+    assert "Orchard Nine" in agent.read_text() and "Orchard" not in "".join(said)
+    assert "Orchard" not in json.dumps(ledger.last("install")["detail"])
+    assert said[0].count("run --schedule again") == 1 and "mem-server" in said[0]
+
+
 def test_a_load_that_fails_is_blocked_and_recorded(here, agent, timers, capsys):
     timers.fail("bootstrap", "5: Input/output error")
     code, out = install(capsys, "--schedule", "--repo", here)

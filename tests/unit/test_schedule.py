@@ -99,6 +99,63 @@ def test_the_environment_is_written_out_because_the_timer_has_none(git_repo, san
     assert files(sandbox)[0].stat().st_mode & 0o077 == 0
 
 
+def lessons_set(monkeypatch, **values):
+    for name in ("CORPUS", "MEM", "PRIVATE"):
+        monkeypatch.delenv(f"CMEM_PUSH_LESSONS_{name}", raising=False)
+    for name, value in values.items():
+        monkeypatch.setenv(f"CMEM_PUSH_LESSONS_{name}", value)
+
+
+def carried(sandbox, system) -> str:
+    """The file that holds the settings, as the system reads it."""
+    return files(sandbox, system)[0].read_text()
+
+
+@both
+def test_a_lessons_source_goes_along_with_the_private_words_and_only_this_user_can_read_them(
+        system, git_repo, sandbox, timers, monkeypatch):
+    timers.on(system)
+    lessons_set(monkeypatch, CORPUS="corpus-server --stdio", MEM="mem-server", PRIVATE="Orchard Nine, AB 12")
+    umask = os.umask(0)
+    try:
+        state = on(git_repo)
+    finally:
+        os.umask(umask)
+    text = carried(sandbox, system)
+    assert all(value in text for value in ("corpus-server --stdio", "mem-server", "Orchard Nine, AB 12"))
+    assert all(path.stat().st_mode & 0o077 == 0 for path in files(sandbox, system))
+    assert "Orchard" not in str(state) and "CMEM_PUSH_LESSONS_PRIVATE" in str(state.files), "said to be there, not shown"
+    assert "Orchard" not in str(on(git_repo, dry=True))
+
+
+@both
+def test_private_words_that_change_after_the_schedule_are_said_to_be_old_until_it_is_set_again(
+        system, git_repo, sandbox, timers, monkeypatch):
+    timers.on(system)
+    lessons_set(monkeypatch, MEM="mem-server")
+    assert "holds no private words" in " ".join(on(git_repo).notes)
+    lessons_set(monkeypatch, MEM="mem-server", PRIVATE="Orchard Nine")
+    state = on(git_repo, dry=True)
+    assert state.changed and "Orchard" not in carried(sandbox, system), "the schedule still runs without the new words"
+    assert "run --schedule again" in " ".join(state.notes)
+    assert on(git_repo).changed and "Orchard Nine" in carried(sandbox, system)
+    lessons_set(monkeypatch, MEM="mem-server", PRIVATE="Orchard Nine, Tern")
+    assert on(git_repo, dry=True).changed and on(git_repo).changed and "Tern" in carried(sandbox, system)
+
+
+def test_private_words_are_not_written_where_no_source_needs_them(git_repo, sandbox, timers, monkeypatch):
+    lessons_set(monkeypatch, PRIVATE="Orchard Nine")
+    state = on(git_repo)
+    assert "LESSONS" not in carried(sandbox, "darwin") and "private words" not in " ".join(state.notes)
+
+
+def test_a_lessons_command_that_holds_a_secret_is_not_written(git_repo, sandbox, timers, monkeypatch):
+    lessons_set(monkeypatch, MEM="mem-server --key gh" + "p_" + "a" * 36)
+    with pytest.raises(CmemError, match="CMEM_PUSH_LESSONS_MEM") as stop:
+        on(git_repo)
+    assert stop.value.exit_code == 2 and "aaaa" not in str(stop.value) and not files(sandbox)[0].exists()
+
+
 def test_a_setting_with_a_line_break_is_refused(git_repo, sandbox, timers, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_JEV", "jev\nEnvironment=LD_PRELOAD=x")
     with pytest.raises(CmemError) as stop:

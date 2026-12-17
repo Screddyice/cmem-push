@@ -16,7 +16,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import CmemError, config, hourly, installed, proc
+from . import CmemError, config, hourly, installed, lessons, proc
+from .secrets import has_secret
 
 LAUNCHCTL, SYSTEMCTL = "CMEM_PUSH_LAUNCHCTL", "CMEM_PUSH_SYSTEMCTL"  # another binary; the tests name a fake
 SOURCE = Path(__file__).resolve().parents[1]
@@ -26,9 +27,11 @@ NO_JOB = (113,)       # launchctl print: no such job in the domain
 NOT_ACTIVE = (3, 4)   # systemctl is-active: not active, no such unit
 STOPPING = 60   # seconds for a run that is going to stop
 # A timer starts with almost no environment, so what this shell had is written down: where the tools are
-# and which agent folder holds the sign-ins. Only these names, so no token ends up in the file.
+# and which agent folder holds the sign-ins. Only these names, so no token ends up in the file. The private
+# words go along with a lessons source: without them the run would hand on lessons this shell leaves out.
 CARRIED = ("PATH", "CMEM_PUSH_GH", "CMEM_PUSH_DEVIN", "CMEM_PUSH_JEV", "CMEM_PUSH_JURY_MODULE", "CMEM_PUSH_JURY_PYTHON",
-           "CMEM_PUSH_ROUTER", "CMEM_PUSH_AVAILABILITY", "CMEM_PUSH_ACTOR", *installed.NAMED)
+           "CMEM_PUSH_ROUTER", "CMEM_PUSH_AVAILABILITY", "CMEM_PUSH_ACTOR", lessons.CORPUS, lessons.MEM,
+           lessons.PRIVATE, *installed.NAMED)
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -62,6 +65,13 @@ def places(slug) -> list[Path]:
 
 def _environment() -> dict:
     env = {name: os.environ[name] for name in CARRIED if os.environ.get(name, "").strip()}
+    sources = [name for name in (lessons.CORPUS, lessons.MEM) if name in env]
+    for name in sources:
+        if has_secret(env[name]):
+            raise CmemError(f"{name} holds a secret, and a schedule never does: let the command read it itself",
+                            exit_code=2)
+    if not sources:
+        env.pop(lessons.PRIVATE, None)  # nothing to leave out, so the words stay out of the file
     # No python cache: a run must not add a file to the checkout it runs from, or uninstall would keep it.
     env.update(PYTHONPATH=str(SOURCE), PYTHONDONTWRITEBYTECODE="1", CMEM_PUSH_HOME=str(config.home().absolute()),
                CMEM_PUSH_CHANNEL=config.channel())
@@ -78,12 +88,14 @@ def _quoted(word, dollar="$") -> str:
     return f'"{word}"'
 
 
-def files(repo, slug) -> dict[Path, str]:
-    """Each file of the schedule and its text."""
+def files(repo, slug, shown=False) -> dict[Path, str]:
+    """Each file of the schedule and its text. shown: as it may be printed, without the private words."""
     if not sys.executable:
         raise CmemError("cannot tell which python is running, so no schedule can be written")
     cmd = [sys.executable, "-P", "-m", "cmem_push.hourly", "--repo", str(repo), "--slug", slug]
     env, log, where = _environment(), str(hourly.log_file(slug).absolute()), places(slug)
+    if shown and lessons.PRIVATE in env:
+        env[lessons.PRIVATE] = "(set, not shown)"
     if _mac():
         # ExitTimeOut: how long a run told to stop has before it is killed. It needs GRACE for its own commands.
         agent = {"Label": hourly.label(slug), "ProgramArguments": cmd, "EnvironmentVariables": env,
@@ -185,9 +197,19 @@ def _write(made, path, text, slug) -> None:
     made.save()
 
 
+def _lessons_note() -> list:
+    env = _environment()
+    if not (lessons.CORPUS in env or lessons.MEM in env):
+        return []
+    now = "keeps the private words set now" if lessons.PRIVATE in env else "holds no private words, because none are set"
+    return [f"the schedule {now} ({lessons.PRIVATE}). The hourly run does not see a later change: after one, run "
+            "--schedule again, or it can hand a reviewer a lesson you meant to leave out"]
+
+
 def on(made, repo, slug, dry) -> State:
     wanted = files(repo, slug)
-    state = State(slug, {str(path): text for path, text in wanted.items()}, on=True)
+    state = State(slug, {str(path): text for path, text in files(repo, slug, shown=True).items()}, on=True)
+    state.notes += _lessons_note()
     _free(made, wanted, "nothing was scheduled")
     state.notes += [f"{name} is set in this shell and is not written to the schedule: the hourly run uses the account "
                     "`gh auth login` signed in" for name in TOKENS if os.environ.get(name)]
