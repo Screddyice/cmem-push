@@ -57,16 +57,35 @@ def test_a_dry_run_prints_the_file_and_changes_nothing(here, sandbox, agent, tim
     assert not (sandbox / ".cmem-push" / "install.json").exists() and not (sandbox / ".cmem-push" / "schedule").exists()
 
 
-def test_the_private_words_are_in_the_file_and_in_no_output(here, agent, timers, capsys, monkeypatch):
+@pytest.mark.parametrize("system", ("darwin", "linux"))
+def test_the_private_words_are_in_the_schedules_file_and_nowhere_else(
+        system, here, sandbox, timers, capsys, monkeypatch):
+    """No output of any command that knows of the schedule shows them, and nothing else on the disk holds them."""
+    timers.on(system)
     monkeypatch.setenv("CMEM_PUSH_LESSONS_MEM", "mem-server")
     monkeypatch.setenv("CMEM_PUSH_LESSONS_PRIVATE", "Orchard Nine")
-    said = []
-    for more in (["--dry-run"], ["--dry-run", "--json"], ["--json"], []):
-        assert cli.main(["install", "--schedule", "--repo", str(here), *more]) == 0
-        said += capsys.readouterr()
-    assert "Orchard Nine" in agent.read_text() and "Orchard" not in "".join(said)
-    assert "Orchard" not in json.dumps(ledger.last("install")["detail"])
-    assert said[0].count("run --schedule again") == 1 and "mem-server" in said[0]
+    said = {}
+
+    def ask(*words):
+        for more in ((), ("--json",)):  # a blocked run writes its text to stderr only
+            code = cli.main([*words, "--repo", str(here), *more])
+            out = capsys.readouterr()
+            said[(*words, *more)] = out.out + out.err
+            assert said[(*words, *more)].strip() and "Traceback" not in out.err, (words, code, out.err)
+
+    ask("install", "--schedule", "--dry-run")
+    for words in (("install", "--schedule"), ("install", "--schedule", "--dry-run"), ("status",), ("doctor",)):
+        ask(*words)
+    holding = [path for path in sandbox.rglob("*") if path.is_file() and b"Orchard" in path.read_bytes()]
+    folder = "LaunchAgents" if system == "darwin" else "systemd/user"
+    assert [path.suffix for path in holding] == [".plist" if system == "darwin" else ".service"], holding
+    assert folder in str(holding[0]) and ledger.path().is_file()
+    ask("install", "--unschedule")
+    timers.fail("bootstrap" if system == "darwin" else "enable", "5: Input/output error")
+    ask("install", "--schedule")
+    assert [words for words, text in said.items() if "Orchard" in text] == []
+    assert "mem-server" in said["install", "--schedule", "--dry-run"], "the rest of the file is shown"
+    assert not [path for path in sandbox.rglob("*") if path.is_file() and b"Orchard" in path.read_bytes()]
 
 
 def test_a_load_that_fails_is_blocked_and_recorded(here, agent, timers, capsys):

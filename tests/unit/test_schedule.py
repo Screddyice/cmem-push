@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from cmem_push import CmemError, hourly, installed, proc, schedule
+from cmem_push import CmemError, hourly, installed, lessons, proc, schedule
 from fakes.hourly_fakes import tool  # noqa: F401
 from fakes.install_fakes import only_sandbox_agents  # noqa: F401
 from fakes.timer_fakes import timers  # noqa: F401
@@ -147,6 +147,12 @@ def test_private_words_are_not_written_where_no_source_needs_them(git_repo, sand
     lessons_set(monkeypatch, PRIVATE="Orchard Nine")
     state = on(git_repo)
     assert "LESSONS" not in carried(sandbox, "darwin") and "private words" not in " ".join(state.notes)
+
+
+def test_the_schedule_carries_every_lessons_setting_that_lessons_reads():
+    read = set(re.findall(r"CMEM_PUSH_LESSONS_[A-Z_]+", Path(lessons.__file__).read_text()))
+    assert {lessons.CORPUS, lessons.MEM, lessons.PRIVATE} == read
+    assert {name for name in schedule.CARRIED if "LESSONS" in name} == read
 
 
 def test_a_lessons_command_that_holds_a_secret_is_not_written(git_repo, sandbox, timers, monkeypatch):
