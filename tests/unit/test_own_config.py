@@ -35,6 +35,15 @@ def test_six_pieces_of_a_big_diff_are_reviewed_at_the_same_time():
     assert OWN["review"]["lanes"] == 6
 
 
+def test_the_tool_and_the_push_guard_allow_the_same_size():
+    """With a lower limit here, `review` splits a pull request that the guard let through (#134)."""
+    text = (Path(__file__).resolve().parents[2] / ".github" / "pr-guard.env").read_text(encoding="utf-8")
+    guard = dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+    own = {**config.DEFAULTS["limits"], **OWN.get("limits", {})}
+    assert {"diff_bytes": own["diff_bytes"], "files": own["files"]} == {
+        "diff_bytes": int(guard["PR_GUARD_MAX_BYTES"]), "files": int(guard["PR_GUARD_MAX_FILES"])}
+
+
 def test_pr_runs_the_end_to_end_tests_once():
     """`test` is the whole suite, end-to-end tests included, so a separate `e2e` command would run them a
     second time on every `pr`. The whole suite stays in `test` because the trial merge in `stage`, the
