@@ -130,13 +130,17 @@ def _score(result, raw) -> str:
     return f"{raw:.2f} (p {calibration.compared(result.marks, raw):.2f})"
 
 
+def settled(item) -> str:
+    """What came of a finding, to follow its text: why it was disputed, confirmed or not proven, or ""."""
+    why = item.why[:1].upper() + item.why[1:]
+    return {"disputed": f". Disputed, so it does not block: {item.why}.", "confirmed": f". Confirmed: {item.why}.",
+            "unproven": f". No proof was made: {item.why}."}.get(item.state, f". {why}." if why else "")
+
+
 def _finding(item) -> str:
     where = f"{item.reviewer}, round {item.round}" + (f", piece {item.piece}" if item.piece else "") + (
         f", finding {item.id}" if item.id else "")
-    why = item.why[:1].upper() + item.why[1:]
-    tail = {"disputed": f". Disputed, so it does not block: {item.why}.", "confirmed": f". Confirmed: {item.why}.",
-            "unproven": f". No proof was made: {item.why}."}.get(item.state, f". {why}." if why else "")
-    return f"- {item.label()} ({where}){tail}"
+    return f"- {item.label()} ({where}){settled(item)}"
 
 
 def _tests(items) -> list:
