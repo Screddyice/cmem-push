@@ -354,7 +354,9 @@ the repo. `--dry-run` reports without changing anything.
   access to the repo (exit 3 without it). Each run is `hourly.py`: `resolve --pr N --push` for the
   PRs `resolve --all --own` would take, then `review --all`. The timer runs the copy that set it up
   and gets `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `CMEM_PUSH_*` settings that name tools,
-  never a token. A schedule that cannot be loaded is removed again (exit 3). With `--dry-run` it
+  never a token. The lessons commands go along too, always with `CMEM_PUSH_LESSONS_PRIVATE`, in a file only
+  this user can read; the words are never printed. It keeps the values it was set up with, and says so. A
+  schedule that cannot be loaded is removed again (exit 3). With `--dry-run` it
   says whether the schedule is on. `--unschedule --repo PATH` turns it off, stops a run that is
   going and removes its files. A file it did not write, or one edited since, is left alone (exit 3).
 - `init`: in another repo, writes a detected `.cmem-push.json` and three workflow files

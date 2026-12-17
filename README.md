@@ -138,6 +138,11 @@ Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<ow
 - A timer does not read your shell profile. `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the
   `CMEM_PUSH_*` settings that name tools are copied into the file. After changing one, run
   `--schedule` again. A token such as `GH_TOKEN` is never copied: sign in with `gh auth login`.
+- The past lessons settings are copied too, and `CMEM_PUSH_LESSONS_PRIVATE` with them. **The schedule
+  keeps the words it was set up with.** After adding a private word, run `--schedule` again: until then
+  the hourly run can hand a reviewer a lesson that holds it. With `--dry-run` the command says "on, with
+  other settings" when the schedule is behind. Only your user can read the file, and the output never
+  shows the words.
 - If it cannot be loaded, its files are removed again and the run exits 3.
 - A file `cmem-push` did not write, or one edited since, is left as it is and the run exits 3.
 - Turning it off also stops a run that is going.
