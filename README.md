@@ -1931,9 +1931,11 @@ the schedule's log, beside the run's own lines, which use the same clock time.
 |---|---|---|
 | `.github/workflows/ci.yml` | every pull request, pushes to `staging` and `main`, and when `stage` starts it | the tests and the type check |
 | `.github/workflows/to-staging.yml` | hourly at minute 17, and on demand | `cmem-push stage` |
-| `.github/workflows/staging-to-production.yml` | every 24 hours at 05:43 UTC, and on demand by an admin | `cmem-push promote` |
+| `.github/workflows/staging-to-production.yml` | every 24 hours at 05:47 UTC, and on demand by an admin | `cmem-push promote` |
 
 Scheduled workflows run from `main`, so the two schedules start once these files reach production.
+GitHub can fail to start a new schedule without saying so. After a first promotion, look for a run marked
+"scheduled" in the Actions tab within a few hours. Until there is one, start the workflow by hand there.
 A run of `staging-to-production.yml` started by hand passes `--manual`. Neither workflow calls a
 model.
 

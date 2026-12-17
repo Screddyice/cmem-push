@@ -7,7 +7,7 @@ name: staging-to-production
 # It never calls a model.
 on:
   schedule:
-    - cron: "43 5 * * *"
+    - cron: "47 5 * * *"
   workflow_dispatch:
 
 permissions:
