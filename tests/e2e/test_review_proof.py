@@ -63,6 +63,22 @@ def test_a_disputed_finding_does_not_block_and_is_dismissed_with_the_evidence(ru
     assert scene.statuses()[0]["state"] == "success"
 
 
+@pytest.mark.parametrize("files, reply, code, said", [
+    ({"tests/tenant.sh": "exit 0\n"}, "", 0, "Disputed, so it does not block: the test claude-opus-5-5 wrote for it "
+                                             "(tests/tenant.sh) passes on this head."),
+    ({}, "Plan limit: 96% used.\nREASON: The caller filters.", 0,
+     "Disputed, so it does not block: claude-opus-5-5 wrote no test for it: The caller filters."),
+    ({"tests/tenant.sh": FAILING}, "", 1, "Confirmed: the test command fails on this head"),
+])
+def test_the_terminal_says_what_came_of_a_blocking_finding_as_the_comment_does(run_cli, scene, proving, files, reply,
+                                                                             code, said):
+    proving.set(entry={**SERVED, "reply": reply}, files=files)
+    ended, out, err = run_cli("review", "7", "--repo", scene.repo.path)
+    line, = [line for line in out.splitlines() if line.startswith("  [blocking]")]
+    assert ended == code and said in line, err
+    assert said in scene.comments()[0] and "96%" not in out + scene.comments()[0]
+
+
 def test_without_a_proof_a_blocking_finding_blocks_and_the_report_says_why(run_cli, scene, proving, monkeypatch):
     monkeypatch.setenv("CMEM_PUSH_ROUTER", str(scene.repo.path / "no-router"))
     code, data, err = review(run_cli, scene)

@@ -55,13 +55,52 @@ def test_a_test_that_passes_and_no_test_at_all_both_dispute_the_finding(repo, fa
     passed, unwritten = finding(), finding()
     with prover(repo) as proof:
         proof.prove(passed)
-        fake_router.set(entry={**SERVED, "reply": "The filter is applied by the caller, so no test can fail."})
+        fake_router.set(entry={**SERVED, "reply": "REASON: The filter is applied by the caller, so no test can fail."})
         proof.prove(unwritten)
     assert (passed.state, passed.blocks, passed.test) == ("disputed", False, "")
     assert passed.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
     assert unwritten.state == "disputed"
     assert unwritten.why == ("claude-opus-5-5 wrote no test for it: The filter is applied by the caller, so no test "
                              "can fail.")
+
+
+NOTICE = "memory-tool has paused saving because you've used 96% of your weekly limit; it resumes after 3:55 PM."
+
+
+@pytest.mark.parametrize("reply", [
+    f"{NOTICE}\n\nREASON: The caller applies the filter.",
+    f"{NOTICE} I added no file.\n**REASON:** The caller applies the filter.\n\n{NOTICE}",
+    f"**REASON: The caller applies the filter.**\n{NOTICE}",
+])
+def test_only_the_reason_a_model_gives_is_kept_and_not_what_its_machine_told_it(repo, fake_router, reply):
+    fake_router.set(entry={**SERVED, "reply": reply})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.why) == ("disputed", "claude-opus-5-5 wrote no test for it: The caller applies the filter.")
+    asked = fake_router.calls()[0]["stdin"]
+    assert "REASON:" in asked and "published" in asked
+
+
+@pytest.mark.parametrize("reply", [f"{NOTICE} I added no file, because it is not real.", "", "REASON: **",
+                                   f"REASON:\n{NOTICE}", "REASON: <why, in one or two sentences>",
+                                   "- **REASON:** <why, in one or two sentences>"])
+def test_no_test_and_no_reason_in_its_field_disputes_nothing_and_shows_none_of_the_answer(repo, fake_router, reply):
+    fake_router.set(entry={**SERVED, "reply": reply})
+    item = finding()
+    with prover(repo) as proof:
+        proof.prove(item)
+    assert (item.state, item.blocks) == ("unproven", True)
+    assert item.why == "claude-opus-5-5 wrote no test for it and gave no reason in the form it was asked for"
+
+
+def test_a_reason_is_kept_as_it_was_written_whatever_it_starts_with(repo, fake_router):
+    for reason in ('`delete` takes **kwargs, and "tenant" is one.', '"tenant" is set by the caller.', "__init__ sets it."):
+        fake_router.set(entry={**SERVED, "reply": f"REASON: {reason}"})
+        item = finding()
+        with prover(repo) as proof:
+            proof.prove(item)
+        assert (item.state, item.why) == ("disputed", f"claude-opus-5-5 wrote no test for it: {reason}")
 
 
 def test_a_change_the_model_made_to_an_existing_file_is_undone_before_the_test_runs(repo, fake_router):
@@ -248,7 +287,7 @@ def test_the_setup_command_prepares_the_work_tree_and_what_it_leaves_is_no_test_
     passed, unwritten = finding(), finding()
     with prover(repo) as proof:
         proof.prove(passed)
-        fake_router.set(entry={**SERVED, "reply": "It is not real."})
+        fake_router.set(entry={**SERVED, "reply": "REASON: It is not real."})
         proof.prove(unwritten)
     assert passed.why == "the test claude-opus-5-5 wrote for it (tests/tenant.sh) passes on this head"
     assert unwritten.why == "claude-opus-5-5 wrote no test for it: It is not real."
@@ -441,7 +480,7 @@ def test_this_repos_own_pattern_tells_a_failed_test_from_a_file_pytest_could_not
     assert item.why.endswith("so it cannot be told whether that test ran: 1 error in 0.10s")
 
 
-WROTE = {**SERVED, "reply": "The filter is applied by the caller."}
+WROTE = {**SERVED, "reply": "REASON: The filter is applied by the caller."}
 
 
 def ignoring(repo, *lines, **commands):
