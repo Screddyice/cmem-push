@@ -7,7 +7,7 @@ name: to-staging
 # once), which is why this one is a schedule. It reads statuses and merges. It never calls a model.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
