@@ -9,7 +9,7 @@ pull request whose head already has a verdict is listed and does not change how 
 """
 import dataclasses
 
-from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, staging, steps
+from .. import CmemError, cli, config, gh, modes, pullreview, records, reviewing, staging, steps, verdicts
 
 
 def register(subparsers):
@@ -149,7 +149,7 @@ def _text(args, result, quiet) -> str:
             where = f"round {current.number}" + (f", piece {part.index} of {part.total}" if part.total else "")
             lines.append(f"{where}: {part.review.reviewer} ({part.review.model or 'default model'}) "
                          f"score {part.score:.2f}, {blocking} blocking, {len(part.items) - blocking} minor")
-    lines += [f"  {item.label()}" for item in result.items]
+    lines += [f"  {item.label()}{verdicts.settled(item)}" for item in result.items]
     if result.parked:
         lines.append(("parked: " if result.published else "it would be parked: ") + result.parked)
     if not result.already and not result.split:

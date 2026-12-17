@@ -133,6 +133,8 @@ Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<ow
 
 - The schedule runs the copy of `cmem-push` that set it up, so use the installed launcher.
   Uninstalling that channel turns its schedules off first.
+- If the timer or a run that is going cannot be stopped, `--unschedule` says so, leaves the files and exits 3.
+  Run it again once that is solved.
 - A timer does not read your shell profile. `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the
   `CMEM_PUSH_*` settings that name tools are copied into the file. After changing one, run
   `--schedule` again. A token such as `GH_TOKEN` is never copied: sign in with `gh auth login`.
@@ -481,9 +483,13 @@ found.items, found.down, found.left_out, found.status_only, found.text()
   out before a reviewer sees it, and `left_out` counts those. Put your own words, such as client
   names, in `CMEM_PUSH_LESSONS_PRIVATE`, separated by commas. Case, spaces and punctuation do not
   matter: `AB 12` also catches `ab-12`. A short word catches longer ones that contain it. The review
-  publishes the count, never the words.
-- A source that is not set up, cannot start, answers with an error, with no text to read or in a form this
-  code does not know, or takes more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
+  publishes the count, never the words. The same check covers the line that names a source that is
+  down: a private word in a project's name or in a server's error is not repeated there. A home folder
+  is written as `~`.
+- `review.lesson_projects` is in `.cmem-push.json`, which is as public as the repo. A private name does
+  not belong there, whatever `CMEM_PUSH_LESSONS_PRIVATE` says.
+- A source that is not set up, cannot start, answers with an error, with an empty lesson or in a form this
+  code does not know (an id that is not a number, for one), or takes more than 20 seconds is named in `down` with the reason. That never stops a review, and it is never reported as "no
   lessons found".
 
 **What the reviewer is sent.** `src/cmem_push/briefing.py` reads the review threads already on the
@@ -610,7 +616,10 @@ test it is. Set `commands.proof` to have only the new test run.
 |---|---|---|
 | `confirmed` | The new test fails (by name, when `commands.failures` is set), and the head's tests pass without it (with `commands.proof` set, only the new test runs, so this is not asked) | The finding blocks. The test is kept under `CMEM_PUSH_HOME/proofs/<repo>/<pr>/<head>/` |
 | `disputed` | The test passes, or the model wrote none and said why | The finding does not block. The scorer is told it was checked and disproven, with the evidence, and is not shown the reviewer's summary, which was written before the check. The report lists it as disputed |
-| `unproven` | No test command, no router, a timeout, a setup command that failed, a head whose tests already fail, or a test at an ignored path that cannot be told apart or shown to have run (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+| `unproven` | No test command, no router, a timeout, a setup command that failed, a head whose tests already fail, a model that wrote no test and gave no reason on a `REASON:` line, or a test at an ignored path that cannot be told apart or shown to have run (see below) | The finding blocks, as it would without a proof, and the report says why no proof was made |
+
+The terminal output gives the same reason as the comment. When the model writes no test, only its `REASON:`
+line is kept: the rest of its answer can hold notices of the machine it ran on, and the comment is public.
 
 A head whose own tests already fail can still prove a finding when `commands.failures` is set: the new
 test has to fail under a name that is not among the failures without it, twice in a row. Anything less
@@ -2489,7 +2498,8 @@ Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fix
 ### How big a pull request may be
 
 A pull request is split only when its size would break review. `.github/pr-guard.env` holds this
-repo's limits for the push guard: 75,000 bytes of diff and 50 files. The byte budget comes from a
+repo's limits for the push guard: 75,000 bytes of diff and 50 files. `.cmem-push.json` sets the same
+`limits` for the tool, and a test keeps the two equal. The byte budget comes from a
 size test on 2026-12-15, in which both reviewers still answered on changes of 60 KB and 77 KB. One
 reviewer gave no answer once at 49 KB, so a change no reviewer answers on is still cut smaller and
 tried again. The guard reads the file from the branch a pull request targets, so a change cannot

@@ -251,6 +251,34 @@ def test_one_that_will_not_stop_is_kept_and_said(git_repo, sandbox, timers):
     assert files(sandbox)[0].exists() and timers.loaded() == [LABEL]
 
 
+@pytest.mark.parametrize("change", ("off", "a new setting"))
+def test_on_linux_a_run_that_cannot_be_stopped_is_said_and_the_files_stay(change, git_repo, sandbox, timers, monkeypatch):
+    timers.on("linux")
+    on(git_repo)
+    was = [path.read_text() for path in files(sandbox, "linux")]
+    timers.fail("stop", "Job for the service failed")
+    if change != "off":
+        monkeypatch.setenv("CMEM_PUSH_ACTOR", "octo")
+    with pytest.raises(CmemError, match="run.*could not be stopped.*Job for the service failed") as stop:
+        off() if change == "off" else on(git_repo)
+    assert stop.value.exit_code == 3 and [path.read_text() for path in files(sandbox, "linux")] == was
+    assert str(files(sandbox, "linux")[0]) in installed.Made().entries
+    with pytest.raises(CmemError, match="could not be stopped"):
+        off()  # the timer is off by now, and the run still goes on: asked again, it still says so
+    assert all(path.exists() for path in files(sandbox, "linux"))
+    timers.fail("stop")
+    assert not off().on and not any(path.exists() for path in files(sandbox, "linux"))
+
+
+def test_on_linux_a_service_that_is_not_loaded_counts_as_stopped(git_repo, sandbox, timers, monkeypatch):
+    timers.on("linux")
+    on(git_repo)
+    real = schedule._tool
+    monkeypatch.setattr(schedule, "_tool", lambda *args: proc.Result(5, "", "Unit not loaded.") if args[0] == "stop"
+                        else real(*args))
+    assert not off().on and not any(path.exists() for path in files(sandbox, "linux"))
+
+
 def test_the_timer_tool_is_the_real_one_unless_it_is_named(timers, monkeypatch):
     seen = []
     monkeypatch.setattr(proc, "run", lambda cmd, **more: seen.append(cmd) or proc.Result(0, "", ""))
