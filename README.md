@@ -1930,7 +1930,7 @@ the schedule's log, beside the run's own lines, which use the same clock time.
 | File | When | Runs |
 |---|---|---|
 | `.github/workflows/ci.yml` | every pull request, pushes to `staging` and `main`, and when `stage` starts it | the tests and the type check |
-| `.github/workflows/to-staging.yml` | hourly at minute 17, and on demand | `cmem-push stage` |
+| `.github/workflows/to-staging.yml` | hourly at minute 23, and on demand | `cmem-push stage` |
 | `.github/workflows/staging-to-production.yml` | every 24 hours at 05:47 UTC, and on demand by an admin | `cmem-push promote` |
 
 Scheduled workflows run from `main`, so the two schedules start once these files reach production.
