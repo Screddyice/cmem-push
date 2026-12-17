@@ -24,6 +24,7 @@ EVERY = 3600
 TIMEOUT = 60    # seconds for one call to launchctl or systemctl
 NO_JOB = (113,)       # launchctl print: no such job in the domain
 NOT_ACTIVE = (3, 4)   # systemctl is-active: not active, no such unit
+NOT_LOADED = 5        # systemctl stop: no such unit is loaded, so nothing of it runs
 STOPPING = 60   # seconds for a run that is going to stop
 # A timer starts with almost no environment, so what this shell had is written down: where the tools are
 # and which agent folder holds the sign-ins. Only these names, so no token ends up in the file.
@@ -146,17 +147,21 @@ def _load(slug) -> str:
 
 def _unload(slug) -> None:
     """Stop the timer, and a run that is going. It returns when both are gone."""
-    if not loaded(slug):
-        return
     name = hourly.label(slug)
-    result = _tool("bootout", f"{_domain()}/{name}") if _mac() else _tool("disable", "--now", f"{name}.timer")
-    if not _mac():
-        _tool("stop", f"{name}.service")
-    end = time.monotonic() + STOPPING
-    while loaded(slug):  # launchd answers before the job is gone, and loading it again too early fails
-        if not result.ok or time.monotonic() > end:
-            raise CmemError(f"the schedule for {slug} could not be stopped, so it was left as it is: {_said(result)}")
-        time.sleep(0.5)
+    if loaded(slug):
+        result = _tool("bootout", f"{_domain()}/{name}") if _mac() else _tool("disable", "--now", f"{name}.timer")
+        end = time.monotonic() + STOPPING
+        while loaded(slug):  # launchd answers before the job is gone, and loading it again too early fails
+            if not result.ok or time.monotonic() > end:
+                raise CmemError(f"the schedule for {slug} could not be stopped, so it was left as it is: {_said(result)}")
+            time.sleep(0.5)
+    if _mac():
+        return  # bootout stopped the run too
+    # Also with the timer off already: an earlier call may have turned it off and not stopped the run.
+    stopped = _tool("stop", f"{name}.service")
+    if not stopped.ok and stopped.code != NOT_LOADED:
+        raise CmemError(f"the timer for {slug} is off, but its run could not be stopped and may still be going, so "
+                        f"the files were left: {_said(stopped)}")
 
 
 def _free(made, where, then) -> None:

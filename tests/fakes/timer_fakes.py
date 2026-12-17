@@ -29,7 +29,7 @@ domain, target = f"gui/{{os.getuid()}}", rest[0] if rest else ""
 where, _, name = target.rpartition("/")
 unit = (Path.home() / ".config/systemd/user" / target).is_file()
 if verb in data["fail"]:
-    code, said = 5, data["fail"][verb]
+    code, said = 1 if verb == "stop" else 5, data["fail"][verb]  # 5 from stop means the unit is not loaded
 elif verb not in (("bootstrap", "bootout", "print") if mac else ("daemon-reload", "enable", "disable", "is-active", "stop")):
     code, said = 1, "Unrecognized subcommand: " + verb
 elif verb == "bootstrap" and target != domain:

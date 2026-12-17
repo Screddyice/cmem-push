@@ -133,6 +133,8 @@ Any other system exits 3. The log is `~/.cmem-push/schedule/cmem-push.review.<ow
 
 - The schedule runs the copy of `cmem-push` that set it up, so use the installed launcher.
   Uninstalling that channel turns its schedules off first.
+- If the timer or a run that is going cannot be stopped, `--unschedule` says so, leaves the files and exits 3.
+  Run it again once that is solved.
 - A timer does not read your shell profile. `PATH`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the
   `CMEM_PUSH_*` settings that name tools are copied into the file. After changing one, run
   `--schedule` again. A token such as `GH_TOKEN` is never copied: sign in with `gh auth login`.
