@@ -68,6 +68,7 @@ a model, a pull request, a finding or a file.
 | `CMEM_PUSH_AVAILABILITY` | `~/.local/state/model-routing/availability.json` | The router's availability file; a model it marks out is skipped for the run |
 | `CMEM_PUSH_LESSONS_CORPUS` | unset: the source is reported as not set up | Command line that starts the lesson corpus MCP server (tool `corpus_search`) |
 | `CMEM_PUSH_LESSONS_MEM` | unset: the source is reported as not set up | Command line that starts the claude-mem MCP server (tool `search`) |
+| `CMEM_PUSH_LESSONS_PRIVATE` | unset | Words such as client names, separated by commas; a lesson that holds one is left out and counted |
 | `CMEM_PUSH_PSQL` | `psql` | `psql` binary for the `postgres` engine |
 | `CMEM_PUSH_PROVE_FORKS` | unset | `1` lets this machine run a fork's code to prove a blocking finding; otherwise that finding stays unproven and blocks |
 | `CMEM_PUSH_SCHEDULED` | unset | `1` marks a run a schedule started (the hourly review sets it); recorded as `scheduled`, never a permission |
@@ -778,8 +779,12 @@ those and spends the rest of its effort on what nobody has said.
 
 Lessons. `lessons.py` asks the owner's lesson corpus and claude-mem for past lessons that fit the
 change, using only the PR title and changed paths, never the diff, after a sensitivity filter. Up
-to five go to the reviewer as advisory context, cited by id. A source that is down is named in the
-report; it never blocks the review and is never reported as "none found".
+to five go to the reviewer as advisory context, cited by id. A source that is down, or that answers in
+a form the code does not know, is named in the report; it never blocks the review and is never
+reported as "none found". claude-mem is never searched without a project: it is asked once for each
+name in `review.lesson_projects` (default: the repo's own name; `[]`: not asked, and the report says
+so). A lesson that holds a word from `CMEM_PUSH_LESSONS_PRIVATE` is left out; the count is published,
+the words never are. Tests and docs use invented lessons only.
 
 Order. `review` asks `policy.rank(config, ledger, reviewers, change)` for the reviewer order. It
 returns a `Ranking` (`order`, `basis`, `detail`) or `None` when there is not enough data, and
@@ -1036,7 +1041,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "paths": {"generated": [], "forbidden": [], "protected": [], "flagged": []},
   "gate": {"after_stage": ""},
   "review": {"context_files": [], "context_chars": 40000, "max_heads": 4, "max_silent_runs": 3,
-             "lanes": 4},
+             "lanes": 4, "lesson_projects": ["<this repo's name>"]},
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},

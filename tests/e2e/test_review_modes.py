@@ -1,5 +1,7 @@
-"""End to end: `cmem-push review` in advisory mode, on a diff with a secret, and on a contributor's PR."""
+"""End to end: `cmem-push review` in advisory mode, on a diff with a secret, on a contributor's PR, and with lessons."""
 import json
+import sys
+from pathlib import Path
 
 from cmem_push import records
 from fakes.model_fakes import APPROVE, CHANGES, fake_jev, fake_jury  # noqa: F401
@@ -118,3 +120,19 @@ def test_a_file_no_pull_request_may_change_fails_the_pr_before_any_model_is_aske
     assert len(scene.comments()) == 1, "and no hosted review is asked for"
     code, data, err = review(run_cli, scene, "--force")
     assert (code, fake_jury.calls()) == (1, []), "--force does not get round it"
+
+
+def test_a_review_gets_lessons_from_this_repos_project_only(run_cli, scene, fake_jury, fake_jev, tmp_path, monkeypatch):
+    said = tmp_path / "lessons.json"
+    said.write_text(json.dumps({"mem": {"rows": [
+        {"id": 7, "title": "the queue drops rows when full", "project": "widget", "type": "bugfix"},
+        {"id": 8, "title": "client work", "project": "client-x", "type": "bugfix"}]}}))
+    monkeypatch.setenv("CMEM_PUSH_FAKE_LESSONS_STATE", str(said))
+    monkeypatch.setenv("CMEM_PUSH_LESSONS_MEM", f"{sys.executable} {Path(__file__).parents[1] / 'fakes' / 'lessons_mcp'} mem")
+    scene.head()
+    fake_jury.set(chain=["codex"], peers={"codex": APPROVE})
+    fake_jev.set(answers=SAFE)
+    code, data, err = review(run_cli, scene)
+    assert (code, [item["id"] for item in data["lessons"]["items"]]) == (0, ["claude-mem:7"]), err
+    sent = fake_jury.calls("ask_peer")[0]["content"]
+    assert "the queue drops rows when full" in sent and "client work" not in sent

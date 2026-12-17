@@ -51,5 +51,5 @@ while True:
         say(message["id"], error={"code": -32600, "message": "request before initialization was complete"})
     else:
         stop_if_hung_up()  # a client that is gone has cancelled its calls
-        say(message["id"], result={"content": [{"type": "text", "text": "[7] Check the tenant id."}],
+        say(message["id"], result={"content": [{"type": "text", "text": "#7 [mistake 2026-01-02]\nCheck the tenant id.\n"}],
                                    "structuredContent": {"answers": {"safe": {"noul": 0.9}}, "usage": {"cost": 0.001}}})
