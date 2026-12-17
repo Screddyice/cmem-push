@@ -83,7 +83,8 @@ def test_only_the_reason_a_model_gives_is_kept_and_not_what_its_machine_told_it(
 
 
 @pytest.mark.parametrize("reply", [f"{NOTICE} I added no file, because it is not real.", "", "REASON: **",
-                                   f"REASON:\n{NOTICE}"])
+                                   f"REASON:\n{NOTICE}", "REASON: <why, in one or two sentences>",
+                                   "- **REASON:** <why, in one or two sentences>"])
 def test_no_test_and_no_reason_in_its_field_disputes_nothing_and_shows_none_of_the_answer(repo, fake_router, reply):
     fake_router.set(entry={**SERVED, "reply": reply})
     item = finding()
