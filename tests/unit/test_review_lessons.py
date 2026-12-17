@@ -299,8 +299,9 @@ def test_a_private_word_or_the_home_folder_in_any_field_never_gets_out(sources, 
     assert found.down or found.left_out or found.items  # and it is said, or the good part is still there
 
 
-def test_the_home_folder_in_a_lesson_is_written_as_a_tilde(sources):
-    sources(corpus=told(f"read {Path.home()}/notes first", "look in /Users/sam/notes and /home/sam"))
+@pytest.mark.parametrize("homes", ["Users", "home"])
+def test_a_home_folder_in_a_lesson_is_written_as_a_tilde(sources, homes):
+    sources(corpus=told(f"read {Path.home()}/notes first", f"look in /{homes}/sam/notes and /{homes}/sam"))
     assert [item["text"] for item in find().items] == ["read ~/notes first", "look in ~/notes and ~"]
 
 
