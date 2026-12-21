@@ -832,8 +832,8 @@ count as having nothing to do.
 The stage and promote tests run against `tests/fakes/stage_hub`, a stand-in for GitHub behind the
 `gh` command. It keeps pull requests, checks and statuses in a file, reads heads from the test's
 bare origin, and really merges there, so a test sees what a merge leaves behind. It refuses a repo,
-commit, pull request or issue it does not have, as GitHub does, so a test cannot pass when a command
-asked about the wrong one.
+commit, pull request, issue, workflow or base branch it does not have, and a write to a read-only
+endpoint, as GitHub does, so a test cannot pass when a command asked about the wrong one.
 
 ### preflight
 
@@ -2493,7 +2493,9 @@ result.ok, result.model, result.output, result.attempts, result.reason
   is retried here.
 - A task that matches a secret pattern is never sent.
 
-Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fixture.
+Tests use `tests/fakes/router`, a stand-in router, through the `fake_router` fixture. Like the real
+one, it takes `run --host H --cwd DIR [--read-only] [--escalate]` and refuses any other command or
+flag. `tests/fakes/proving_router` writes nothing when it is asked for a read-only run.
 
 ## Development
 
@@ -2540,7 +2542,9 @@ Tests never reach the network or your real tools. `tests/conftest.py` gives ever
 - `fake_gh`: a stand-in for `gh` driven by rules. `fake_gh.rule(r"^api user$", {"login": "octo"})`
   answers a call; `times=1` lets a later rule answer the next one; `fake_gh.calls()` lists what
   was run. `commits=<git repo>` makes a rule refuse a commit that repo does not have, as GitHub does.
-  The rules are data, so `tests/fakes/gh` itself never needs editing.
+  Like the real `gh`, `pr view` and `pr list` print only the `--json` fields that were asked for, and
+  `pr list` keeps only the pull requests whose `--head`, `--base` and `--state` match. The rules are
+  data; a test writes a rule and does not edit `tests/fakes/gh`.
 - `run_cli`: runs the real CLI in a subprocess and returns `(code, stdout, stderr)`.
 
 The schedule tests use `timers` from `tests/fakes/timer_fakes.py`, stand-ins for `launchctl` and

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Fake route-model for tests. It prints what the state file says and calls no model.
 
+It takes the same command line as the real router: `run --host H --cwd DIR [--read-only] [--escalate]`.
+Any other command or flag is refused.
+
 State file (JSON, path in CMEM_PUSH_FAKE_ROUTER_STATE), every key optional:
     {"entry": {...},      the JSON object `route-model run` prints as its last line
      "code": 0,           the exit code (the real router exits 1 when every model failed)
@@ -17,16 +20,41 @@ import sys
 import time
 
 
+def refused(argv) -> str:
+    """Why this command line is not one the real router takes, or ""."""
+    if not argv or argv[0] != "run":
+        return f"fake router: unknown command: {' '.join(argv) or '(none)'}"
+    seen, at = set(), 1
+    while at < len(argv):
+        flag = argv[at]
+        if flag in ("--host", "--cwd"):
+            if at + 1 >= len(argv) or argv[at + 1].startswith("-"):
+                return f"fake router: {flag} needs a value"
+            seen.add(flag)
+            at += 2
+        elif flag in ("--read-only", "--escalate"):
+            seen.add(flag)
+            at += 1
+        else:
+            return f"fake router: unknown flag {flag}"
+    missing = [flag for flag in ("--host", "--cwd") if flag not in seen]
+    return f"fake router: missing {', '.join(missing)}" if missing else ""
+
+
 def main() -> int:
     path = os.environ.get("CMEM_PUSH_FAKE_ROUTER_STATE")
     if not path:
         sys.stderr.write("fake router: CMEM_PUSH_FAKE_ROUTER_STATE is not set\n")
         return 2
+    why = refused(sys.argv[1:])
     with open(path, encoding="utf-8") as fh:
         state = json.load(fh)
     with open(path + ".log", "a", encoding="utf-8") as log:
         log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd(),
                               "jury": os.environ.get("LLMJURY_CROSS_REVIEW")}) + "\n")
+    if why:
+        sys.stderr.write(why + "\n")
+        return 2
     time.sleep(state.get("sleep", 0))
     sys.stderr.write(state.get("stderr", ""))
     print(state["stdout"] if "stdout" in state else json.dumps(state.get("entry", {})))

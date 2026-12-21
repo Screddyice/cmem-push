@@ -17,7 +17,9 @@ hub.set(**keys)       top-level state: user (who gh is signed in as, default "ci
                       ({login: level}; boss is admin, ci has write), default_checks (the check runs of a
                       commit nobody set checks for, default one green run), people ({login: "Name <email>"}),
                       merge_as and squash_author (make a merge go wrong), merge_then_fail (gh reports this error
-                      after a merge that was done), push_starts (the workflow file a merge starts), fail ([{"match", "stderr", "times"}]).
+                      after a merge that was done), push_starts (the workflow file a merge starts),
+                      workflows (file names that may be dispatched, default ["ci.yml"]),
+                      fail ([{"match", "stderr", "times"}]).
 hub.checks(sha, runs), hub.status(sha, context, state, creator)   set what a commit carries
 hub.actions(sha, file, event, conclusion, job="stage") -> check run   one finished GitHub Actions run on a commit,
                       with its only job as a check run beside the ones the commit has
@@ -140,6 +142,11 @@ plan_path = os.environ["CMEM_PUSH_TEST_PREFLIGHT"]
 
 def run_preflight(config, from_ref, to_ref, **more):
     from cmem_push.report import Report
+    for ref in (from_ref, to_ref):
+        found = subprocess.run(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                               cwd=str(config.repo), capture_output=True, text=True)
+        if found.returncode:
+            raise RuntimeError(f"no such ref: {ref}")
     with open(plan_path, encoding="utf-8") as fh:
         plan = json.load(fh)
     with open(plan_path + ".log", "a", encoding="utf-8") as log:
