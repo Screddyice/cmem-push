@@ -67,37 +67,47 @@ if mode == "exit":
 if mode == "hang":
     time.sleep(state.get("seconds", 30))
 tool, answer = ("corpus_search", corpus) if name == "corpus" else ("search", mem)
+hello = ready = False
 for line in sys.stdin:
     message = json.loads(line)
     reply = {"jsonrpc": "2.0", "id": message.get("id")}
-    if message.get("method") == "initialize" and mode == "init_error":
+    method = message.get("method")
+    if method == "initialize" and mode == "init_error":
         reply["error"] = {"code": -32602, "message": "unsupported protocol version"}
-    elif message.get("method") == "initialize":
+        hello = False
+    elif method == "initialize":
         reply["result"] = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
-    elif message.get("method") == "tools/call":
-        with open(path + ".log", "a", encoding="utf-8") as log:
-            log.write(json.dumps({"source": name, **message["params"]}) + "\n")
-        if mode == "never":
-            continue
-        if mode == "silent":
-            break
-        if mode == "slow":
-            time.sleep(state["seconds"])
-        if mode == "garbage":
-            print("this line is not JSON", flush=True)
-            break
-        if mode == "rpc_error":
-            reply["error"] = {"code": -32000, "message": "internal error"}
-        elif message["params"].get("name") != tool:
-            reply["error"] = {"code": -32601, "message": f"Unknown tool: {message['params'].get('name')}"}
-        elif "result" in state:
-            reply["result"] = state["result"]
+        hello = True
+    elif method == "notifications/initialized":
+        ready = hello
+        continue
+    elif method == "tools/call":
+        if not ready:
+            reply["error"] = {"code": -32600, "message": "request before initialization was complete"}
         else:
-            try:
-                said, bad = (state["text"] if "text" in state else answer(message["params"]["arguments"])), mode == "is_error"
-            except Refused as why:
-                said, bad = str(why), True
-            reply["result"] = {"isError": bad, "content": [{"type": "text", "text": said}]}
+            with open(path + ".log", "a", encoding="utf-8") as log:
+                log.write(json.dumps({"source": name, **message["params"]}) + "\n")
+            if mode == "never":
+                continue
+            if mode == "silent":
+                break
+            if mode == "slow":
+                time.sleep(state["seconds"])
+            if mode == "garbage":
+                print("this line is not JSON", flush=True)
+                break
+            if mode == "rpc_error":
+                reply["error"] = {"code": -32000, "message": "internal error"}
+            elif message["params"].get("name") != tool:
+                reply["error"] = {"code": -32601, "message": f"Unknown tool: {message['params'].get('name')}"}
+            elif "result" in state:
+                reply["result"] = state["result"]
+            else:
+                try:
+                    said, bad = (state["text"] if "text" in state else answer(message["params"]["arguments"])), mode == "is_error"
+                except Refused as why:
+                    said, bad = str(why), True
+                reply["result"] = {"isError": bad, "content": [{"type": "text", "text": said}]}
     else:
         continue
     print(json.dumps(reply), flush=True)

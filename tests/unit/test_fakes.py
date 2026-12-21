@@ -9,15 +9,21 @@ from pathlib import Path
 import pytest
 
 from cmem_push import gh, proc, schedule
+from fakes.hourly_fakes import tool  # noqa: F401
 from fakes.install_fakes import land, only_sandbox_agents, tool_repo  # noqa: F401
+from fakes.model_fakes import fake_router  # noqa: F401
 from fakes.pr_fakes import pr_world  # noqa: F401
 from fakes.review_fakes import scene  # noqa: F401
-from fakes.stage_fakes import hub  # noqa: F401
+from fakes.stage_fakes import hub, preflight  # noqa: F401
 from fakes.timer_fakes import timers  # noqa: F401
 
 SLUG, NOWHERE = "acme/widget", "deadbeef" * 5
 UNKNOWN = f"No commit found for SHA: {NOWHERE} .HTTP 422."  # GitHub's own words for a commit it does not have
-STRICT = Path(__file__).resolve().parents[1] / "fakes" / "strict_mcp"
+FAKES = Path(__file__).resolve().parents[1] / "fakes"
+STRICT = FAKES / "strict_mcp"
+LESSONS = FAKES / "lessons_mcp"
+ROUTER = FAKES / "router"
+PROVING = FAKES / "proving_router"
 
 
 @pytest.mark.parametrize("start", ["main", "feature", "detached"])
@@ -46,7 +52,8 @@ def strict():
         server.stdin.write(line(id=1, method="initialize", params={}))
         server.stdin.flush()
         assert json.loads(server.stdout.readline())["id"] == 1
-        server.stdin.write(line(method="notifications/initialized") + line(id=2, method="tools/call", params={}))
+        server.stdin.write(line(method="notifications/initialized")
+                           + line(id=2, method="tools/call", params={"name": "jev_decide", "arguments": {}}))
         server.stdin.flush()
         yield server
         server.kill()
@@ -55,13 +62,14 @@ def strict():
 def test_the_strict_server_answers_a_second_call_sent_before_the_first_is_answered(strict):
     # Longer than one read of the server (65,536 bytes), so part of it is still to come when the first is
     # handled. Any one byte lost from "[],[],..." makes the line invalid.
-    strict.stdin.write(line(id=3, method="tools/call", params=[[]] * 60_000))
+    strict.stdin.write(line(id=3, method="tools/call",
+                            params={"name": "jev_decide", "arguments": {"pad": [[]] * 60_000}}))
     strict.stdin.flush()
     assert [json.loads(strict.stdout.readline() or "{}").get("id") for _ in range(2)] == [2, 3]
 
 
 def test_the_strict_server_drops_the_calls_of_a_client_that_hung_up(strict):
-    strict.stdin.write(line(id=3, method="tools/call", params={}))
+    strict.stdin.write(line(id=3, method="tools/call", params={"name": "jev_decide", "arguments": {}}))
     strict.stdin.close()
     assert strict.stdout.read() == b""
 
@@ -152,3 +160,125 @@ def test_systemctl_refuses_what_is_not_a_unit_of_this_user(timers, sandbox):  # 
     assert proc.run([*system, "is-active", "x.timer"]).code in schedule.NOT_ACTIVE
     assert not proc.run([*system, "daemon-reload"]).ok and not proc.run([*system, "disable", "--now", "x.timer"]).ok
     assert schedule._tool("disable", "--now", "x.timer").ok and timers.loaded() == []
+
+
+def asked(fake, *argv, stdin="", env=None, cwd=None):
+    """Run a fake binary the way a test's command would, and return the finished process."""
+    return subprocess.run([str(fake), *map(str, argv)], input=stdin, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})}, cwd=cwd)
+
+
+def test_fake_gh_pr_view_and_list_return_only_the_json_fields_asked_for(fake_gh):
+    fake_gh.rule(r"^pr view 7 ", {"number": 7, "title": "Fix retries", "body": "secret extra", "state": "OPEN"})
+    fake_gh.rule(r"^pr list ", [{"number": 7, "title": "Fix retries", "body": "secret extra"}])
+    view = json.loads(asked(FAKES / "gh", "pr", "view", "7", "--repo", SLUG, "--json", "number,title").stdout)
+    listed = json.loads(asked(FAKES / "gh", "pr", "list", "--repo", SLUG, "--json", "number").stdout)
+    assert view == {"number": 7, "title": "Fix retries"}
+    assert listed == [{"number": 7}]
+
+
+def test_pr_world_answers_only_the_head_and_the_repo_that_were_asked_for(pr_world):  # noqa: F811
+    pr_world.pr(7, [("a.txt", "a\n")])
+    pr_world.pr(8, [("b.txt", "b\n")])
+    pr_world.publish()
+    assert [pr["number"] for pr in gh.pr_list(SLUG, base="main", head="pr-7", fields="number,headRefName")] == [7]
+    assert gh.pr_list(SLUG, base="main", head="pr-9", fields="number") == []
+    assert gh.pr_view(SLUG, 7, "number,title") == {"number": 7, "title": "Change 7"}
+    with pytest.raises(gh.GhError, match="no rule matches"):
+        gh.api("graphql", "POST", {"query": "query", "owner": "other", "name": "widget", "number": 7})
+    with pytest.raises(gh.GhError, match="no rule matches"):
+        gh.api("graphql", "POST", {"query": "query", "owner": "acme", "name": "other", "number": 7})
+
+
+def test_the_scene_returns_only_the_json_fields_asked_for_and_its_own_repo(scene):  # noqa: F811
+    scene.head()
+    assert gh.pr_view(SLUG, 7, "number,title") == {"number": 7, "title": "Fix retries"}
+    with pytest.raises(gh.GhError, match="no rule matches"):
+        gh.api("graphql", "POST", {"query": "reviewThreads", "owner": "other", "name": "widget", "number": 7})
+
+
+def test_the_hub_refuses_a_missing_workflow_a_missing_base_and_a_write_to_check_runs(hub):  # noqa: F811
+    sha = hub.open(1)
+    with pytest.raises(gh.GhError, match="Not Found|workflow"):
+        gh.run(["api", f"repos/{SLUG}/actions/workflows/missing.yml/dispatches", "--method", "POST", "-f", "ref=staging"])
+    with pytest.raises(gh.GhError, match="not exist|Not Found|unknown"):
+        gh.run(["pr", "edit", "1", "--repo", SLUG, "--base", "no-such-branch"])
+    with pytest.raises(gh.GhError, match="POST|method|Not Found"):
+        gh.api(f"repos/{SLUG}/commits/{sha}/check-runs?per_page=100", "POST")
+    assert gh.pr_view(SLUG, 1, "baseRefName") == {"baseRefName": "staging"}
+
+
+def test_the_fake_router_refuses_a_command_or_flag_it_does_not_have(fake_router, tmp_path):  # noqa: F811
+    for argv in (["status"], ["run", "--host", "claude"],
+                 ["run", "--host", "claude", "--cwd", str(tmp_path), "--fast"]):
+        done = asked(ROUTER, *argv, stdin="task")
+        assert done.returncode != 0, argv
+    ok = asked(ROUTER, "run", "--host", "claude", "--cwd", str(tmp_path), stdin="task")
+    assert ok.returncode == 0 and json.loads(ok.stdout.splitlines()[-1])["ok"] is True
+
+
+def test_the_proving_router_writes_nothing_when_asked_to_be_read_only(tmp_path, monkeypatch):
+    state = tmp_path / "router.json"
+    state.write_text(json.dumps({"files": {"proof.txt": "written\n"}, "entry": {"ok": True, "attempts": []}}))
+    monkeypatch.setenv("CMEM_PUSH_FAKE_ROUTER_STATE", str(state))
+    work = tmp_path / "work"
+    work.mkdir()
+    done = asked(PROVING, "run", "--host", "claude", "--cwd", work, "--read-only", stdin="task", cwd=work)
+    assert done.returncode == 0 and not (work / "proof.txt").exists()
+    done = asked(PROVING, "run", "--host", "claude", "--cwd", work, stdin="task", cwd=work)
+    assert done.returncode == 0 and (work / "proof.txt").read_text() == "written\n"
+
+
+def test_lessons_mcp_refuses_a_call_before_the_handshake_and_an_unknown_source(tmp_path, monkeypatch):
+    state = tmp_path / "lessons.json"
+    state.write_text(json.dumps({"corpus": {"rows": [{"id": 1, "text": "kept"}]}, "mem": {"rows": []}}))
+    monkeypatch.setenv("CMEM_PUSH_FAKE_LESSONS_STATE", str(state))
+    early = subprocess.run([sys.executable, str(LESSONS), "corpus"], capture_output=True, text=True,
+                           input=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                             "params": {"name": "corpus_search",
+                                                        "arguments": {"task": "t", "limit": 1}}}) + "\n")
+    answer = json.loads(early.stdout.splitlines()[0])
+    assert "error" in answer and early.returncode == 0
+    unknown = subprocess.run([sys.executable, str(LESSONS), "other"], capture_output=True, text=True)
+    assert unknown.returncode != 0
+
+
+def test_the_strict_server_refuses_a_tool_it_does_not_have(strict):
+    strict.stdin.write(line(id=3, method="tools/call", params={"name": "not_a_tool", "arguments": {}}))
+    strict.stdin.flush()
+    first, second = json.loads(strict.stdout.readline()), json.loads(strict.stdout.readline())
+    assert first["id"] == 2 and "result" in first
+    assert second["id"] == 3 and "error" in second
+
+
+def test_the_preflight_stub_refuses_a_ref_that_does_not_exist(git_repo, preflight):  # noqa: F811
+    preflight.answer(ok=True)
+    src = Path(__file__).resolve().parents[2] / "src"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(src), str(preflight.plan.parent)])}
+    missing = subprocess.run(
+        [sys.executable, "-c",
+         "from types import SimpleNamespace\nfrom cmem_push.preflight import run_preflight\n"
+         f"run_preflight(SimpleNamespace(repo={str(git_repo.path)!r}), 'no-such-ref', 'main')\n"],
+        capture_output=True, text=True, env=env)
+    assert missing.returncode != 0
+    sha = git_repo.git("rev-parse", "HEAD")
+    found = subprocess.run(
+        [sys.executable, "-c",
+         "from types import SimpleNamespace\nfrom cmem_push.preflight import run_preflight\n"
+         f"print(run_preflight(SimpleNamespace(repo={str(git_repo.path)!r}), {sha!r}, {sha!r}).ok)\n"],
+        capture_output=True, text=True, env=env)
+    assert found.returncode == 0 and found.stdout.strip() == "True"
+
+
+def test_the_hourly_fake_review_refuses_the_push_flag_the_real_command_does_not_have(tool):
+    done = subprocess.run([sys.executable, "-P", "-m", "cmem_push", "review", "--push", "--repo",
+                           str(tool.repo.path), "--json"],
+                          env={**os.environ, "PYTHONPATH": str(tool.folder / "src")},
+                          capture_output=True, text=True)
+    assert done.returncode != 0
+    assert tool.calls() == []
+    done = subprocess.run([sys.executable, "-P", "-m", "cmem_push", "review", "--all", "--repo",
+                           str(tool.repo.path), "--json"],
+                          env={**os.environ, "PYTHONPATH": str(tool.folder / "src")},
+                          capture_output=True, text=True)
+    assert done.returncode == 0 and tool.ran() == [["review", "--all", "--repo", str(tool.repo.path), "--json"]]

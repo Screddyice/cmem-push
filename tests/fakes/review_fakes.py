@@ -53,8 +53,11 @@ class Scene:
         rule(rf"^pr view ({number}|{re.escape(view['headRefName'])}) --repo {self.slug} ", view, first=True)
         rule(rf"^api repos/{self.slug}/commits/{sha}/statuses", list(statuses), first=True)
         rule(rf"^api repos/{self.slug}/commits/{sha}/check-runs", checks, first=True)
-        rule(rf"(?s)^api graphql .*reviewThreads.* number={number}( |$)", threads, first=True)
-        rule(rf"(?s)^api graphql .*timelineItems.* number={number}( |$)", NO_EVENTS)  # not first: a test's own answer stays
+        owner, _, repo = self.slug.partition("/")
+        rule(rf"(?s)^api graphql .*reviewThreads.* -f owner={owner} -f name={repo} -F number={number}( |$)",
+             threads, first=True)
+        rule(rf"(?s)^api graphql .*timelineItems.* -f owner={owner} -f name={repo} -F number={number}( |$)",
+             NO_EVENTS)  # not first: a test's own answer stays
         rule(rf"^pr comment {number} --repo {self.slug} ", "")
 
     def statuses(self):

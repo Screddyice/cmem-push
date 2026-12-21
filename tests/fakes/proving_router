@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Fake route-model that does work: it writes the files the state names into its folder, then answers
-like tests/fakes/router. State (CMEM_PUSH_FAKE_ROUTER_STATE), every key optional:
+like tests/fakes/router. It takes the same command line as the real router. A --read-only call writes
+nothing and runs no git command.
+
+State (CMEM_PUSH_FAKE_ROUTER_STATE), every key optional:
     {"files": {"tests/new.sh": "exit 1\n"},   written under the folder it was started in
      "entry": {...}, "code": 0,                the last line it prints, and its exit code
      "entries": [{...}, {...}]}                one entry per call, in order; the last is repeated
@@ -13,18 +16,46 @@ import subprocess
 import sys
 from pathlib import Path
 
+
+def refused(argv) -> str:
+    """Why this command line is not one the real router takes, or ""."""
+    if not argv or argv[0] != "run":
+        return f"fake router: unknown command: {' '.join(argv) or '(none)'}"
+    seen, at = set(), 1
+    while at < len(argv):
+        flag = argv[at]
+        if flag in ("--host", "--cwd"):
+            if at + 1 >= len(argv) or argv[at + 1].startswith("-"):
+                return f"fake router: {flag} needs a value"
+            seen.add(flag)
+            at += 2
+        elif flag in ("--read-only", "--escalate"):
+            seen.add(flag)
+            at += 1
+        else:
+            return f"fake router: unknown flag {flag}"
+    missing = [flag for flag in ("--host", "--cwd") if flag not in seen]
+    return f"fake router: missing {', '.join(missing)}" if missing else ""
+
+
 path = os.environ["CMEM_PUSH_FAKE_ROUTER_STATE"]
 state = json.loads(Path(path).read_text())
 log = Path(path + ".log")
 calls = len(log.read_text().splitlines()) if log.exists() else 0
+argv = sys.argv[1:]
 with log.open("a") as fh:
-    fh.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd()}) + "\n")
-for name, text in state.get("files", {}).items():
-    target = Path(name)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text)
-for args in state.get("git", []):
-    subprocess.run(["git", *args], check=True, capture_output=True)
+    fh.write(json.dumps({"argv": argv, "stdin": sys.stdin.read(), "cwd": os.getcwd()}) + "\n")
+why = refused(argv)
+if why:
+    sys.stderr.write(why + "\n")
+    sys.exit(2)
+if "--read-only" not in argv:
+    for name, text in state.get("files", {}).items():
+        target = Path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    for args in state.get("git", []):
+        subprocess.run(["git", *args], check=True, capture_output=True)
 entries = state.get("entries") or [state.get("entry", {})]
 print(json.dumps(entries[min(calls, len(entries) - 1)]))
 sys.exit(state.get("code", 0))
