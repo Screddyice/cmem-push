@@ -19,6 +19,7 @@ def test_every_version_2_key_has_the_contract_default(git_repo):
     assert cfg.split == {"pairs": []} and cfg.gates == {"readme": True, "patterns": []}
     assert cfg.paths == {"generated": [], "forbidden": [], "protected": [], "flagged": []}
     assert cfg.gate.after_stage == "" and cfg.stage.retarget is True
+    assert cfg.stage.test_parts == 1 and cfg.commands.test_split == ""
     assert (cfg.review.context_files, cfg.review.context_chars, cfg.review.max_heads) == ([], 40000, 4)
     assert (cfg.triage.protected_verdict, cfg.triage["import"]) == ("HOLD", "")
     assert cfg.resolve == {"host": "claude", "max_attempts": 2}
@@ -151,6 +152,10 @@ PATTERN = {"name": "n", "pattern": "x"}
     ({"promote": {"overlap_ignore": ["./"]}}, '"promote.overlap_ignore" \'./\' is not a glob that names a file'),
     ({"promote": {"overlap_ignore": "README.md"}}, '"promote.overlap_ignore" must be a list'),
     ({"stage": {"retarget": 1}}, '"stage.retarget" must be true or false'),
+    ({"stage": {"test_parts": 0}}, '"stage.test_parts" must be 1 or more'),
+    ({"stage": {"test_parts": 4}}, '"commands.test_split" must hold {part} and {parts} when "stage.test_parts" is more than 1'),
+    ({"stage": {"test_parts": 4}, "commands": {"test_split": "python3 split.py {part}"}},
+     '"commands.test_split" must hold {part} and {parts} when "stage.test_parts" is more than 1'),
     ({"policy": {"min_cases": 0}}, '"policy.min_cases" must be 1 or more'),
     ({"policy": {"false_alarm_weight": -0.1}}, '"policy.false_alarm_weight" must be 0 or more'),
     ({"policy": {"max_unsafe_pass": 1.5}}, '"policy.max_unsafe_pass" must be between 0 and 1'),

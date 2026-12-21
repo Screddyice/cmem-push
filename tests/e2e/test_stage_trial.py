@@ -1,11 +1,18 @@
 """When the base moved since a pull request's checks ran, stage tries the merge first: the typecheck
 and the tests run on what the merge would leave, in a clean work tree, before anything lands."""
 import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 from cmem_push import records
 from fakes.stage_fakes import hub  # noqa: F401
 
 SLUG = "acme/widget"
+SRC = Path(__file__).resolve().parents[2] / "src"
 
 
 def stage(run_cli, hub, *more):
@@ -93,3 +100,43 @@ def test_a_dry_run_runs_no_trial(run_cli, hub, tmp_path):
     hub.repo.git("push", "-q", "origin", "origin/main:refs/heads/elsewhere")
     code, found, _ = stage(run_cli, hub, "--dry-run")
     assert code == 0 and [pr["number"] for pr in found["ready"]] == [1] and not ran.exists()
+
+
+def test_a_run_cut_off_during_a_trial_leaves_what_landed_and_the_rest_for_the_next_run(run_cli, hub, tmp_path):
+    """to-staging.yml stops after 50 minutes. A cutoff in the middle of a later trial must leave the
+    pull requests that already landed on staging, leave the rest open, and set no staging success:
+    the next run goes on from there. The wait is a hanging test, not 50 minutes of clock time."""
+    started = tmp_path / "trial-started"
+    commands(hub, test=f"if [ -e file1.txt ] && [ -e file2.txt ]; then echo started > {started}; sleep 60; fi")
+    hub.open(1)
+    hub.open(2)
+    hub.open(3)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")]))}
+    child = subprocess.Popen(
+        [sys.executable, "-m", "cmem_push", "stage", "--repo", str(hub.repo.path), "--json"],
+        cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        start_new_session=True)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not started.exists():
+            if child.poll() is not None:
+                out, err = child.communicate()
+                raise AssertionError(f"stage ended before the second trial started: {child.returncode}\n{err}\n{out}")
+            time.sleep(0.05)
+        assert started.exists(), "the trial of the pull request behind staging never started"
+        os.killpg(child.pid, signal.SIGTERM)
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=10)
+    assert hub.pr(1)["state"] == "MERGED" and hub.pr(2)["state"] == "OPEN" and hub.pr(3)["state"] == "OPEN"
+    tip = hub.tip("staging")
+    statuses = hub.state()["statuses"].get(tip, [])
+    assert not any(row["context"] == "cmem-push/staging" and row["state"] == "success" for row in statuses)
+    assert records.pr_actions(SLUG)[-1]["pr"] == 1 and records.pr_actions(SLUG)[-1]["action"] == "landed"
+    commands(hub, test="true")
+    code, found, err = stage(run_cli, hub)
+    assert code == 0, err
+    assert [pr["number"] for pr in found["landed"]] == [2, 3]
+    assert hub.pr(2)["state"] == "MERGED" and hub.pr(3)["state"] == "MERGED"

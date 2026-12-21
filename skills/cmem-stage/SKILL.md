@@ -16,8 +16,11 @@ a draft, has no `hold` label, merges cleanly, has green checks on its head, and 
 a stack `cmem-push pr` split is a draft only until it lands, and is marked ready then. When the
 repo sets `triage.verdicts`, the last verdict must lead to `land`. Paths the repo forbids or
 protects are checked too. `stage` merges the ready PRs one at a time, never with an admin
-bypass. After each merge it checks that the contributor kept the credit. Then it runs the staging
-deploy and smoke commands and sets `cmem-push/staging`. Every skipped PR is listed with the reason.
+bypass. When the base has moved since a PR's checks ran, it tries the merge first and runs the
+typecheck and the test command on what that merge would leave; with `stage.test_parts` above 1
+the suite runs in that many parts at once. After each merge it checks that the contributor kept
+the credit. Then it runs the staging deploy and smoke commands and sets `cmem-push/staging`.
+Every skipped PR is listed with the reason.
 
 A PR with a conflict is skipped and left for `cmem-push resolve`. A PR with no review status is
 left for `cmem-push review`. Neither one stops the rest from landing.

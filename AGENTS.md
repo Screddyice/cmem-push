@@ -523,6 +523,10 @@ proof, and the files a model added to prove a blocking finding. `{files}` marks 
 quoted for the shell; set without `{files}` it is a config error (exit 2). Two more commands are read
 when set and have no default: `commands.setup` runs first in every clean worktree (to install
 dependencies), and `commands.rerun` runs one new failure again (`{test}` marks the name).
+`commands.test_split` (empty by default) prints the test files of one part of the suite: `{part}`
+and `{parts}` mark the numbers. `stage.test_parts` (1 by default) is how many of those parts a
+trial merge runs at once. Above 1, `commands.test_split` must hold both marks, or the config is
+an error (exit 2).
 
 ### Size limits and splitting
 
@@ -723,7 +727,11 @@ reply, so a solver's work is read from the worktree it changed, not from the rep
   `cmem-push/review` status and green checks are enough;
 - merges one PR at a time with `merge.method`, never with an admin bypass, and only when every
   check on the exact head is green. If the base moved since those checks ran, it does a trial
-  merge and reruns the typecheck and the PR's own tests first;
+  merge and reruns the typecheck and the test command first. With `stage.test_parts` above 1
+  (default 1) that command runs in that many parts at once, each in its own work tree of the
+  merged files; `commands.test_split` prints the files of one part (`{part}` of `{parts}`).
+  The `FAILED` lines of every part are read together and compared with the base as for one run.
+  Each pull request is still tried on its own, after the one before it has landed;
 - reads the base after each merge and checks that the contributor kept the credit. What it compares
   depends on `merge.method`: for `squash`, the new commit's author is the PR's author; for `merge`,
   the merge commit's second parent is the head that was checked, so the contributor's own commits
@@ -1039,7 +1047,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
 ```json
 {
   "merge": {"method": "merge", "subject": ""},
-  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": "", "test_split": ""},
   "limits": {"exclude": [], "piece_bytes": 28000},
   "split": {"pairs": []},
   "gates": {"readme": true, "patterns": []},
@@ -1050,7 +1058,7 @@ writes the run row when the command ends, so a command puts the ids of the recor
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},
-  "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
+  "stage": {"retarget": true, "ci_account": "", "ci_workflow": "", "test_parts": 1},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7}
