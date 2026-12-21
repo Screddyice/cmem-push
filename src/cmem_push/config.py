@@ -19,7 +19,8 @@ _BRANCH = re.compile(r"^(?!-)(?!.*(?:\.\.|@\{|//))[^\s~^:?*\[\\]+(?<![./])$")
 DEFAULTS = {
     "base": "",
     "production": "main",
-    "commands": {"lint": "", "test": "", "e2e": "", "typecheck": "", "baseline": False, "failures": "", "proof": ""},
+    "commands": {"lint": "", "test": "", "e2e": "", "typecheck": "", "baseline": False, "failures": "", "proof": "",
+                 "test_split": ""},  # prints the files of one part: {part} of {parts}
     "limits": {"diff_bytes": 35000, "files": 50, "exclude": [], "piece_bytes": 28000},
     "review": {"threshold": 0.8, "max_rounds": 3, "author": "claude", "hosted": True, "trusted_reviewers": [],
                "reviewers": {},  # reviewer name -> what it is good at; empty keeps the review command's own
@@ -45,7 +46,8 @@ DEFAULTS = {
                 "overlap_ignore": ["README.md"],  # every PR updates it, so two that did meet nowhere
                 "hold_on": "any"},  # which confirmed findings of the combined review hold a release
     "stage": {"retarget": True, "ci_account": "",  # the account CI runs as: trusted for what CI sets only
-              "ci_workflow": ""},  # the file name of the CI workflow stage starts on a landing that got no CI run
+              "ci_workflow": "",  # the file name of the CI workflow stage starts on a landing that got no CI run
+              "test_parts": 1},  # trial merge runs the test command in this many parts at once; 1 is the whole suite
     "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1, "max_unsafe_pass": 0.1,
                "max_clean_blocked": 0.25, "max_error_rate": 0.3},
     "bench": {"escape_days": 7},
@@ -74,7 +76,7 @@ _FREE_LISTS = ("review.calibration",)  # lists checked on their own in load(), n
 _PLAIN_GLOB = ("paths.generated", "paths.forbidden")  # an entry of these may also be a plain glob string
 _AT_LEAST_ONE = ("review.max_rounds", "review.max_heads", "review.max_silent_runs", "review.lanes", "limits.diff_bytes",
                  "limits.files", "limits.piece_bytes", "resolve.max_attempts", "policy.min_cases",
-                 "bench.escape_days")  # zero would switch each off
+                 "bench.escape_days", "stage.test_parts")  # zero would switch each off
 _SHARES = ("policy.max_unsafe_pass", "policy.max_clean_blocked", "policy.max_error_rate")
 _WEIGHTS = ("policy.false_alarm_weight", "policy.seconds_weight")
 
@@ -234,6 +236,10 @@ def _check(cfg: Config, root: Path, bad) -> None:
         raise bad("commands.failures", 'must be set when "commands.baseline" is true')
     if commands["proof"].strip() and "{files}" not in commands["proof"]:
         raise bad("commands.proof", "must hold {files}, where the test files go")
+    if cfg["stage"]["test_parts"] > 1 and ("{part}" not in commands["test_split"]
+                                           or "{parts}" not in commands["test_split"]):
+        raise bad("commands.test_split",
+                  'must hold {part} and {parts} when "stage.test_parts" is more than 1')
     if database["engine"] == "app" and not database["rehearse"]["open"].strip():
         raise bad("database.rehearse.open", 'must be set when "database.engine" is app')
     version = database["version"]

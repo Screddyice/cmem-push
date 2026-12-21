@@ -816,7 +816,12 @@ the like) gets no such pass: a failing trial run is a skip that names the flag, 
 stopped before the tests after that failure ran. A command that could not run (not found, or over 30 minutes) is never a pass:
 that pull request is skipped, the rest of the queue goes on, and the run ends with exit 3. The
 whole test command is run, because there is no general way to run only a pull request's own tests.
-A dry run tries no merge. In CI the runner needs whatever these commands need: this repo's
+With `stage.test_parts` above 1 (the default is 1) that command runs in that many parts at the same
+time, each in its own work tree of the merged files. `commands.test_split` is the command that
+prints the files of one part: `{part}` and `{parts}` are filled in, and the files are added to the
+end of `commands.test`. The `FAILED` lines of every part are read together, so the comparison with
+the base is the same as for one run. Each pull request is still tried on its own, after the one
+before it has landed. A dry run tries no merge. In CI the runner needs whatever these commands need: this repo's
 `to-staging.yml` installs pytest, and the copy `init` writes has a comment where your install step goes.
 
 Restacking. A squash or a rebase writes new commits for what landed, so the pull request stacked on
@@ -1822,7 +1827,7 @@ are the defaults:
 ```json
 {
   "merge": {"method": "merge", "subject": ""},
-  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": ""},
+  "commands": {"typecheck": "", "baseline": false, "failures": "", "proof": "", "test_split": ""},
   "limits": {"exclude": [], "piece_bytes": 28000},
   "split": {"pairs": []},
   "gates": {"readme": true, "patterns": []},
@@ -1833,7 +1838,7 @@ are the defaults:
   "triage": {"verdicts": {}, "protected_verdict": "HOLD", "import": ""},
   "resolve": {"host": "claude", "max_attempts": 2},
   "promote": {"tag": "prod-%Y%m%d-%H%M%S", "after": "", "overlap_ignore": ["README.md"], "hold_on": "any"},
-  "stage": {"retarget": true, "ci_account": "", "ci_workflow": ""},
+  "stage": {"retarget": true, "ci_account": "", "ci_workflow": "", "test_parts": 1},
   "policy": {"min_cases": 16, "false_alarm_weight": 1.0, "seconds_weight": 0.1,
              "max_unsafe_pass": 0.1, "max_clean_blocked": 0.25, "max_error_rate": 0.3},
   "bench": {"escape_days": 7},
@@ -1855,6 +1860,8 @@ A value that cannot work stops the command with exit code 2 and names the key:
 - `commands.baseline` needs `commands.failures`, the regular expression that finds failing test names.
 - `commands.proof`, when set, must hold `{files}`, the place for the test files it runs. It is used by
   the red-first proof of `pr` and by the proof of a blocking finding in `review`.
+- `stage.test_parts` is 1 or more. Above 1, `commands.test_split` must hold `{part}` and `{parts}`:
+  the trial merge runs the test command in that many parts at once.
 - `review.lesson_projects` is a list of claude-mem project names (see "Past lessons"). Left out, it is
   this repo's own name; `[]` asks claude-mem nothing.
 - `review.lanes`, 1 or more, is how many pieces of a big diff are reviewed and proven at once. Proofs
@@ -1977,8 +1984,10 @@ the other's rows, an open incident or an unfinished deploy among them. A run tha
 other is going waits for it and is never cancelled. GitHub keeps at most one waiting run per group,
 which is enough for an hourly and a daily job that each stop within the hour; a run started by hand
 while another waits takes the waiting one's place. `to-staging.yml` stops after 50 minutes: `stage`
-runs the test command once for each ready pull request that is behind staging, and this repo's takes
-7 to 10 minutes. A run cut off there leaves what landed in place, and the next one goes on.
+runs the test command once for each ready pull request that is behind staging. This repo splits
+that suite into 4 parts that run at once (`stage.test_parts` and `commands.test_split`), the same
+split CI uses, so one trial takes about as long as CI's longest part. A run cut off there leaves
+what landed in place, and the next one goes on.
 
 When a promote run in CI has the variable named by
 `database.production_url_env` set, the backup it makes goes under `CMEM_PUSH_HOME`, which in CI is the
@@ -2314,6 +2323,8 @@ word:
   `commands.e2e` is `""`. An `e2e` command would run the end-to-end tests twice on every `pr`. They
   stay in `test` because the trial merge in `stage`, the proof's fallback and `resolve` run `test`
   alone.
+- `stage.test_parts` is 4 and `commands.test_split` is `python3 tests/ci_parts.py {part} {parts}`,
+  the same split CI uses. A trial merge of this repo runs those four parts at once.
 - `commands.typecheck` installs the pinned TypeScript without running any package's scripts, then
   checks the types. It installs each time because every check runs in a clean work tree.
 

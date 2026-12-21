@@ -3,11 +3,12 @@
   "production": "main",
   "commands": {"lint": "", "test": "python3 -m pytest -q", "e2e": "",
                "typecheck": "npm ci --ignore-scripts --no-audit --no-fund --silent && npx --no-install tsc",
-               "proof": "python3 -m pytest -q {files}", "failures": "^FAILED (.+?)(?: - .*)?$"},
+               "proof": "python3 -m pytest -q {files}", "failures": "^FAILED (.+?)(?: - .*)?$",
+               "test_split": "python3 tests/ci_parts.py {part} {parts}"},
   "review": {"calibration": [[0.05, 0.8], [0.65, 0.81], [0.75, 0.85]], "lanes": 6,
              "lesson_projects": ["claude-mem", "cmem-push"]},
   "limits": {"diff_bytes": 75000, "files": 50},
   "promote": {"hold_on": "serious"},
-  "stage": {"ci_account": "github-actions[bot]", "ci_workflow": "ci.yml"},
+  "stage": {"ci_account": "github-actions[bot]", "ci_workflow": "ci.yml", "test_parts": 4},
   "database": {"engine": "sqlite", "migrations": "src/cmem_push/migrations"}
 }
