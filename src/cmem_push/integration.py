@@ -64,7 +64,7 @@ def review(args, cfg, candidate: str, production: str, force: bool = False) -> d
     changed, _ = promotion.cargo(repo, slug, production, candidate)
     found["prs"], found["overlap"] = sorted(changed), promotion.overlap(changed, promotion.ignored(cfg))
     noted = SimpleNamespace(notes=run.notes)  # _sent says in notes what it left out of the diff
-    rules = context.load(repo, production, list(cfg.review.context_files), cfg.review.context_chars)
+    rules = context.load(repo, production, list(cfg.review.context_files), cfg.review.context_chars, about=names)
     serious = cfg.promote.hold_on == "serious"
     before = [] if force else known.standing(remembered.combined_known(kept_under(args)), diff)
     fresh = force or (before and not serious)  # under "any" a piece with a known finding never passed: ask again

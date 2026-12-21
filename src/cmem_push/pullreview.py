@@ -141,7 +141,8 @@ def review_pull(args, cfg, run, ref, opts: Options) -> verdicts.Result:
         result.notes.append(f"This pull request is over the size limit and was not split ({made.why}), so it was "
                             "reviewed here.")
     with steps.step(args, opts.label + "brief"):
-        rules = context.load(repo, f"origin/{base}", list(cfg.review.context_files), cfg.review.context_chars)
+        rules = context.load(repo, f"origin/{base}", list(cfg.review.context_files), cfg.review.context_chars,
+                             about=names)
         threads, cut = briefing.threads(slug, number)
         learned = lessons.find(title, names, cfg.review.lesson_projects)
         result.rules, result.lessons, result.threads = rules.to_dict(), learned.to_dict(), len(threads)

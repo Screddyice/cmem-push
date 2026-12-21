@@ -436,7 +436,8 @@ base branch, never from the PR's head, so a PR cannot rewrite the rules it is ju
 ```python
 from cmem_push import context
 
-rules = context.load(repo, "origin/staging", cfg.review.context_files, cfg.review.context_chars)
+rules = context.load(repo, "origin/staging", cfg.review.context_files, cfg.review.context_chars,
+                     about=changed_paths)
 rules.files, rules.skipped, rules.text()
 ```
 
@@ -446,8 +447,11 @@ rules.files, rules.skipped, rules.text()
 - `@file` imports in the two `CLAUDE.md` files are followed while they stay inside the repo. One that
   points outside is listed as skipped. A name after `@` that is no file in the repo is a mention and
   is ignored.
-- Whole files only, up to `review.context_chars` (40,000). A file that does not fit is skipped and
-  listed, and a smaller file after it still loads.
+- Whole files when they fit, up to `review.context_chars` (40,000). A file that does not fit is split
+  on its markdown headings: sections that name a changed path (`about`) go first, then the rest in
+  file order. A section that does not fit is left out and listed, and a later smaller one still
+  loads. A file with no sections that does not fit is skipped, and a smaller file after it still
+  loads.
 - A file that matches the secret pattern is left out and named. A link is followed inside the repo
   and skipped when it points outside. A link to a file the base branch does not have is listed as
   skipped, never dropped without a word. A path in `review.context_files` that is not there is

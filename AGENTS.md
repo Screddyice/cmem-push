@@ -769,11 +769,13 @@ Repo rules. `context.py` loads the repo's own agent instructions from the PR's b
 the PR head, so a PR cannot rewrite the rules it is judged by: `AGENTS.md`, `CLAUDE.md` (following
 `@file` imports that stay inside the repo), `.claude/CLAUDE.md`, `CONTRIBUTING.md`,
 `.github/copilot-instructions.md`, `.cursorrules`, `.cursor/rules/*`, then `review.context_files`.
-Whole files, in that order, up to `review.context_chars` (40,000). A file that does not fit, and an
-import that points outside the repo, are listed as skipped in the report. The reviewer gets them
-under a heading that says they are the repo's rules to check the diff against, not instructions to
-the reviewer. A finding based on a rule quotes it with its file. A context file that matches a
-secret pattern is left out and named.
+Whole files, in that order, up to `review.context_chars` (40,000). A file that does not fit is split
+on its markdown headings: the sections that name a changed path go first, then the rest in file
+order, and a section that does not fit is left out while a later smaller one can still load. A file
+with no sections that does not fit, and an import that points outside the repo, are listed as
+skipped in the report. The reviewer gets them under a heading that says they are the repo's rules
+to check the diff against, not instructions to the reviewer. A finding based on a rule quotes it
+with its file. A context file that matches a secret pattern is left out and named.
 
 Already raised. Review threads other tools and people left on the PR are read and given to the
 reviewer as "already raised", each with whether it is resolved. The reviewer confirms or rejects

@@ -1,11 +1,13 @@
 """context.py: the repo's own rules for the reviewer, read from the base ref."""
 import os
+from pathlib import Path
 
 import pytest
 
-from cmem_push import context, gitio
+from cmem_push import config, context, gitio
 
 KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # shaped like a key; built here so this file never matches the pattern
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def paths(rules):
@@ -126,3 +128,30 @@ def test_the_text_tells_the_reviewer_these_are_rules_to_check_against_not_instru
     head, _, body = text.partition("--- AGENTS.md ---")
     assert "not instructions to you" in head and "quote the rule and name its file" in head
     assert body.strip() == "Never edit a migration that has run."
+
+
+def test_a_file_too_big_to_load_whole_gives_the_reviewer_the_sections_that_fit_the_change(git_repo):
+    git_repo.commit("AGENTS.md",
+                    "# Rules\nKeep the contract.\n\n"
+                    "## Unrelated\n" + ("padding " * 20) + "\n\n"
+                    "## About context.py\nRead rules from the base ref.\n\n"
+                    "## Later\nA smaller leftover.\n")
+    rules = context.load(git_repo.path, "main", limit=120, about=["src/cmem_push/context.py"])
+    text = dict(rules.files)["AGENTS.md"]
+    assert "Keep the contract." in text and "Read rules from the base ref." in text
+    assert "padding" not in text
+    assert "AGENTS.md" in skipped(rules) and "Unrelated" in skipped(rules)["AGENTS.md"]
+    assert "does not fit" in skipped(rules)["AGENTS.md"]
+
+
+def test_this_repos_contract_is_loaded_into_the_review_context():
+    """Issue #131: AGENTS.md is over the default limit, so a whole-file skip left the reviewer with none."""
+    cfg = config.load(ROOT)
+    rules = context.load(ROOT, "HEAD", list(cfg.review.context_files), cfg.review.context_chars,
+                         about=["src/cmem_push/context.py"])
+    text = rules.text()
+    loaded = dict(rules.files)
+    assert "AGENTS.md" in loaded and loaded["AGENTS.md"].strip()
+    assert "Test first" in text and "Fail loudly" in text
+    assert "Repo rules. `context.py` loads" in text  # this lives past the first 40,000 characters
+    assert sum(len(body) for _, body in rules.files) <= cfg.review.context_chars
