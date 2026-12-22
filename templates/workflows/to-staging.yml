@@ -29,8 +29,8 @@ concurrency:
 jobs:
   stage:
     runs-on: ubuntu-latest
-    # Each pull request that is behind the base runs commands.test, one after the other. Keep this under
-    # an hour: a longer run lets the next one take the place of a promotion that waits.
+    # Each pull request that is behind the base runs commands.test. With stage.test_parts above 1 that
+    # suite runs in parts at once. Keep this under an hour: a longer run lets the next one take the place of a promotion that waits.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4

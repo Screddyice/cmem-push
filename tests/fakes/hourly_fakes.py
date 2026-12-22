@@ -19,6 +19,24 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parents[2] / "src"
+FLAGS = {
+    "review": '''
+    parser.add_argument("pr", nargs="?")
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--no-publish", action="store_true")
+    parser.add_argument("--comment", action="store_true")
+    parser.add_argument("--dismiss", nargs=2)
+''',
+    "resolve": '''
+    parser.add_argument("--pr", type=int)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--own", action="store_true")
+    parser.add_argument("--push", action="store_true")
+    parser.add_argument("--instructions", action="store_true")
+    parser.add_argument("--open-pr", action="store_true")
+''',
+}
 COMMAND = '''
 import json, os, sys, time
 from pathlib import Path
@@ -27,9 +45,7 @@ NOTES = Path({notes!r})
 
 def register(subparsers):
     parser = subparsers.add_parser("{name}")
-    parser.add_argument("--all", action="store_true")
-    parser.add_argument("--push", action="store_true")
-    parser.add_argument("--pr", type=int)
+{flags}
     parser.set_defaults(func=run)
 
 
@@ -54,7 +70,7 @@ class Tool:
         shutil.copytree(SRC / "cmem_push", folder / "src" / "cmem_push", ignore=shutil.ignore_patterns("__pycache__"))
         self.notes.mkdir()
         for name in ("resolve", "review"):
-            self.file(name).write_text(COMMAND.format(name=name, notes=str(self.notes)))
+            self.file(name).write_text(COMMAND.format(name=name, notes=str(self.notes), flags=FLAGS[name]))
             self.answer(name)
 
     def file(self, name) -> Path:

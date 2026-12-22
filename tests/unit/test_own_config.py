@@ -63,6 +63,11 @@ def test_a_proof_runs_only_the_test_files_it_added():
     assert OWN["commands"]["proof"] == "python3 -m pytest -q {files}"
 
 
+def test_the_trial_merge_runs_the_suite_in_the_same_four_parts_as_ci():
+    assert OWN["stage"]["test_parts"] == 4
+    assert OWN["commands"]["test_split"] == "python3 tests/ci_parts.py {part} {parts}"
+
+
 def test_a_proof_confirms_only_on_a_test_pytest_names_as_failed():
     """pytest -q ends with one FAILED line per failing test. A file it cannot collect is an ERROR line, and a
     proof whose new file never ran must not confirm a finding, so that line names no failed test."""

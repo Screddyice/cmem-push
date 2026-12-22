@@ -13,6 +13,10 @@ refuses as GitHub does, so a call about the wrong commit does not read as one wi
 Every call is appended to a JSONL log (CMEM_PUSH_FAKE_GH_LOG, default
 <state file>.log) as {"argv", "joined", "stdin", "rule", "code"}. A call no rule matches exits 1
 with "fake gh: no rule matches" on stderr.
+
+Like the real gh, `pr view` and `pr list` with `--json` print only the fields that were asked for.
+`pr list` also keeps only the pull requests whose state, base and head match the flags, when the
+answer names those fields.
 """
 import fcntl
 import json
@@ -20,6 +24,35 @@ import os
 import re
 import subprocess
 import sys
+
+
+def chosen(found, argv):
+    """The JSON gh would print for --json: only the fields named, and for a list only the PRs asked for."""
+    if "--json" not in argv or not isinstance(found, (dict, list)):
+        return found
+    fields = argv[argv.index("--json") + 1].split(",")
+
+    def one(item):
+        return {field: item[field] for field in fields if field in item} if isinstance(item, dict) else item
+
+    if isinstance(found, dict):
+        return one(found)
+    asked = {flag: argv[argv.index(flag) + 1] for flag in ("--state", "--base", "--head") if flag in argv}
+    kept = []
+    for item in found:
+        if isinstance(item, dict):
+            if "--head" in asked and "headRefName" in item and item["headRefName"] != asked["--head"]:
+                continue
+            if "--base" in asked and "baseRefName" in item and item["baseRefName"] != asked["--base"]:
+                continue
+            if "--state" in asked and "state" in item:
+                want, state = asked["--state"], item["state"]
+                if not (want == "all" or (want == "open" and state == "OPEN")
+                        or (want == "merged" and state == "MERGED")
+                        or (want == "closed" and state in ("CLOSED", "MERGED"))):
+                    continue
+        kept.append(one(item) if isinstance(item, dict) else item)
+    return kept
 
 
 def unknown_commit(joined, repo) -> str:
@@ -65,6 +98,15 @@ def main() -> int:
         sys.stderr.write(f"fake gh: no rule matches: {joined}\n")
         return 1
     out = rule.get("stdout", "")
+    if not isinstance(out, str):
+        out = chosen(out, argv)
+    elif "--json" in argv:
+        try:
+            parsed = json.loads(out)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            out = chosen(parsed, argv)
     sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
     sys.stderr.write(rule.get("stderr", ""))
     return code

@@ -72,11 +72,13 @@ class PrWorld:
         for base in sorted({"main", "staging", *(pr["baseRefName"] for pr in self.prs.values())}):
             rules.append((rf"^pr list --repo {slug} --state open --base {base} ",
                           [pr for pr in self.prs.values() if pr["baseRefName"] == base and pr["state"] == "OPEN"]))
+        owner, _, name = slug.partition("/")
         for number, pr in self.prs.items():
             rules.append((rf"^pr view {number} --repo {slug} ", pr))
             rules.append((rf"^api repos/{slug}/issues/{number}/comments", self._comments.get(number, [])))
-            rules.append((rf"^api graphql .*number={number}$", {"data": {"repository": {"pullRequest": {
-                "reviewThreads": {"nodes": self._threads.get(number, [])}}}}}))
+            rules.append((rf"^api graphql .* -f owner={owner} -f name={name} -F number={number}$",
+                          {"data": {"repository": {"pullRequest": {
+                              "reviewThreads": {"nodes": self._threads.get(number, [])}}}}}))
             self._checks.setdefault(pr["headRefOid"], [{"name": "test", "status": "completed", "conclusion": "success"}])
         for sha, runs in self._checks.items():
             rules.append((rf"^api repos/{slug}/commits/{sha}/check-runs", {"total_count": len(runs), "check_runs": runs}))

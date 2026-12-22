@@ -134,6 +134,8 @@ def api(state, argv, stdin):
         return {"permission": state["permissions"][found[1]]}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/check-runs\?per_page=100", path)
     if found:
+        if method != "GET":
+            raise Refused(f"gh: {method} is not a read of check runs (HTTP 404)")
         runs = state["checks"].get(known(state, found[1]), state.get("default_checks", []))
         return {"total_count": len(runs), "check_runs": runs}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/actions/runs\?head_sha=([0-9a-f]+)&per_page=100", path)
@@ -142,10 +144,17 @@ def api(state, argv, stdin):
         return {"total_count": len(runs), "workflow_runs": runs}
     found = re.fullmatch(r"repos/[^/]+/[^/]+/actions/workflows/([^/]+)/dispatches", path)
     if found and method == "POST":  # like GitHub: a run on the branch's tip, and no text in the answer
-        sha = git(state["origin"], "rev-parse", f"refs/heads/{fields['ref']}")
+        workflow, ref = found[1], fields.get("ref", "")
+        known_files = set(state.get("workflows", ["ci.yml"]))
+        on_ref = git(state["origin"], "cat-file", "-e", f"refs/heads/{ref}:.github/workflows/{workflow}", check=False)
+        if workflow not in known_files and on_ref.returncode:
+            raise Refused("gh: Not Found (HTTP 404)")
+        sha = git(state["origin"], "rev-parse", f"refs/heads/{ref}")
         runs = state.setdefault("actions_runs", {}).setdefault(sha, [])
-        runs.append({"id": 9000 + len(runs), "path": f".github/workflows/{found[1]}", "event": "workflow_dispatch"})
+        runs.append({"id": 9000 + len(runs), "path": f".github/workflows/{workflow}", "event": "workflow_dispatch"})
         return ""
+    if found:
+        raise Refused("gh: Not Found (HTTP 404)")
     found = re.fullmatch(r"repos/[^/]+/[^/]+/commits/([0-9a-f]+)/statuses\?per_page=100", path)
     if found:  # like GitHub: an empty list, and no error, for a commit it does not know
         return [{**status, "creator": {"login": status["creator"]}} for status in state["statuses"].get(found[1], [])]
@@ -199,7 +208,10 @@ def answer(state, argv, stdin):
         pr["draft"] = False
         return ""
     if argv[1] == "edit" and "--base" in argv:
-        pr["base"] = argv[argv.index("--base") + 1]
+        base = argv[argv.index("--base") + 1]
+        if git(state["origin"], "rev-parse", "-q", "--verify", f"refs/heads/{base}", check=False).returncode:
+            raise Refused(f"GraphQL: Base branch {base} does not exist")
+        pr["base"] = base
         return ""
     raise Refused(f"stage_hub: no such call: {' '.join(argv[:3])}")
 

@@ -12,8 +12,9 @@ fake_gh
     text or any JSON value, and `times=N` makes the rule answer only its first N matches so a later
     rule answers the next call. `commits=<git repo>` makes it refuse a commit that repo does not
     have. The first live match wins; `first=True` puts the rule ahead of the
-    others. An unmatched call exits 1. fake_gh.calls(match=None) returns the logged calls, each
-    {"argv", "joined", "stdin", "rule", "code"}.
+    others. An unmatched call exits 1. Like the real gh, a `pr view` or `pr list` with `--json` prints
+    only the fields named, and `pr list` keeps only the pull requests those flags asked for.
+    fake_gh.calls(match=None) returns the logged calls, each {"argv", "joined", "stdin", "rule", "code"}.
 git_repo
     Throwaway repo. git_repo.path is a work tree on `main`; `main` and `staging` are pushed to a
     bare origin (git_repo.origin) and origin/HEAD points at main. The origin URL reads
