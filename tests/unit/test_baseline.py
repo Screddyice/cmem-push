@@ -40,6 +40,31 @@ def test_a_name_is_kept_the_way_the_ledger_keeps_it():
     assert baseline.failures("FAILED test_mail[someone@example.com]\n", PATTERN) == ["test_mail[[email removed]]"]
 
 
+def test_printed_names_are_as_the_runner_wrote_them_once_each_in_order():
+    output = "FAILED tests/test_b.py::test_two - boom\nok\nFAILED tests/test_a.py::test_one\nFAILED tests/test_b.py::test_two\n"
+    assert baseline.printed(output, PATTERN) == ["tests/test_b.py::test_two", "tests/test_a.py::test_one"]
+    assert baseline.printed(output, r"^FAILED \S+b\.py\S+") == ["FAILED tests/test_b.py::test_two"], "no group: the match"
+    assert baseline.printed("FAILED test_mail[someone@example.com]\n", PATTERN) == ["test_mail[someone@example.com]"]
+    assert baseline.printed("FAILED x\n", r"FAILED ()(\S+)") == [], "the first group, even when it is empty"
+    assert baseline.printed("anything\n", "") == []
+
+
+def test_trial_resolve_and_the_proof_read_failing_names_through_the_baseline_parser():
+    from types import SimpleNamespace
+
+    from cmem_push import resolve_loop, trial
+    from cmem_push.proving import Prover
+
+    output = "FAILED tests/a.py::one - boom\nok\nFAILED tests/b.py::two\nFAILED tests/a.py::one - again\n"
+    assert trial.failing(output, PATTERN) == baseline.failures(output, PATTERN)
+    assert resolve_loop._failing({"commands": {"failures": PATTERN}}, output) == sorted(baseline.printed(output, PATTERN))
+    prover = Prover.__new__(Prover)
+    prover.cfg = SimpleNamespace(commands=SimpleNamespace(failures=PATTERN))
+    assert prover._names(SimpleNamespace(out=output, err="", timed_out=False)) == set(baseline.printed(output, PATTERN))
+    assert resolve_loop._failing({"commands": {"failures": ""}}, output) == []
+    assert prover._names(SimpleNamespace(out=output, err="", timed_out=True)) == set()
+
+
 def test_the_base_is_run_once_per_sha_in_a_clean_tree_and_then_read_from_the_ledger(args, repo, git_repo, sandbox):
     count = sandbox / "runs"
     cfg, sha = repo("FAILED test_old\nFAILED test_older\n", test=f"echo run >> {count}; {TEST}")

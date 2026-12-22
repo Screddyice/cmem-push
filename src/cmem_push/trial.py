@@ -5,7 +5,6 @@ With stage.test_parts above 1 the test command runs in that many parts at once, 
 tree of the same files. The FAILED lines of every part are read together, so a failure in one part
 cannot hide a new failure in another, and the comparison with the base is the same as for one run."""
 import contextlib
-import re
 import shlex
 import shutil
 import tempfile
@@ -32,9 +31,7 @@ def worktree(repo, commit):
 
 def failing(output: str, pattern: str) -> list[str]:
     """The failing test names commands.failures finds: its first group, or the whole match without one."""
-    found = re.compile(pattern, re.M)
-    names = (hit[1] if found.groups else hit[0] for hit in found.finditer(output))
-    return list(dict.fromkeys(records.scrub(name.strip()) for name in names if name and name.strip()))
+    return baseline.failures(output, pattern)
 
 
 def could_not(name: str, ran) -> str:

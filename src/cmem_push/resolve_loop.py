@@ -13,7 +13,6 @@ failure attached and the router told to escalate, up to resolve.max_attempts. Ev
 `resolutions` row. No model at all, or a secret in what would be sent, is exit 3 and no attempt.
 """
 import posixpath
-import re
 import time
 from dataclasses import dataclass, field
 
@@ -100,10 +99,7 @@ def _data(job, kind, gaps, failures) -> str:
 
 def _failing(cfg, said) -> list[str]:
     """The names of the failed tests in a command's output, by commands.failures."""
-    if not cfg["commands"]["failures"]:
-        return []
-    found = re.findall(cfg["commands"]["failures"], said, re.M)
-    return sorted({(hit if isinstance(hit, str) else next(filter(None, hit), "")).strip() for hit in found} - {""})
+    return sorted(baseline.printed(said, cfg["commands"]["failures"]))
 
 
 def _baseline(job, command) -> list[str]:

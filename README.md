@@ -275,9 +275,11 @@ How each part works:
   with exit code 3, telling you to pull or to push the rewritten branch yourself.
 - The baseline, in `cmem_push/baseline.py`, for a repo whose base branch already has failing tests.
   Set `commands.baseline` to `true` and `commands.failures` to a regular expression that finds a
-  failing test's name in the test output (its first group, or the whole match). The test command is
-  then run once on the base commit, in its own clean folder, and the names that fail there are kept
-  in the ledger for that commit. A change fails only on a test that is not in that list.
+  failing test's name in the test output (its first group, or the whole match). `pr`, the trial
+  merge in `stage`, `resolve` and the proof of a blocking finding all read those names through
+  `baseline.printed` and `baseline.failures`. The test command is then run once on the base commit,
+  in its own clean folder, and the names that fail there are kept in the ledger for that commit. A
+  change fails only on a test that is not in that list.
 
   A new failure is run again on its own before it counts, so a flaky test does not fail a change.
   Set `commands.rerun` to the command that runs one test, with `{test}` where the name goes (for

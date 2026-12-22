@@ -52,7 +52,7 @@ import tempfile
 import threading
 from pathlib import Path, PurePosixPath
 
-from . import CmemError, config, gitio, jury, proc, progress, proof, router
+from . import CmemError, baseline, config, gitio, jury, proc, progress, proof, router
 from .judging import CONFIRMED, DISPUTED, UNPROVEN
 
 TEST_SECONDS = 900    # one run of the repo's test command
@@ -227,11 +227,9 @@ class Prover:
 
     def _names(self, done) -> set:
         """The failing tests commands.failures finds in the output: its first group, or the whole match."""
-        wanted = self.cfg.commands.failures
-        if not wanted or done.timed_out:
+        if done.timed_out:
             return set()
-        found = re.compile(wanted, re.M)
-        return {(hit[1] if found.groups else hit[0] or "").strip() for hit in found.finditer(done.out + done.err)} - {""}
+        return set(baseline.printed(done.out + done.err, self.cfg.commands.failures))
 
     def _keep(self, tree, added) -> str:
         with self._lock:

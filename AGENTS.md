@@ -511,7 +511,9 @@ and names the rule. Every gate a script can check runs before any model is asked
 Baseline. With `commands.baseline` true, the test command's failures on the base SHA are recorded
 once per SHA (`baselines` table) and a PR fails only on a test that is not in that list. A new
 failure is run again on its own before it counts. `commands.failures` is the regex that pulls
-failing test names out of the output; baseline on without it is a config error (exit 2). Storing
+failing test names out of the output (its first group, or the whole match); `baseline.printed` and
+`baseline.failures` are the one place that reads them, for `pr`, the trial merge, `resolve` and the
+proof of a blocking finding. Baseline on without it is a config error (exit 2). Storing
 a baseline again for the same repo, SHA and command replaces the old one. A test command that stops
 at its first failure (`-x`, `--exitfirst`, `--maxfail`, `--bail`, `--fail-fast` or `-failfast`, each
 as a whole word) is never cleared, in `pr`, `stage`'s trial merge or `resolve`'s checks: a failure
