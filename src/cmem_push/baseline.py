@@ -34,15 +34,26 @@ def failfast(command: str) -> str:
     return hit[1] if hit else ""
 
 
-def _named(output: str, pattern: str) -> dict:
-    """Each failing test in output, in the order they appear: the name as the ledger keeps it -> the
-    names the test runner printed for it. They differ when a name holds something the ledger never keeps."""
-    found, named = re.compile(pattern, re.M), {}
+def printed(output: str, pattern: str) -> list[str]:
+    """The failing test names in output, as the runner wrote them: once each, in the order they appear.
+    The name is the pattern's first group, or the whole match when it has none. An empty pattern finds none."""
+    if not pattern:
+        return []
+    found, names = re.compile(pattern, re.M), {}
     for hit in found.finditer(output):
         name = (hit[1] if found.groups else hit[0] or "").strip()
         if name:
-            named.setdefault(records.scrub(name), {})[name] = True
-    return {kept: list(printed) for kept, printed in named.items()}
+            names[name] = True
+    return list(names)
+
+
+def _named(output: str, pattern: str) -> dict:
+    """Each failing test in output, in the order they appear: the name as the ledger keeps it -> the
+    names the test runner printed for it. They differ when a name holds something the ledger never keeps."""
+    named = {}
+    for name in printed(output, pattern):
+        named.setdefault(records.scrub(name), {})[name] = True
+    return {kept: list(held) for kept, held in named.items()}
 
 
 def failures(output: str, pattern: str) -> list[str]:
